@@ -94,7 +94,7 @@ export const TrackSchema = z.object({
     .string()
     .nullable()
     .describe(
-      "optional rhythm override for chords, keys, bass and perc: 16 characters per bar, 'x' = accented hit, 'o' = normal hit, 'g' = ghost note, '.' = rest. Null uses the pattern.",
+      "optional rhythm override for chords, keys, bass and perc: 16 characters per bar, 'x' = accented hit, 'o' = normal hit, 'g' = ghost note, '.' = rest, '-' = keep holding the note before (\"x-------\" rings for half a bar; holds stop at a chord change). Null uses the pattern.",
     ),
   octave: z.number().int().describe(OCTAVE_GUIDE),
   transpose: z.number().int().describe("semitones added to a recorded melody (lead/vocal), else 0"),

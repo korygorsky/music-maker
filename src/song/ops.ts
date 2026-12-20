@@ -18,7 +18,7 @@ import {
   type Song,
   type Track,
 } from "./schema";
-import { parseChord, parseKey, pitchClassName } from "./theory";
+import { moveChord, parseChord, parseKey, pitchClassName } from "./theory";
 
 const ROLE_DEFAULTS: Record<Role, { octave: number; volume: number; rate: Track["rate"]; fx: Partial<Fx> }> = {
   chords: { octave: 4, volume: 0.55, rate: "1/8", fx: { reverb: 0.25 } },
@@ -85,8 +85,13 @@ export function applyOps(song: Song, ops: Op[], ctx: ApplyContext): ApplyResult 
         break;
       case "set_key":
         if (op.key) {
-          const key = parseKey(op.key);
-          next.key = `${pitchClassName(key.tonic)} ${key.mode}`;
+          const from = parseKey(next.key);
+          const to = parseKey(op.key);
+          // The chords move with the key, unless this same request sets the chords itself.
+          if (!ops.some((o) => o.action === "set_progression")) {
+            next.progression = next.progression.map((slot) => ({ ...slot, chord: moveChord(slot.chord, from, to) }));
+          }
+          next.key = `${pitchClassName(to.tonic)} ${to.mode}`;
         }
         break;
       case "set_style":
@@ -237,7 +242,7 @@ function sanitizeProgression(slots: ChordSlot[], warnings: string[]): ChordSlot[
 function sanitizeSteps(steps: string | null): string | null {
   if (!steps) return null;
   const s = steps.replace(/\s|\|/g, "").toLowerCase();
-  if (!/^[xog.]+$/.test(s) || s.length < 16 || s.length > 128 || s.length % 16 !== 0) return null;
+  if (!/^[xog.-]+$/.test(s) || /^-/.test(s) || s.length < 16 || s.length > 128 || s.length % 16 !== 0) return null;
   return s;
 }
 

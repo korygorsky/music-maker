@@ -15,6 +15,7 @@ import {
   type Op,
   type Role,
   type RoleInstrument,
+  type RolePattern,
   type Song,
   type SongCommand,
   type Track,
@@ -35,6 +36,16 @@ const ROLE_WORDS: [RegExp, Role][] = [
 ];
 
 const isStyle = (s: string): s is StyleName => s in STYLES;
+
+/** Grooves asked for by name ("four on the floor", which speech recognition sometimes hears as "flour"). */
+const DRUM_WORDS: [RegExp, RolePattern<"drums">][] = [
+  [/\b(four|4) (on|to) the (floor|flour)\b/, "four_on_floor"],
+  [/\bbreak ?beat/, "breakbeat"],
+  [/\bhalf ?time\b/, "halftime"],
+  [/\bhouse (beat|drums|groove)\b/, "house"],
+  [/\bdisco (beat|drums|groove)\b/, "disco"],
+  [/\blive groove\b/, "live_groove"],
+];
 
 const NUMBER_WORDS: Record<string, string> = { one: "1", two: "2", three: "3", four: "4", five: "5", six: "6", eight: "8" };
 
@@ -89,8 +100,16 @@ export function parseLocally(transcript: string, song: Song, ctx: LocalContext):
     said.push(`${Math.round(newBpm)} BPM`);
   }
 
-  const key = /\bin ([a-g])( sharp| flat|#|b)? ?(major|minor)\b/.exec(text);
-  if (key) ops.push(op({ action: "set_key", key: `${key[1].toUpperCase()}${accidental(key[2])} ${key[3]}` }));
+  // "in E minor", "change the key to E minor", "key of G" (keeping the mode it's in).
+  const key =
+    /\b(?:in|key (?:of |to |in )?|to) ([a-g])( sharp| flat|#|b)? ?(major|minor)\b/.exec(text) ??
+    /\bkey (?:of |to |in )?([a-g])( sharp| flat|#|b)?\b(?! ?(?:major|minor))/.exec(text);
+  if (key) {
+    const mode = key[3] ?? (/\bmajor\b/.test(song.key.toLowerCase()) ? "major" : "minor");
+    const name = `${key[1].toUpperCase()}${accidental(key[2])} ${mode}`;
+    ops.push(op({ action: "set_key", key: name }));
+    said.push(`now in ${name}`);
+  }
 
   const progression = extractProgression(transcript);
   if (progression) {
@@ -156,18 +175,21 @@ export function parseLocally(transcript: string, song: Song, ctx: LocalContext):
 
   if (/\b(pad|strings)\b/.test(text) && !byRole("pad") && !swap) add("pad", { instrument: /strings/.test(text) ? "strings" : "pad" });
 
-  if (/\bdrums?\b|\bbeat\b|\bkick\b/.test(text)) {
+  const groove = DRUM_WORDS.find(([re]) => re.test(text))?.[1];
+  if (/\bdrums?\b|\bbeat\b|\bkick\b/.test(text) || groove) {
     const live = /\blive\b|\breal\b|\bacoustic\b/.test(text);
     const kit = live ? "kit_live" : /808/.test(text) ? "kit_808" : /909/.test(text) ? "kit_909" : null;
     let drums = byRole("drums");
     const s = style ?? song.style;
-    const pattern = isStyle(s) ? STYLES[s].drums : "four_on_floor";
+    const pattern = groove ?? (isStyle(s) ? STYLES[s].drums : "four_on_floor");
+    const isNew = !drums;
     if (!drums) drums = add("drums", { instrument: kit ?? (s === "disco" ? "kit_disco" : "kit_909"), pattern });
     edit(drums, (t) => {
       if (kit) t.instrument = kit;
-      if (live) Object.assign(t, { pattern: "live_groove", humanize: 0.45 });
+      if (live && !groove) Object.assign(t, { pattern: "live_groove", humanize: 0.45 });
+      if (groove) t.pattern = groove;
     });
-    said.push(live ? "live drums" : "drums in");
+    said.push(groove ? `drums on ${groove.replace(/_/g, " ")}` : live ? "live drums" : isNew ? "drums in" : "drums updated");
   }
 
   for (const perc of ROLE_INSTRUMENTS.perc) {

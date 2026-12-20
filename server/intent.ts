@@ -31,7 +31,10 @@ Return:
 - ops: the edits, applied in order. Use as few as possible.
 
 Ops (every field not used by an op is null):
-- set_tempo {bpm}. set_key {key: "D minor"}. set_style {style: "disco"}.
+- set_tempo {bpm}. set_style {style: "disco"}.
+- set_key {key: "D minor"}: the app moves the chords into the new key itself (same chords, new key; into
+  another mode each chord takes the new key's quality). For a key change send set_key alone; add
+  set_progression only when they also ask for different chords.
 - set_progression {progression: [{chord, bars}]}: the whole loop in order. Chord symbols: Dm7, Fmaj7, G, C/E,
   Bbsus2, F#m7b5, Am9, E7. "D minor 7, 2 bars, into F major 7, into G" = Dm7 x2, Fmaj7 x1, G x1.
   When chords are set and the key is unclear, set the key from the first chord.
@@ -67,7 +70,10 @@ ${Object.entries(ROLE_PATTERNS)
 - octave: ${OCTAVE_GUIDE}. volume 0-1 (0.4-0.8 typical). transpose: semitones,
   only for parts playing a sung take. rate: arp speed. humanize 0-1: timing/velocity looseness. swing 0-1.
 - fx (all 0-1): reverb, delay, phaser, leslie (rotary speaker), chorus, distortion, filter (1 = open, lower = darker).
-- steps: optional rhythm override, 16 chars per bar of x (accent) o (hit) g (ghost) . (rest); null to use the pattern.
+- steps: optional rhythm override, 16 chars per bar of x (accent) o (hit) g (ghost) . (rest) - (hold the note
+  before); null to use the pattern. Notes on a pattern are short (stabs); "let it ring", "hold the notes",
+  "longer notes", "legato" means holding them: pattern sustained for a chord held its whole length, or steps
+  with holds for a rhythm that rings ("x-------x-------" two half-bar chords, "x--.x--.x--.x--." quarter notes).
 - melody_id / lyrics: the take a track plays (lead and vocal tracks, or any pitched track with pattern melody) and
   the words a vocal sings. Use the take ids you are given. To give a sung line to another part ("put my melody on
   the piano", "let the strings play that"), set that track's pattern to melody and melody_id to the take; to
@@ -87,6 +93,9 @@ ${STYLE_NAMES.map((name) => `  ${name}: ~${STYLES[name].bpm} BPM, ${STYLES[name]
 - "Female vocal" / "make it a singer" / "choir": a vocal track on the latest take (melody_id), with lyrics from that
   take unless they give new words. Female and choir sit higher: if the take's range is mostly below C4, set
   transpose 12. Mute the lead track that played the same take, so the vocal replaces it.
+- Drum grooves: four_on_floor is a kick on every beat with claps and offbeat hats. disco, house and live_groove
+  also put the kick on every beat, so from those, say what changes (the hats and snare), not that the kick
+  arrived. Only say a change happened if your ops make it.
 - Reactions ("nice", "that's sick", "perfect", laughter, chatter between people) change nothing: ops = [].
 - Never invent tracks nobody asked for. Never remove parts unless asked.
 

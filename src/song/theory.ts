@@ -160,3 +160,51 @@ export function mod(n: number, m: number): number {
 function average(xs: number[]): number {
   return xs.reduce((a, b) => a + b, 0) / xs.length;
 }
+
+// --- moving chords to another key ---------------------------------------------------------------------
+
+const FLAT_NAMES = ["C", "Db", "D", "Eb", "E", "F", "Gb", "G", "Ab", "A", "Bb", "B"];
+/** How far each mode's tonic sits above the major key that shares its notes. */
+const MODE_OFFSET: Record<string, number> = { major: 0, minor: 9, dorian: 2, phrygian: 4, lydian: 5, mixolydian: 7 };
+const FLAT_MAJORS = new Set([5, 10, 3, 8, 1, 6]); // F Bb Eb Ab Db Gb
+
+/** A pitch class named the way the key writes it: Bb in F major or G minor, A# in B major. */
+export function spellPitchClass(pc: number, key: Key): string {
+  const major = mod(key.tonic - (MODE_OFFSET[key.mode] ?? 0), 12);
+  return (FLAT_MAJORS.has(major) ? FLAT_NAMES : SHARP_NAMES)[mod(pc, 12)];
+}
+
+// Plain diatonic chords, rebuilt from the new key's scale when the mode changes (Dm7 in D minor is the
+// tonic seventh; in D major it becomes Dmaj7). Colour chords (sus, add9, 9...) keep their colour.
+const TRIADS: Record<string, string> = { "4,7": "", "3,7": "m", "3,6": "dim", "4,8": "aug" };
+const SEVENTHS: Record<string, string> = { "4,7,11": "maj7", "4,7,10": "7", "3,7,10": "m7", "3,6,10": "m7b5", "3,6,9": "dim7" };
+const PLAIN = new Set(["", "m", "min", "maj", "-", "dim", "°", "maj7", "M7", "7", "m7", "m7b5"]);
+
+/**
+ * A chord symbol moved from one key to another. In the same mode every chord moves by the distance between
+ * the keys. Into another mode, a chord on a scale degree goes to the same degree of the new key and takes
+ * that key's quality; a chord outside the key just moves by the distance between the tonics.
+ */
+export function moveChord(symbol: string, from: Key, to: Key): string {
+  const m = /^([A-G][#b♯♭]?)([^/]*)(?:\/([A-G][#b♯♭]?))?$/.exec(symbol.trim().replace(/\s+/g, ""));
+  const chord = parseChord(symbol);
+  if (!m || !chord) return symbol;
+  const suffix = m[2];
+  const shift = to.tonic - from.tonic;
+  const degreeOf = (pc: number) => (from.mode === to.mode ? -1 : from.scale.indexOf(mod(pc - from.tonic, 12)));
+  const move = (pc: number) => {
+    const degree = degreeOf(pc);
+    return degree < 0 ? pc + shift : to.tonic + to.scale[degree];
+  };
+  const root = move(chord.root);
+  let quality = suffix;
+  const degree = degreeOf(chord.root);
+  if (degree >= 0 && PLAIN.has(suffix)) {
+    const step = (n: number) => mod(to.scale[(degree + n) % 7] - to.scale[degree], 12);
+    const triad = `${step(2)},${step(4)}`;
+    const seventh = chord.intervals.length > 3 ? SEVENTHS[`${triad},${step(6)}`] : undefined;
+    quality = seventh ?? TRIADS[triad] ?? suffix;
+  }
+  const bass = m[3] ? `/${spellPitchClass(move(chord.bass), to)}` : "";
+  return `${spellPitchClass(root, to)}${quality}${bass}`;
+}

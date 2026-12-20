@@ -3,7 +3,7 @@ import { emptySong, loopBars, trackLyrics } from "./model";
 import { applyOps, attachTake, makeTrack } from "./ops";
 import { chordAt, eventsAt, type NoteEvent } from "./patterns";
 import { makeOp, type MelodyTake, type Song } from "./schema";
-import { hzToMidi, midiName, midiToHz, parseChord, parseKey, voiceChord } from "./theory";
+import { hzToMidi, midiName, midiToHz, moveChord, parseChord, parseKey, voiceChord } from "./theory";
 
 const op = makeOp;
 
@@ -51,6 +51,35 @@ describe("theory", () => {
     const movement = fmaj7.reduce((sum, n, i) => sum + Math.abs(n - dm7[i]), 0);
     expect(movement).toBeLessThanOrEqual(4); // Dm7 -> Fmaj7 is one note moving a step
     expect(new Set(fmaj7.map((n) => n % 12))).toEqual(new Set([5, 9, 0, 4]));
+  });
+});
+
+describe("moving chords to another key", () => {
+  it.each([
+    ["Dm7", "D minor", "E minor", "Em7"],
+    ["Fmaj7", "D minor", "E minor", "Gmaj7"],
+    ["C/E", "C major", "D major", "D/F#"],
+    ["G", "D minor", "G minor", "C"],
+    ["Bbmaj7", "D minor", "G minor", "Ebmaj7"], // flats in a flat key
+    ["Dm7", "D minor", "D major", "Dmaj7"], // into another mode: the tonic seventh of D major
+    ["Fmaj7", "D minor", "D major", "F#m7"],
+    ["Bb", "D minor", "D major", "Bm"],
+    ["Gsus4", "D minor", "D major", "Gsus4"], // colour chords keep their colour
+    ["A7", "D minor", "E minor", "B7"], // a chord outside the key moves by the distance between them
+  ])("%s in %s becomes %s in %s", (chord, from, to, want) => {
+    expect(moveChord(chord, parseKey(from), parseKey(to))).toBe(want);
+  });
+
+  it("moves the chords on a key change, unless the same request sets the chords", () => {
+    const moved = applyOps(discoSong(), [op({ action: "set_key", key: "E minor" })], { takes: [] }).song;
+    expect(moved.key).toBe("E minor");
+    expect(moved.progression.map((s) => s.chord)).toEqual(["Em7", "Gmaj7", "A"]);
+    const chosen = applyOps(
+      discoSong(),
+      [op({ action: "set_progression", progression: [{ chord: "Am", bars: 4 }] }), op({ action: "set_key", key: "A minor" })],
+      { takes: [] },
+    ).song;
+    expect(chosen.progression.map((s) => s.chord)).toEqual(["Am"]);
   });
 });
 
@@ -240,6 +269,18 @@ describe("patterns", () => {
     expect(at(makeTrack("arp", { pattern: "melody", melody_id: "take1", humanize: 0 }))).toEqual([69]); // an octave up, to the arp
     // Off its melody pattern, the bass plays its own line again.
     expect(at(makeTrack("bass", { pattern: "root", melody_id: "take1", humanize: 0 }))).not.toEqual([33]);
+  });
+
+  it("holds a note for the steps marked '-', up to the chord change", () => {
+    const organ = makeTrack("chords", { instrument: "organ", pattern: "stabs", steps: "x-------x-------", humanize: 0 });
+    const first = eventsAt(organ, ctx(discoSong(), 0))[0] as NoteEvent;
+    expect(first.len).toBe(8);
+    expect(eventsAt(organ, ctx(discoSong(), 1))).toEqual([]); // a hold doesn't strike again
+    const tied = makeTrack("chords", { steps: "x---------------", humanize: 0 });
+    // Fmaj7 lasts one bar (bar 2): a hold can't ring on into the G.
+    expect((eventsAt(tied, ctx(discoSong(), 32))[0] as NoteEvent).len).toBe(16);
+    // Without holds, a stab stays short.
+    expect((eventsAt(makeTrack("chords", { pattern: "stabs", humanize: 0 }), ctx(discoSong(), 0))[0] as NoteEvent).len).toBe(3);
   });
 
   it("stays silent with no progression", () => {

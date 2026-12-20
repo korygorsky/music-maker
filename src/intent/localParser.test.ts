@@ -162,3 +162,26 @@ describe("singing a part", () => {
   });
 });
 
+describe("asking for a groove or a key", () => {
+  it.each([
+    ["four on the floor", "four_on_floor"],
+    ["give me a four on the floor kick", "four_on_floor"],
+    ["four on the flour", "four_on_floor"], // as speech recognition sometimes hears it
+    ["switch to a breakbeat", "breakbeat"],
+    ["half time drums", "halftime"],
+  ])("%s puts the drums on %s", (line, pattern) => {
+    const { track } = session(["we want some disco chords", "add some live drums", line]);
+    expect(track("drums")?.pattern).toBe(pattern);
+  });
+
+  it.each([
+    ["change the key to E minor", "E minor"],
+    ["put it in E minor", "E minor"],
+    ["key of G", "G minor"], // keeps the mode
+  ])("%s moves the song and its chords to %s", (line, key) => {
+    const { song } = session(["play D minor 7 two bars into F major 7 into G", line]);
+    expect(song.key).toBe(key);
+    expect(song.progression[0].chord).not.toBe("Dm7");
+  });
+});
+
