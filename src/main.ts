@@ -15,7 +15,7 @@ import { midiName, midiToHz } from "./song/theory";
 import { describeOp } from "./ui/describe";
 import { NoteHud, Raw, StatusLine, StreamPanel, TrackChips } from "./ui/overlays";
 import { describeSaved, SongsPanel } from "./ui/songsPanel";
-import { MicMeter } from "./ui/micMeter";
+import { listMicInputs, MicMeter } from "./ui/micMeter";
 import { TapButton } from "./ui/tapButton";
 import { Tunnel } from "./visuals/tunnel";
 
@@ -29,7 +29,10 @@ const chips = new TrackChips($("#tracks"));
 const status = new StatusLine($("#pill"), $("#caption"), $("#reply"));
 const recorder = new MelodyRecorder(engine);
 const library = new SongLibrary(browserStore());
-const micMeter = new MicMeter($("#mic"));
+const MIC_KEY = "music-maker.mic"; // the input picked in the mic menu
+const micMeter = new MicMeter($("#mic"), (deviceId) => void pickMic(deviceId));
+const muteButton = $("#mute");
+muteButton.addEventListener("click", () => setMicMuted(!recorder.isMuted));
 const pauseButton = $("#pause");
 pauseButton.addEventListener("click", () => {
   if (started) session.togglePlaying();
@@ -133,6 +136,10 @@ function sync() {
 /** Count in, record the sung melody, turn it into a take. Whatever happens, the HUD and mic routing are put back. */
 async function recordTake(req: RecordRequest) {
   if (recorder.recording) return;
+  if (recorder.isMuted) {
+    status.answer("The mic is muted. Unmute it (Shift+M) to sing.");
+    return;
+  }
   lyrics = [];
   speech.setRoute("lyrics");
   hud.show(true);
@@ -196,6 +203,7 @@ function showListenState() {
     listening: ["LISTENING", "listening"],
     idle: ["HOLD SPACE TO TALK", "idle"],
     off: [started ? "MIC OFF · PRESS M" : "PRESS START", "idle"],
+    muted: ["MIC MUTED · SHIFT+M", "warn"],
     blocked: ["MIC BLOCKED · TYPE BELOW", "warn"],
     unsupported: ["NO SPEECH RECOGNITION IN THIS BROWSER · TYPE BELOW", "warn"],
   };
@@ -219,10 +227,7 @@ async function start() {
   await engine.start();
   speech.enable();
   // Open the mic now, not at the first recording, so the meter shows whether it hears you before you sing.
-  recorder
-    .ensureMic()
-    .then(() => micMeter.attach(recorder.input!))
-    .catch((err) => micMeter.blocked(err instanceof Error ? err.message : String(err)));
+  void openMic();
   sync();
   showListenState();
   stream.push({ t: stamp(), event: "session.start", hint: "talk to start: 'we want some disco chords'" });
@@ -241,6 +246,53 @@ function openSong(id: string): NameResult {
   if (result.ok && started) stream.push({ t: stamp(), event: "session.open", name: result.name });
   status.answer(result.ok ? `“${result.name}”` : result.error);
   return result;
+}
+
+// --- the microphone ----------------------------------------------------------------------------------
+
+async function openMic() {
+  try {
+    await recorder.useDevice(readMicChoice());
+    micMeter.attach(recorder.input!);
+    await showMicInputs();
+    navigator.mediaDevices.addEventListener("devicechange", () => void showMicInputs());
+  } catch (err) {
+    micMeter.blocked(err instanceof Error ? err.message : String(err));
+  }
+}
+
+/** Mute or unmute everything the mic feeds: voice commands, lyrics, the meter and recording. */
+function setMicMuted(muted: boolean) {
+  if (muted) recorder.cancel(); // a take being sung can't go on without the mic
+  recorder.setMuted(muted);
+  speech.setMuted(muted);
+  micMeter.setMuted(muted);
+  muteButton.setAttribute("aria-pressed", String(muted));
+  muteButton.textContent = muted ? "🔇" : "🎙";
+  muteButton.title = muted ? "Unmute the mic (or press Shift+M)" : "Mute the mic: no commands, no singing (or press Shift+M)";
+  status.answer(muted ? "Mic muted" : "Mic on");
+}
+
+async function pickMic(deviceId: string) {
+  try {
+    await recorder.useDevice(deviceId);
+    localStorage.setItem(MIC_KEY, deviceId);
+  } catch (err) {
+    stream.push({ event: "system.notice", message: `Couldn't open that microphone: ${err instanceof Error ? err.message : err}` });
+  }
+  await showMicInputs();
+}
+
+async function showMicInputs() {
+  micMeter.showInputs(await listMicInputs(), recorder.deviceId);
+}
+
+function readMicChoice(): string | null {
+  try {
+    return localStorage.getItem(MIC_KEY);
+  } catch {
+    return null;
+  }
 }
 
 function startNewSong() {
@@ -353,6 +405,10 @@ window.addEventListener("keydown", (e) => {
       input.focus();
       break;
     case "m":
+      if (e.shiftKey) {
+        setMicMuted(!recorder.isMuted);
+        break;
+      }
       // Before Start this only picks the mode; the mic opens when the session starts.
       speech.setMode(speech.mode === "hands-free" ? "push-to-talk" : "hands-free");
       status.answer(speech.mode === "hands-free" ? "Hands-free: just talk" : "Push-to-talk: hold Space");

@@ -409,6 +409,7 @@ footer {
 
 #tap,
 #pause,
+#mute,
 #mic,
 #songs-button {
   font-family: var(--mono);
@@ -428,12 +429,22 @@ footer {
 
 #tap:hover,
 #pause:hover,
+#mute:hover,
 #songs-button:hover {
   border-color: rgba(255, 255, 255, 0.7);
 }
 
 #pause {
   min-width: 3.2em;
+}
+
+#mute[aria-pressed="true"] {
+  border-color: rgba(255, 155, 155, 0.8);
+  background: rgba(255, 74, 90, 0.35);
+}
+
+#mic[data-state="muted"] {
+  color: #ff9b9b;
 }
 
 #mic {
@@ -457,6 +468,21 @@ footer {
 #mic[data-state="blocked"] {
   color: #ff9b9b;
   border-color: rgba(255, 155, 155, 0.6);
+}
+
+.mic-select {
+  font: inherit;
+  color: inherit;
+  background: transparent;
+  border: none;
+  max-width: 16ch;
+  text-overflow: ellipsis;
+  cursor: pointer;
+  outline: none;
+}
+
+.mic-select option {
+  color: #111;
 }
 
 #mic[data-state="off"] canvas,

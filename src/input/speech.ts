@@ -24,7 +24,7 @@ interface Recognition {
 type RecognitionCtor = new () => Recognition;
 
 export type ListenMode = "hands-free" | "push-to-talk";
-export type ListenState = "off" | "listening" | "idle" | "blocked" | "unsupported";
+export type ListenState = "off" | "muted" | "listening" | "idle" | "blocked" | "unsupported";
 /** Where finished sentences go: commands for the producer, or the words of a melody being sung. */
 export type Route = "command" | "lyrics";
 
@@ -42,6 +42,7 @@ export class SpeechInput {
   private enabled = false; // the app has started; nothing listens before that
   private blocked = false; // the user denied the microphone
   private holding = false;
+  private muted = false; // the user muted the mic: nothing is heard, commands or lyrics
   private running = false;
   private pendingInterim = "";
   private interimTimer: number | undefined;
@@ -68,6 +69,12 @@ export class SpeechInput {
     this.reconcile();
   }
 
+  /** Mute: stop hearing anything until unmuted (noise around, a conversation that isn't for the app). */
+  setMuted(muted: boolean) {
+    this.muted = muted;
+    this.reconcile();
+  }
+
   holdStart() {
     if (this.mode !== "push-to-talk" || this.holding) return;
     this.holding = true;
@@ -85,7 +92,7 @@ export class SpeechInput {
 
   /** Should the recognizer be running right now? The one place that decides. */
   private get wanted(): boolean {
-    if (!this.ctor || !this.enabled || this.blocked) return false;
+    if (!this.ctor || !this.enabled || this.blocked || this.muted) return false;
     return this.mode === "hands-free" || this.route === "lyrics" || this.holding;
   }
 
@@ -99,6 +106,7 @@ export class SpeechInput {
   }
 
   private idleState(): ListenState {
+    if (this.muted) return "muted";
     return this.enabled && this.mode === "push-to-talk" ? "idle" : "off";
   }
 

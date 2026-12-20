@@ -23,8 +23,10 @@
           <span id="tap-count"></span>
         </button>
         <button id="pause" type="button" title="Pause or play the music (or press P)" aria-label="Pause">⏸</button>
+        <button id="mute" type="button" aria-pressed="false" title="Mute the mic: no commands, no singing (or press Shift+M)">🎙</button>
         <div id="mic" data-state="off" title="What the microphone hears">
           <canvas width="128" height="40" aria-hidden="true"></canvas><span class="mic-label">MIC</span>
+          <select class="mic-select" aria-label="Microphone" hidden></select>
         </div>
         <button id="songs-button" type="button" title="Save, load or start a song (or press S)">SONGS</button>
       </div>

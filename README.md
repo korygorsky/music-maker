@@ -37,9 +37,10 @@ much less flexible). The start screen has a **Test the Claude connection** link.
 | Key | |
 |---|---|
 | `M` | switch hands-free / push-to-talk (hold `Space` to talk) |
+| `Shift+M` | mute the mic (or click 🎙): no commands, no singing. The mic meter beside it shows what the mic hears; its menu picks the microphone |
 | `Enter` or `/` | type a request instead |
 | `R` | sing a line |
-| `P` | play / stop |
+| `P` | play / pause (or click ⏸) |
 | `T` | tap the tempo (or click **TAP**): tap on the beat; it follows the average of your last 10 taps |
 | `S` | songs (or click **SONGS**): name this song, open or delete a kept one (drafts included), start a new one |
 | `H` | hide the overlays (visuals only) |

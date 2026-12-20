@@ -28,7 +28,10 @@ export type RecordedMelody = Omit<MelodyTake, "id" | "lyrics">;
 
 export class MelodyRecorder {
   private stream: MediaStream | null = null;
+  private source: MediaStreamAudioSourceNode | null = null;
   private analyser: AnalyserNode | null = null;
+  private wanted: string | null = null; // the input picked, or null for the system default
+  private muted = false;
   private timer: number | undefined;
   private finish: ((melody: RecordedMelody | null) => void) | null = null;
 
@@ -43,17 +46,59 @@ export class MelodyRecorder {
     return this.finish !== null;
   }
 
+  /** The id of the input in use (from the browser, so "default" resolves to a real one), once open. */
+  get deviceId(): string | null {
+    return this.stream?.getAudioTracks()[0]?.getSettings().deviceId ?? null;
+  }
+
+  /** Mute: the mic still runs (so unmuting is instant) but everything it hears is silence. */
+  setMuted(muted: boolean) {
+    this.muted = muted;
+    this.stream?.getAudioTracks().forEach((t) => (t.enabled = !muted));
+  }
+
+  get isMuted(): boolean {
+    return this.muted;
+  }
+
   async ensureMic(): Promise<void> {
-    if (this.analyser) return;
-    this.stream = await navigator.mediaDevices.getUserMedia({
-      // Echo cancellation keeps the speakers out of the pitch tracker; the others would distort the voice.
-      audio: { echoCancellation: true, noiseSuppression: false, autoGainControl: false },
+    if (!this.stream) await this.open();
+  }
+
+  /** Switches to another input (null: the system default). Takes effect at once, mid-recording too: the
+   * analyser stays, only what feeds it changes. Falls back to the default if that input is gone. */
+  async useDevice(deviceId: string | null): Promise<void> {
+    this.wanted = deviceId;
+    await this.open();
+  }
+
+  private async open() {
+    // Echo cancellation keeps the speakers out of the pitch tracker; the others would distort the voice.
+    const audio = (deviceId: string | null): MediaTrackConstraints => ({
+      echoCancellation: true,
+      noiseSuppression: false,
+      autoGainControl: false,
+      ...(deviceId ? { deviceId: { exact: deviceId } } : {}),
     });
+    let stream: MediaStream;
+    try {
+      stream = await navigator.mediaDevices.getUserMedia({ audio: audio(this.wanted) });
+    } catch (err) {
+      if (!this.wanted || !(err instanceof Error) || err.name !== "OverconstrainedError") throw err;
+      this.wanted = null; // unplugged since it was picked
+      stream = await navigator.mediaDevices.getUserMedia({ audio: audio(null) });
+    }
+    this.source?.disconnect();
+    this.stream?.getTracks().forEach((t) => t.stop());
     const ctx = rawAudioContext();
-    const source = ctx.createMediaStreamSource(this.stream);
-    this.analyser = ctx.createAnalyser();
-    this.analyser.fftSize = 2048;
-    source.connect(this.analyser);
+    if (!this.analyser) {
+      this.analyser = ctx.createAnalyser();
+      this.analyser.fftSize = 2048;
+    }
+    stream.getAudioTracks().forEach((t) => (t.enabled = !this.muted));
+    this.stream = stream;
+    this.source = ctx.createMediaStreamSource(stream);
+    this.source.connect(this.analyser);
   }
 
   /**

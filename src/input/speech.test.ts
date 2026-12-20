@@ -76,4 +76,19 @@ describe("SpeechInput", () => {
     vi.advanceTimersByTime(200);
     expect(FakeRecognition.started).toBe(2);
   });
+
+  it("hears nothing while muted, and resumes when unmuted", async () => {
+    const SpeechInput = await load();
+    const cb = callbacks();
+    const speech = new SpeechInput(cb);
+    speech.enable();
+    speech.setMuted(true);
+    expect(FakeRecognition.live).toHaveLength(0);
+    expect(cb.onState).toHaveBeenLastCalledWith("muted");
+    speech.setRoute("lyrics"); // not even a take's words
+    speech.holdStart();
+    expect(FakeRecognition.live).toHaveLength(0);
+    speech.setMuted(false);
+    expect(FakeRecognition.live).toHaveLength(1);
+  });
 });
