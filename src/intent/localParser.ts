@@ -26,9 +26,9 @@ import { parseChord } from "../song/theory";
 const ROLE_WORDS: [RegExp, Role][] = [
   [/\bbass(?: ?line)?\b/, "bass"],
   [/\b(piano|keys|rhodes)\b/, "keys"],
-  [/\b(?:arps?|arpeggi\w*)\b/, "arp"],
+  [/\barp\w*/, "arp"],
   [/\b(pad|strings?)\b/, "pad"],
-  [/\b(?:drums?|drummer|drumming|beat|kit)\b/, "drums"],
+  [/\b(?:drum\w*|beat|kit)\b/, "drums"], // drums, drumbeat, drumkit, drumline
   [/\b(tambourine|shaker|cowbell|conga|clap|rimshot|percussion|perc)\b/, "perc"],
   [/\b(lead|melody|top ?line)\b/, "lead"],
   [/\b(vocal|vocals|voice|singer)\b/, "vocal"],
@@ -280,12 +280,14 @@ export function parseLocally(transcript: string, song: Song, ctx: LocalContext):
 const VOCAL_WORDS = /\b(vocal|vocals|singer)\b|(?<!own )\bvoice\b/;
 // "Record" only where it's a command ("record", "hit record", "let me record the bass"), so "like a broken
 // record" or "an old vinyl record" never starts a take.
-const SING = /\b(?:sing(?:ing)?|hum(?:ming)?)\b|(?:^|[,.]\s*|\b(?:and|then|let me|let's|lets|i'll|i will|can i|could i|hit|press|start|to|i'm|i am|please|now|ok|okay)\s+)(record(?:ing)?)\b/;
-// A part named after these is what the line is sung against, not for: "sing over the bass", "hum along
-// with the strings", "on top of the chords".
-const SING_BACKING = /\b(?:over|along|with|to|under|against|top)\b/;
-// Role words that name the line rather than a part to play it: "a melody", "a harmony", "my own voice".
-const NAMES_THE_LINE = new Set<Role>(["lead", "chords", "vocal"]);
+const SING =
+  /\b(?:sing(?:ing)?|hum(?:ming)?)\b|(?:^|[,.]\s*|\b(?:and|then|let me|let's|lets|i'll|i will|can i|could i|can you|you can|wanna|gonna|hit|press|start|to|i'm|i am|please|now|ok|okay)\s+)record(?:ing)?\b(?! (?:scratch|player|label|store|button))/;
+// A part named after these isn't the one sung for: the backing ("sing over the bass", "hum along with the
+// strings", "on top of the chords") or the opposite ("without the bass", "instead of the drums").
+const NOT_SUNG_FOR = /\b(?:over|along|with|to|under|against|top|without|instead|than|except|after|before)\b/;
+// Words that name the line itself rather than a part to play it: "a melody", "a harmony", "my own voice".
+// "Synth" and "organ" do name a part (the chords), so "hum a line on the synth" records there.
+const NAMES_THE_LINE = /^(?:melod(?:y|ies)|harmon(?:y|ies)|chords?|top ?line|lead|voice|vocals?|singer)$/;
 
 interface SingRequest {
   role: Role; // the part named, as named; the parser hands drums' lines to a lead with takeRole
@@ -298,7 +300,7 @@ interface SingRequest {
  * - every part named in that clause is taken out of the text, so the rules that add parts and pick an
  *   effects target don't read "for the strings" or "over the drums" as asking for those parts;
  * - the part sung for is the first one named that isn't the line itself (melody, harmony) and isn't
- *   behind a backing word ("over", "along with"). None: the lead.
+ *   behind a backing or opposite word ("over", "along with", "without"). None: the lead.
  * The rest of the request applies as usual.
  */
 function claimSinging(text: string): { sing: SingRequest | null; text: string } {
@@ -311,7 +313,7 @@ function claimSinging(text: string): { sing: SingRequest | null; text: string } 
 
   const target = named.find((m, i) => {
     const since = i ? named[i - 1].at + named[i - 1].word.length : 0;
-    return !NAMES_THE_LINE.has(m.role) && !SING_BACKING.test(clause.slice(since, m.at));
+    return !NAMES_THE_LINE.test(m.word) && !NOT_SUNG_FOR.test(clause.slice(since, m.at));
   });
   let stripped = rest;
   for (const m of [...named].reverse()) stripped = stripped.slice(0, m.at) + stripped.slice(m.at + m.word.length);

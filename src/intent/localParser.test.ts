@@ -228,6 +228,16 @@ describe("singing a part", () => {
     ["it's stuck like a broken record", null],
     ["add vinyl crackle like an old record", null],
     ["turn off record", null],
+    ["add a beat and record scratch", null],
+    ["i wanna record", "lead"],
+    ["we're gonna record now", "lead"],
+    ["can you record me", "lead"],
+    ["i wanna record the bass", "bass"],
+    ["hum a line on the synth", "chords"],
+    ["sing it on the organ", "chords"],
+    ["sing without the bass", "lead"],
+    ["sing it instead of the bass", "lead"],
+    ["sing louder than the bass", "lead"],
   ])("%s records on %s", (line, part) => {
     expect(recordsOn(line)).toBe(part);
   });
@@ -314,3 +324,21 @@ describe("the key a chord progression implies", () => {
     expect(session([line]).song.key).toBe(key);
   });
 });
+
+describe("naming the drums and arp in other words", () => {
+  it.each([
+    ["mute the drumbeat", "remove_track"],
+    ["kill the drumline", "remove_track"],
+  ])("%s works on the drums (%s)", (line, action) => {
+    const song = session(["we want some disco chords", "add some drums"]).song;
+    const ops = parseLocally(line, song, { takes: [], lastTrackId: null, library: { current: "Draft", saved: [] } }).ops;
+    expect(ops.find((o) => o.action === action)?.track_id).toBe(song.tracks.find((t) => t.role === "drums")?.id);
+  });
+
+  it("turns up the drumkit, not the chords", () => {
+    const song = session(["we want some disco chords", "add some drums"]).song;
+    const ops = parseLocally("make the drumkit louder", song, { takes: [], lastTrackId: null, library: { current: "Draft", saved: [] } }).ops;
+    expect(ops.filter((o) => o.track).map((o) => o.track?.role)).toEqual(["drums"]);
+  });
+});
+
