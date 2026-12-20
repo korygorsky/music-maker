@@ -3,7 +3,7 @@ import { emptySong, loopBars, trackLyrics } from "./model";
 import { applyOps, attachTake, makeTrack } from "./ops";
 import { chordAt, eventsAt, type NoteEvent } from "./patterns";
 import { makeOp, type MelodyTake, type Song } from "./schema";
-import { hzToMidi, midiName, midiToHz, moveChord, parseChord, parseKey, voiceChord } from "./theory";
+import { hzToMidi, midiName, midiToHz, chordMover, parseChord, parseKey, voiceChord } from "./theory";
 
 const op = makeOp;
 
@@ -77,7 +77,7 @@ describe("moving chords to another key", () => {
     ["G7/B", "C major", "C minor", "G7/B"],
     ["Dm7", "C major", "F# major", "G#m7"], // a sharp key spells sharp
   ])("%s in %s becomes %s in %s", (chord, from, to, want) => {
-    expect(moveChord(chord, parseKey(from), parseKey(to))).toBe(want);
+    expect(chordMover(parseKey(from), parseKey(to))(chord)).toBe(want);
   });
 
   it("moves the chords on a key change, unless the same request sets the chords", () => {

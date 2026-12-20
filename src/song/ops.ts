@@ -4,6 +4,7 @@
 import { loopBars } from "./model";
 import {
   canPlayTake,
+  takeRole,
   isRhythmic,
   playsTake,
   ROLES,
@@ -150,7 +151,7 @@ function recordTarget(song: Song, op: Op, ctx: ApplyContext): { song: Song; trac
   const existing = findTrack(song, wanted);
   if (existing && canPlayTake(existing.role)) return { song, trackId: existing.id, warning: null };
   const named = ROLES.find((r) => r === wanted.toLowerCase().trim());
-  const role: Role = /voc|sing|voice/i.test(wanted) ? "vocal" : named && canPlayTake(named) ? named : "lead";
+  const role: Role = /voc|sing|voice/i.test(wanted) ? "vocal" : named ? takeRole(named) : "lead";
   const raw = op.track && canPlayTake(op.track.role) ? op.track : makeTrack(role, { id: uniqueId(song, role) });
   const added = upsertTrack(song, raw, "add_track", ctx);
   const warning = existing ? `can't sing a ${existing.role} part, so it goes on a lead` : null;

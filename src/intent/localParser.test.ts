@@ -177,27 +177,67 @@ describe("singing a part", () => {
   const recordsOn = (line: string) => parse(line).ops.find((o) => o.action === "record_melody")?.track_id ?? null;
   const roles = (line: string) => parse(line).ops.flatMap((o) => (o.track ? [`${o.action}:${o.track.role}`] : o.action === "remove_track" ? [`remove:${o.track_id}`] : []));
 
+  // The base song has chords and a bass; a part that isn't there is added under its role's name.
   it.each([
     ["make the melody louder", null],
     ["more reverb on the melody", null],
     ["add a record scratch", null],
-    ["I'm singing the bassline", "bass"],
+    ["record", "lead"],
+    ["let me record", "lead"],
+    ["hit record", "lead"],
+    ["can i record now", "lead"],
+    ["record this", "lead"],
+    ["record another take", "lead"],
     ["let me try singing", "lead"],
     ["record a melody", "lead"],
-    ["let me sing a melody over the bass", "lead"], // over the bass: the bass is what it's sung over
+    ["sing a harmony", "lead"],
+    ["I'm singing the bassline", "bass"],
+    ["record bass", "bass"],
+    ["sing it on the bass", "bass"],
+    ["record me on the bass", "bass"],
+    ["sing a line on the bass", "bass"],
+    ["sing a melody for the bass", "bass"],
+    ["sing something for the bass", "bass"],
+    ["sing a bit of bass", "bass"],
+    ["let me sing a melody for the strings", "pad"],
+    ["hum the string part", "pad"],
+    ["hum a riff on the keys", "keys"],
+    // Sung over, along with or to a part: that part is the backing, not what's sung for.
+    ["let me sing a melody over the bass", "lead"],
+    ["record over the chords", "lead"],
+    ["let me sing along to the bass", "lead"],
+    ["sing to the bass", "lead"],
+    ["i want to hum along with the strings", "lead"],
     ["let me sing the lead and add a bass line", "lead"],
-    ["let me hum the drums", "drums"], // applyOps hands it to a lead (tested above)
+    ["let me hum the drums", "lead"], // drums can't play a sung line
+    ["sing a tambourine part", "lead"],
   ])("%s records on %s", (line, part) => {
     expect(recordsOn(line)).toBe(part);
   });
 
-  it("keeps the other parts a sing request names", () => {
+  it("keeps the other parts a sing request names, and adds none it only mentions", () => {
     expect(roles("I'll hum a melody and add drums")).toContain("add_track:drums");
     expect(roles("let me sing a melody, and bring in some drums")).toContain("add_track:drums");
-    expect(roles("let me sing the drums part and cut the bass")).toEqual(["remove:bass"]);
-    // Effects go on the part being sung for.
-    const louder = parse("let me sing the bass and make it louder").ops.find((o) => o.action === "update_track");
-    expect(louder?.track?.role).toBe("bass");
+    expect(roles("let me sing the drums part and cut the bass")).toEqual(["remove:bass", "add_track:lead"]);
+    expect(roles("let me sing a melody for the strings")).toEqual(["add_track:pad"]);
+    expect(roles("i want to hum along with the strings")).toEqual(["add_track:lead"]);
+    expect(roles("hum a riff on the keys")).toEqual(["add_track:keys"]);
+  });
+
+  it.each([
+    ["let me sing the bass and make it louder", "bass"],
+    ["let me sing a lead and make it louder", "lead"],
+    ["let me sing the keys and add reverb", "keys"],
+    ["hum the arp with lots of delay", "arp"],
+    ["let me sing the drums and make them louder", "lead"],
+  ])("%s puts the effect on the %s", (line, role) => {
+    const changed = parse(line).ops.filter((o) => o.track && o.track.role !== "bass" ? true : o.track?.role === "bass" && o.action === "update_track");
+    expect(changed.map((o) => o.track?.role)).toEqual([role]);
+  });
+
+  it("says when a part can't play a sung line", () => {
+    expect(parse("let me hum the drums").reply).toMatch(/drums can't play a sung line, so sing it on the lead/i);
+    expect(parse("I'll hum a line for the strings").reply).toMatch(/sing the strings on the next bar/i);
   });
 });
 

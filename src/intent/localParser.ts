@@ -5,6 +5,7 @@ import { loopBars, STYLE_NAMES, STYLES, type StyleName } from "../song/model";
 import { makeTrack, uniqueId } from "../song/ops";
 import {
   isRhythmic,
+  takeRole,
   makeOp as op,
   ROLE_INSTRUMENTS,
   type ChordSlot,
@@ -26,7 +27,7 @@ const ROLE_WORDS: [RegExp, Role][] = [
   [/\bbass ?(line)?\b/, "bass"],
   [/\b(piano|keys|rhodes)\b/, "keys"],
   [/\barp|arpeggi/, "arp"],
-  [/\b(pad|strings)\b/, "pad"],
+  [/\b(pad|strings?)\b/, "pad"],
   [/\bdrum|\bbeat\b|\bkit\b/, "drums"],
   [/\b(tambourine|shaker|cowbell|conga|clap|rimshot|percussion|perc)\b/, "perc"],
   [/\b(lead|melody|top ?line)\b/, "lead"],
@@ -60,7 +61,7 @@ export function parseLocally(transcript: string, song: Song, ctx: LocalContext):
   if (songCommand) return { reply: songReply(songCommand), ops: [], song_command: songCommand };
   // A request to sing claims the part it names, so the rules below don't also read "hum a line for the
   // strings" as asking for strings. The rest of the request ("faster, and let me sing") still applies.
-  const { singFor, text } = claimSinging(transcript.toLowerCase().replace(/[’']/g, "'"));
+  const { sing, text } = claimSinging(transcript.toLowerCase().replace(/[’']/g, "'"));
   const ops: Op[] = [];
   const said: string[] = [];
   // Work on a scratch copy so later rules see tracks added by earlier ones.
@@ -119,8 +120,7 @@ export function parseLocally(transcript: string, song: Song, ctx: LocalContext):
     ops.push(op({ action: "set_progression", progression }));
     const first = parseChord(progression[0].chord);
     // The key of the first chord, named the way it was said: "Eb major 7 into..." is in Eb, not D#.
-    const root = /^[A-G][#b]?/.exec(progression[0].chord)?.[0];
-    if (!key && first && root) ops.push(op({ action: "set_key", key: `${root} ${first.intervals.includes(3) ? "minor" : "major"}` }));
+    if (!key && first) ops.push(op({ action: "set_key", key: `${first.rootName} ${first.intervals.includes(3) ? "minor" : "major"}` }));
     said.push(progression.map((s) => s.chord).join(" → "));
   }
 
@@ -206,6 +206,7 @@ export function parseLocally(transcript: string, song: Song, ctx: LocalContext):
 
   // --- singing ----------------------------------------------------------------------------
   let record: Op | null = null;
+  let sungPart: Track | undefined;
   const wantsVocal = VOCAL_WORDS.test(text);
   if (wantsVocal) {
     const register = /\b(female|woman|girl|soprano|diva)\b/.test(text) ? "female_vocal" : /\b(male|man|guy|baritone)\b/.test(text) ? "male_vocal" : /\bchoir\b/.test(text) ? "choir" : "female_vocal";
@@ -218,15 +219,18 @@ export function parseLocally(transcript: string, song: Song, ctx: LocalContext):
     if (lead && take && lead.melody_id === take.id) edit(lead, (t) => (t.muted = true));
     if (!take) record = op({ action: "record_melody", track_id: vocal.id, bars: loopBars(song) });
     said.push(take ? `${register.replace("_", " ")} on your line` : "sing it to me");
-  } else if (singFor) {
-    // The part sung for, by role: applyOps finds it, adds it if it isn't there, or hands a drums line to a lead.
-    record = op({ action: "record_melody", track_id: singFor, bars: loopBars(song) });
-    said.push(singFor === "lead" ? "recording on the next bar, sing it" : `sing the ${singFor} on the next bar`);
+  } else if (sing) {
+    // The part that can play what's sung: the one named, or a lead for drums (the rule applyOps uses too).
+    const role = takeRole(sing.role);
+    sungPart = byRole(role) ?? add(role);
+    record = op({ action: "record_melody", track_id: sungPart.id, bars: loopBars(song) });
+    if (role !== sing.role) said.push(`${sing.word ?? sing.role} can't play a sung line, so sing it on the ${sungPart.id}`);
+    else said.push(sing.word ? `sing the ${sing.word} on the next bar` : "recording on the next bar, sing it");
   }
 
   // --- effects and mix on one track --------------------------------------------------------
-  const named = mentioned ?? singFor; // "let me sing the bass and make it louder": the bass
-  const fxTarget = (named ? byRole(named) : undefined) ?? [...touched].map((id) => tracks.get(id)!).find((t) => t.role !== "perc") ?? fallbackTarget();
+  // "Let me sing the bass and make it louder": the bass.
+  const fxTarget = (mentioned ? byRole(mentioned) : undefined) ?? sungPart ?? [...touched].map((id) => tracks.get(id)!).find((t) => t.role !== "perc") ?? fallbackTarget();
   if (fxTarget) {
     const more = (v: number) => Math.min(1, Math.max(v + 0.35, 0.5));
     const fxRules: [RegExp, (t: Track) => void, string][] = [
@@ -273,29 +277,59 @@ export function parseLocally(transcript: string, song: Song, ctx: LocalContext):
 }
 
 // Asking for a singer ("add a female vocal"): a vocal part, not a request to sing a line yourself.
-const VOCAL_WORDS = /\b(vocal|vocals|singer|voice)\b/;
-const SING = /\b(?:sing(?:ing)?|hum(?:ming)?|record(?:ing)?(?= (?:a|the|my|me|it|some)\b))\b/;
-// Words between the verb and the part it names: "hum a line for the strings", "sing the bass part".
-const SING_FILLER = /^(?:\s+(?:a|an|the|my|some|new|line|part|for|of|along|it|me|to))*\s+/;
+const VOCAL_WORDS = /\b(vocal|vocals|singer)\b|(?<!own )\bvoice\b/;
+// "Record" as a verb ("hit record", "record the bass"), not the noun ("a record scratch").
+const SING = /\b(?:sing(?:ing)?|hum(?:ming)?|(?<!\b(?:a|the|this|that|my|your) )record(?:ing)?(?! (?:scratch|player|label|store|button)))\b/;
+// Words that can stand between the verb and the part sung for: "sing it on the bass", "hum a riff for the
+// keys", "sing a bit of bass". "Melody", "harmony" and the like name the line, not a part.
+const SING_FILLER = new Set(
+  "a an the my some new it me this another again now line part bit of for on melody tune riff something harmony top lead take".split(" "),
+);
+// Words that put the part named after them behind the singing: "sing over the bass", "hum along with
+// the strings". That part is accompaniment: it isn't sung for, and it isn't asked for either.
+const SING_BACKING = new Set(["over", "along", "with", "to", "under", "against"]);
+
+interface SingRequest {
+  role: Role; // the part named, as named: applyOps' takeRole decides what can actually play it
+  word: string | null; // how it was named ("the strings"), for the reply
+}
 
 /**
- * "Let me sing the bassline", "I'll hum a line for the strings": the part a sung line is for, which is the
- * part named right after the verb (else the lead), and the text with that name taken out, so the rules
- * that add parts don't read it as asking for strings. Everything else in the request stays.
- * "Sing a melody over the bass" names no part after "sing", so it goes on the lead and leaves the bass be.
+ * "Let me sing the bassline", "I'll hum a line for the strings", "hit record": what part a sung line is
+ * for, and the text with the parts named in the singing clause taken out, so the rules that add parts
+ * don't read "for the strings" or "over the bass" as asking for them. The singing clause runs from the
+ * verb to the next "and", "then" or comma; the rest of the request applies as usual.
  */
-function claimSinging(text: string): { singFor: Role | null; text: string } {
+function claimSinging(text: string): { sing: SingRequest | null; text: string } {
   const verb = SING.exec(text);
-  if (!verb || /\b(stop|don't)\b/.test(text) || VOCAL_WORDS.test(text)) return { singFor: null, text };
-  const after = verb.index + verb[0].length;
-  const filler = SING_FILLER.exec(text.slice(after));
-  const objectAt = after + (filler ? filler[0].length : 0);
-  const object = text.slice(objectAt);
-  for (const [re, role] of ROLE_WORDS) {
-    const m = re.exec(object);
-    if (m?.index === 0) return { singFor: role, text: text.slice(0, objectAt) + object.slice(m[0].length) };
+  if (!verb || /\b(stop|don't)\b/.test(text) || VOCAL_WORDS.test(text)) return { sing: null, text };
+  const start = verb.index + verb[0].length;
+  const rest = text.slice(start);
+  const clause = rest.slice(0, /\b(?:and|then|but)\b|,/.exec(rest)?.index ?? rest.length);
+  const named = roleWordsIn(clause);
+  const without = (m: { at: number; word: string }) =>
+    text.slice(0, start + m.at) + text.slice(start + m.at + m.word.length);
+
+  for (const m of named) {
+    const before = clause.slice(0, m.at).split(/\s+/).filter(Boolean);
+    if (before.some((w) => SING_BACKING.has(w))) return { sing: { role: "lead", word: null }, text: without(m) };
+    if (!before.every((w) => SING_FILLER.has(w))) break; // "sing the melody really loud on the bass": unclear
+    if (m.role === "lead" || m.word === "harmony") continue; // "a melody for the strings": keep looking
+    return { sing: { role: m.role, word: m.word }, text: without(m) };
   }
-  return { singFor: "lead", text };
+  return { sing: { role: "lead", word: null }, text };
+}
+
+/** The role words in a stretch of text, in the order they're said. */
+function roleWordsIn(text: string): { role: Role; at: number; word: string }[] {
+  const found: { role: Role; at: number; word: string }[] = [];
+  for (const [re, role] of ROLE_WORDS) {
+    for (const m of text.matchAll(new RegExp(re.source, "g"))) {
+      const word = m[0] + (/^\w*/.exec(text.slice(m.index + m[0].length))?.[0] ?? ""); // "drum" -> "drums"
+      if (!found.some((f) => m.index < f.at + f.word.length && f.at < m.index + word.length)) found.push({ role, at: m.index, word });
+    }
+  }
+  return found.sort((a, b) => a.at - b.at);
 }
 
 /** "D minor 7, 2 bars, into F major 7, into G" -> Dm7 x2, Fmaj7, G. */

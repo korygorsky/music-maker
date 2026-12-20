@@ -68,6 +68,7 @@ const CHORD_QUALITIES: [string, number[]][] = [
 export interface Chord {
   symbol: string;
   root: number; // pitch class
+  rootName: string; // the root as written: "Eb", "F#"
   quality: string; // the suffix as written: "m7", "maj7", ""
   intervals: number[];
   bass: number; // pitch class of the lowest note (differs from root for slash chords)
@@ -85,7 +86,7 @@ export function parseChord(symbol: string): Chord | null {
   if (!quality) return null;
   const bass = m[3] ? parsePitchClass(m[3]) : root;
   if (bass === null) return null;
-  return { symbol: s, root, quality: quality[0], intervals: quality[1], bass, slash: Boolean(m[3]) };
+  return { symbol: s, root, rootName: m[1], quality: quality[0], intervals: quality[1], bass, slash: Boolean(m[3]) };
 }
 
 /** How far each mode's tonic sits above the major key that shares its notes. */
@@ -248,8 +249,4 @@ export function chordMover(from: Key, to: Key): (symbol: string) => string {
     const bass = chord.slash ? `/${spellPitchClass(move(chord.bass), to)}` : "";
     return `${spellPitchClass(move(chord.root), to)}${quality}${bass}`;
   };
-}
-
-export function moveChord(symbol: string, from: Key, to: Key): string {
-  return chordMover(from, to)(symbol);
 }
