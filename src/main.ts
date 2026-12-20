@@ -26,7 +26,12 @@ const engine = new Engine();
 const tunnel = new Tunnel($<HTMLCanvasElement>("#tunnel"));
 const stream = new StreamPanel($("#stream"));
 const hud = new NoteHud($("#hud"));
-const chips = new TrackChips($("#tracks"));
+const chips = new TrackChips($("#tracks"), (trackId) => {
+  const muted = session.toggleTrack(trackId);
+  if (muted === null) return;
+  stream.push({ t: stamp(), event: muted ? "track.mute" : "track.unmute", track: trackId });
+  status.answer(muted ? `${trackId} muted` : `${trackId} back in`);
+});
 const status = new StatusLine($("#pill"), $("#caption"), $("#reply"));
 const mic = new Microphone(localStorage);
 const recorder = new MelodyRecorder(engine, mic);

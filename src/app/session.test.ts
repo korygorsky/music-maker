@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { emptySong } from "../song/model";
 import type { MelodyTake } from "../song/schema";
+import { makeTrack } from "../song/ops";
 import { Session } from "./session";
 
 describe("session tempo", () => {
@@ -41,5 +42,19 @@ describe("loading a song", () => {
     session.load(emptySong(), [take("take1"), take("take3")]);
     const added = session.addTake({ bars: 1, startBar: 0, notes: [] }, "lead");
     expect(added.id).toBe("take4");
+  });
+});
+
+describe("muting a track from its chip", () => {
+  it("mutes and brings back one track, as an edit, and ignores tracks that aren't there", () => {
+    const session = new Session();
+    session.replaceSong({ ...emptySong(), tracks: [makeTrack("drums", { id: "drums" }), makeTrack("bass", { id: "bass" })] });
+    const changes: string[] = [];
+    session.subscribe((c) => changes.push(c));
+    expect(session.toggleTrack("drums")).toBe(true);
+    expect(session.song.tracks.map((t) => t.muted)).toEqual([true, false]);
+    expect(session.toggleTrack("drums")).toBe(false);
+    expect(session.toggleTrack("lead")).toBeNull();
+    expect(changes).toEqual(["edit", "edit"]);
   });
 });

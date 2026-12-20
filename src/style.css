@@ -351,6 +351,8 @@ footer {
 }
 
 .chip {
+  color: inherit;
+  cursor: pointer;
   font-family: var(--mono);
   font-size: clamp(10px, 0.8vw, 14px);
   background: var(--panel);
@@ -369,8 +371,16 @@ footer {
   transform: translateY(8px);
 }
 
+.chip:hover {
+  border-color: rgba(255, 255, 255, 0.6);
+}
+
 .chip.muted {
   opacity: 0.35;
+}
+
+.chip.muted .chip-role {
+  text-decoration: line-through;
 }
 
 .chip.hit {

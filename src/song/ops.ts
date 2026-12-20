@@ -164,6 +164,11 @@ export function togglePlaying(song: Song): Song {
   return { ...song, playing: !song.playing };
 }
 
+/** Mutes a track, or brings it back (clicking its chip). */
+export function toggleMuted(song: Song, trackId: string): Song {
+  return { ...song, tracks: song.tracks.map((t) => (t.id === trackId ? { ...t, muted: !t.muted } : t)) };
+}
+
 export function sanitizeTrack(raw: Track, ctx: ApplyContext): Track {
   const { role, fx } = raw;
   const d = makeTrack(role);

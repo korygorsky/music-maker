@@ -3,7 +3,7 @@
 import type { Interpretation } from "../intent/client";
 import type { RecordedMelody } from "../input/recorder";
 import { emptySong } from "../song/model";
-import { applyOps, attachTake, togglePlaying, type ApplyResult } from "../song/ops";
+import { applyOps, attachTake, toggleMuted, togglePlaying, type ApplyResult } from "../song/ops";
 import { makeOp, type Exchange, type MelodyTake, type Song } from "../song/schema";
 
 const MEMORY = 12; // exchanges kept for "it", "more of that", etc.
@@ -97,6 +97,14 @@ export class Session {
   togglePlaying() {
     this.current = togglePlaying(this.current);
     this.onChange();
+  }
+
+  /** Mutes or unmutes one track. Returns whether it's now muted, or null if there's no such track. */
+  toggleTrack(trackId: string): boolean | null {
+    if (!this.current.tracks.some((t) => t.id === trackId)) return null;
+    this.current = toggleMuted(this.current, trackId);
+    this.onChange();
+    return this.current.tracks.find((t) => t.id === trackId)!.muted;
   }
 
   /** Swaps in a whole song (a saved one, or a blank one to start over). Its takes come with it; the

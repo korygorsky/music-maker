@@ -142,10 +142,22 @@ export class NoteHud {
   }
 }
 
+/** The tracks, bottom right. Clicking one mutes it or brings it back. */
 export class TrackChips {
   private readonly chips = new Map<string, HTMLElement>();
 
-  constructor(private readonly root: HTMLElement) {}
+  constructor(
+    private readonly root: HTMLElement,
+    onToggle: (trackId: string) => void,
+  ) {
+    root.addEventListener("click", (e) => {
+      const chip = (e.target as HTMLElement).closest<HTMLElement>(".chip");
+      if (!chip?.dataset.track) return;
+      // A mouse click leaves no focus behind, so Space stays push-to-talk instead of clicking it again.
+      if (e.detail > 0) chip.blur();
+      onToggle(chip.dataset.track);
+    });
+  }
 
   render(song: Song) {
     const ids = new Set(song.tracks.map((t) => t.id));
@@ -158,8 +170,11 @@ export class TrackChips {
     for (const track of song.tracks) {
       let chip = this.chips.get(track.id);
       if (!chip) {
-        chip = document.createElement("div");
+        const button = document.createElement("button");
+        button.type = "button";
+        chip = button;
         chip.className = "chip enter";
+        chip.dataset.track = track.id;
         this.root.appendChild(chip);
         this.chips.set(track.id, chip);
         const c = chip;
@@ -167,6 +182,8 @@ export class TrackChips {
       }
       chip.dataset.role = track.role;
       chip.classList.toggle("muted", track.muted);
+      chip.setAttribute("aria-pressed", String(!track.muted));
+      chip.title = track.muted ? `Bring back the ${track.id}` : `Mute the ${track.id}`;
       chip.innerHTML = `<span class="chip-role">${track.id}</span><span class="chip-inst">${track.instrument.replace(/_/g, " ")}</span>${fxBadges(track)}`;
     }
   }
