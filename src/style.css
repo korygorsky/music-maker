@@ -408,6 +408,8 @@ footer {
 }
 
 #tap,
+#pause,
+#mic,
 #songs-button {
   font-family: var(--mono);
   font-size: clamp(11px, 0.95vw, 16px);
@@ -425,8 +427,41 @@ footer {
 }
 
 #tap:hover,
+#pause:hover,
 #songs-button:hover {
   border-color: rgba(255, 255, 255, 0.7);
+}
+
+#pause {
+  min-width: 3.2em;
+}
+
+#mic {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  cursor: default;
+  color: var(--dim);
+}
+
+#mic canvas {
+  width: 64px;
+  height: 20px;
+}
+
+#mic[data-state="hearing"] {
+  color: #7dffb0;
+  border-color: rgba(125, 255, 176, 0.6);
+}
+
+#mic[data-state="blocked"] {
+  color: #ff9b9b;
+  border-color: rgba(255, 155, 155, 0.6);
+}
+
+#mic[data-state="off"] canvas,
+#mic[data-state="blocked"] canvas {
+  display: none;
 }
 
 #tap.beat {

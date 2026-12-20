@@ -159,6 +159,12 @@ export function makeOp(o: Partial<Op> & Pick<Op, "action">): Op {
 /** Longest song name kept; longer ones are cut. */
 export const SONG_NAME_MAX = 60;
 
+/** A song name as typed or said, tidied: trimmed and cut to SONG_NAME_MAX. Null when nothing is left. */
+export function songName(raw: string): string | null {
+  const name = raw.trim().slice(0, SONG_NAME_MAX).trim();
+  return name || null;
+}
+
 // Saving, opening and starting songs: not edits to the song, so not ops. The app carries it out after the edits.
 export const SongCommandSchema = z.object({
   action: z.enum(["save", "load", "new"]),
@@ -219,7 +225,7 @@ export const LIBRARY_VIEW_MAX = 100;
 /** The songs kept in the browser, as the AI sees them: enough to save under a name or find one to load. */
 export const LibraryViewSchema = z.object({
   current: z.string().max(SONG_NAME_MAX), // the open song's name
-  saved: z.array(z.string().max(SONG_NAME_MAX)).max(LIBRARY_VIEW_MAX), // kept songs' names, newest first
+  saved: z.array(z.string().max(SONG_NAME_MAX)).max(LIBRARY_VIEW_MAX), // kept songs' names: named ones, then drafts
 });
 export type LibraryView = z.infer<typeof LibraryViewSchema>;
 

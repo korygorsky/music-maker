@@ -111,7 +111,7 @@ describe("other requests", () => {
 });
 
 describe("song commands, offline", () => {
-  const library = { current: "Draft", saved: ["Disco jam", "Night Drive", "Lofi sketch", "Bass song"] };
+  const library = { current: "Draft", saved: ["Disco jam", "Night Drive", "Lofi sketch", "Bass song", "Drum jam", "Chorus idea", "Piano thing"] };
   const parse = (line: string) => parseLocally(line, emptySong(), { takes: [], lastTrackId: null, library });
   const command = (line: string) => parse(line).song_command;
 
@@ -124,6 +124,7 @@ describe("song commands, offline", () => {
     expect(command("load disco jam")).toEqual({ action: "load", name: "Disco jam" });
     expect(command("open the lofi one")).toEqual({ action: "load", name: "Lofi sketch" });
     expect(command("go back to night drive")).toEqual({ action: "load", name: "Night Drive" });
+    expect(command("open the drum jam song")).toEqual({ action: "load", name: "Drum jam" });
   });
 
   it("starts a new song", () => {
@@ -132,7 +133,17 @@ describe("song commands, offline", () => {
   });
 
   it("never mistakes a music request for a song command", () => {
-    for (const line of ["open up the filter on the bass", "open it up", "start over with the drums", "don't save it", "bring in a disco bassline", "open up the bass filter"]) {
+    for (const line of [
+      "open up the filter on the bass",
+      "open it up",
+      "open up the bass",
+      "open up the piano",
+      "OK open the bass",
+      "go back to the chorus",
+      "start over with the drums",
+      "don't save it",
+      "bring in a disco bassline",
+    ]) {
       expect(command(line), line).toBeNull();
     }
   });

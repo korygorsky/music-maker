@@ -3,13 +3,31 @@
 import { hzToMidi, midiToHz } from "../song/theory";
 import type { MelodyNote } from "../song/schema";
 
+/** Quietest frame treated as singing (RMS, about -48 dBFS). Low, since mics differ a lot and auto gain is off. */
+export const MIN_VOICE_LEVEL = 0.004;
+/** How low a YIN dip must go to count as a pitch. A clean voice dips far lower; one sung over music
+ * bleeding from the speakers often only gets to 0.2-0.35. */
+const DIP_LIMIT = 0.4;
+/** Notes this much quieter than the loudest one in a take are bleed from the speakers, not the singer. */
+const BLEED_RATIO = 1 / 8; // about -18 dB
+
 export interface PitchReading {
   hz: number;
   clarity: number; // 0-1, how periodic the frame is
 }
 
-/** YIN pitch detection (de Cheveigné & Kawahara). Returns null for unvoiced or silent frames. */
-export function detectPitch(buf: Float32Array, sampleRate: number, minHz = 70, maxHz = 1100, threshold = 0.15): PitchReading | null {
+/** The sung pitch of one frame (Hz), or null when it isn't singing: too quiet, or not periodic enough. */
+export function voicedPitch(buf: Float32Array, sampleRate: number, level = rms(buf)): number | null {
+  if (level < MIN_VOICE_LEVEL) return null;
+  return detectPitch(buf, sampleRate)?.hz ?? null;
+}
+
+/**
+ * YIN pitch detection (de Cheveigné & Kawahara): the bottom of the first dip under DIP_LIMIT. Always the
+ * first dip, never the deepest: the dip at twice the period is often deeper, and would read an octave low.
+ * Returns null for unvoiced or silent frames.
+ */
+export function detectPitch(buf: Float32Array, sampleRate: number, minHz = 70, maxHz = 1100): PitchReading | null {
   const maxTau = Math.min(Math.floor(sampleRate / minHz), Math.floor(buf.length / 2));
   const minTau = Math.max(2, Math.floor(sampleRate / maxHz));
   if (maxTau <= minTau) return null;
@@ -32,15 +50,8 @@ export function detectPitch(buf: Float32Array, sampleRate: number, minHz = 70, m
     running += diff[tau];
     cmnd[tau] = running === 0 ? 1 : (diff[tau] * tau) / running;
   }
-  let tau = -1;
-  for (let t = minTau; t <= maxTau; t++) {
-    if (cmnd[t] < threshold) {
-      while (t + 1 <= maxTau && cmnd[t + 1] < cmnd[t]) t++;
-      tau = t;
-      break;
-    }
-  }
-  if (tau < 0) return null;
+  const tau = firstDip(cmnd, minTau, maxTau, DIP_LIMIT);
+  if (tau === null) return null;
   // Parabolic interpolation for sub-sample accuracy.
   const a = cmnd[tau - 1] ?? cmnd[tau];
   const b = cmnd[tau];
@@ -48,6 +59,23 @@ export function detectPitch(buf: Float32Array, sampleRate: number, minHz = 70, m
   const denom = a - 2 * b + c;
   const refined = denom !== 0 ? tau + (a - c) / (2 * denom) : tau;
   return { hz: sampleRate / refined, clarity: 1 - b };
+}
+
+/** The bottom of the first dip under `limit`, or null if there is none. */
+function firstDip(cmnd: Float32Array, minTau: number, maxTau: number, limit: number): number | null {
+  for (let t = minTau; t <= maxTau; t++) {
+    if (cmnd[t] < limit) {
+      while (t + 1 <= maxTau && cmnd[t + 1] < cmnd[t]) t++;
+      return t;
+    }
+  }
+  return null;
+}
+
+/** A level (RMS) as 0-1 for a meter: MIN_VOICE_LEVEL (-48 dBFS) to -12 dBFS. */
+export function levelMeter(level: number): number {
+  const db = 20 * Math.log10(Math.max(level, 1e-6));
+  return Math.min(1, Math.max(0, (db + 48) / 36));
 }
 
 export function rms(buf: Float32Array): number {
@@ -71,22 +99,21 @@ export interface Frame {
 }
 
 /**
- * Groups pitch frames into notes. A note ends on silence or when the pitch moves more than
- * `jump` semitones away from where the note settled; very short blips are dropped.
+ * Groups pitch frames into notes. A frame with no pitch (voicedPitch said it isn't singing) is silence. A
+ * note ends on silence or when the pitch moves more than `jump` semitones away from where the note
+ * settled; very short blips are dropped.
  */
 export class NoteSegmenter {
   private frames: Frame[] = [];
   private readonly done: SungNote[] = [];
 
   constructor(
-    private readonly minLevel = 0.012,
     private readonly jump = 0.75,
     private readonly minDuration = 0.06,
   ) {}
 
   push(frame: Frame): SungNote | null {
-    const voiced = frame.hz !== null && frame.level >= this.minLevel;
-    if (!voiced) return this.flush(frame.time);
+    if (frame.hz === null) return this.flush(frame.time);
     const midi = hzToMidi(frame.hz!);
     if (this.frames.length >= 3) {
       const settled = median(this.frames.map((f) => hzToMidi(f.hz!)));
@@ -132,14 +159,16 @@ export class NoteSegmenter {
 }
 
 /**
- * Snaps sung notes onto a 16th grid that starts at `start` (seconds), keeps those inside
- * `totalSteps`, and resolves overlaps so the result is a playable monophonic line.
+ * Snaps sung notes onto a 16th grid that starts at `start` (seconds), keeps those inside `totalSteps`,
+ * drops ones far quieter than the singer (bleed), and resolves overlaps so the result is a playable
+ * monophonic line.
  */
 export function quantize(notes: SungNote[], start: number, bpm: number, totalSteps: number): MelodyNote[] {
   const stepSeconds = 60 / bpm / 4;
   const out: MelodyNote[] = [];
   const peak = Math.max(0.0001, ...notes.map((n) => n.level));
   for (const n of notes) {
+    if (n.level < peak * BLEED_RATIO) continue;
     const step = Math.round((n.start - start) / stepSeconds);
     if (step < 0 || step >= totalSteps) continue;
     const len = Math.max(1, Math.round((n.end - n.start) / stepSeconds));

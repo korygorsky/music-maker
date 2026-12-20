@@ -3,7 +3,7 @@
 // yet is a draft; naming it makes it a saved song. Old drafts beyond the newest few are let go.
 // Everything read back is checked against the schema; anything that doesn't fit is skipped, not trusted.
 import { z } from "zod";
-import { LIBRARY_VIEW_MAX, MelodyTakeSchema, SONG_NAME_MAX, SongSchema, type LibraryView } from "../song/schema";
+import { LIBRARY_VIEW_MAX, MelodyTakeSchema, SONG_NAME_MAX, SongSchema, songName, type LibraryView } from "../song/schema";
 
 const SONGS_KEY = "music-maker.songs";
 const OPEN_KEY = "music-maker.open"; // id of the song that was open
@@ -110,12 +110,6 @@ export class SongLibrary {
       return { ok: false, error: err instanceof Error && err.name === "QuotaExceededError" ? "Browser storage is full" : "Can't save in this browser" };
     }
   }
-}
-
-/** A song name as typed or said, tidied: trimmed and cut to SONG_NAME_MAX. Null when nothing is left. */
-export function songName(raw: string): string | null {
-  const name = raw.trim().slice(0, SONG_NAME_MAX).trim();
-  return name || null;
 }
 
 /** A name for a song nobody has named yet: "Draft · Dec 20, 2:14 PM". */

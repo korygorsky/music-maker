@@ -111,7 +111,7 @@ export class NoteHud {
         </div>
       </div>
       <div class="hud-foot">
-        <span>FREQ <b data-el="freq">–</b></span><span>MIDI <b data-el="midi">–</b></span><span>VEL <b data-el="vel">–</b></span>
+        <span>FREQ <b data-el="freq">–</b></span><span>MIDI <b data-el="midi">–</b></span><span>LEVEL <b data-el="vel">–</b></span>
         <span class="hud-cents"><span class="hud-meter"><i data-el="needle"></i></span><b data-el="cents">0¢</b></span>
       </div>`;
     root.querySelectorAll<HTMLElement>("[data-el]").forEach((n) => (this.el[n.dataset.el!] = n));

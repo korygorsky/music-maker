@@ -15,6 +15,7 @@ import { midiName, midiToHz } from "./song/theory";
 import { describeOp } from "./ui/describe";
 import { NoteHud, Raw, StatusLine, StreamPanel, TrackChips } from "./ui/overlays";
 import { describeSaved, SongsPanel } from "./ui/songsPanel";
+import { MicMeter } from "./ui/micMeter";
 import { TapButton } from "./ui/tapButton";
 import { Tunnel } from "./visuals/tunnel";
 
@@ -28,6 +29,11 @@ const chips = new TrackChips($("#tracks"));
 const status = new StatusLine($("#pill"), $("#caption"), $("#reply"));
 const recorder = new MelodyRecorder(engine);
 const library = new SongLibrary(browserStore());
+const micMeter = new MicMeter($("#mic"));
+const pauseButton = $("#pause");
+pauseButton.addEventListener("click", () => {
+  if (started) session.togglePlaying();
+});
 const tapButton = new TapButton($("#tap"), {
   enabled: () => started,
   onTempo: (bpm) => session.setTempo(bpm),
@@ -118,6 +124,8 @@ function sync() {
   engine.update(song, takes);
   tunnel.setTempo(song.bpm);
   tapButton.showTempo(song.bpm);
+  pauseButton.textContent = song.playing ? "⏸" : "▶";
+  pauseButton.setAttribute("aria-label", song.playing ? "Pause" : "Play");
   chips.render(song);
   stream.session(song, elapsed());
 }
@@ -139,9 +147,9 @@ async function recordTake(req: RecordRequest) {
         status.set(`SING IN ${beats}`, "recording");
         hud.phase(`IN ${beats}`);
       },
-      onRecording: (done, bars) => {
-        status.set(`RECORDING ${Math.min(done + 1, bars)}/${bars}`, "recording");
-        hud.phase("LIVE");
+      onRecording: ({ barsDone, bars, seconds, totalSeconds }) => {
+        status.set(`RECORDING ${Math.min(barsDone + 1, bars)}/${bars}`, "recording");
+        hud.phase(`LIVE ${seconds.toFixed(1)}s / ${totalSeconds.toFixed(1)}s`);
       },
       onLive: (reading) => hud.update(reading),
     });
@@ -210,6 +218,11 @@ async function start() {
   $("#start").classList.add("gone");
   await engine.start();
   speech.enable();
+  // Open the mic now, not at the first recording, so the meter shows whether it hears you before you sing.
+  recorder
+    .ensureMic()
+    .then(() => micMeter.attach(recorder.input!))
+    .catch((err) => micMeter.blocked(err instanceof Error ? err.message : String(err)));
   sync();
   showListenState();
   stream.push({ t: stamp(), event: "session.start", hint: "talk to start: 'we want some disco chords'" });

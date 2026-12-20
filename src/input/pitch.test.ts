@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { lyricsToVowels } from "../audio/vowels";
-import { beatLabel, detectPitch, NoteSegmenter, quantize, type SungNote } from "./pitch";
+import { beatLabel, detectPitch, NoteSegmenter, quantize, voicedPitch, type SungNote } from "./pitch";
 
 const SR = 48000;
 
@@ -82,5 +82,62 @@ describe("labels and lyrics", () => {
   it("turns sung words into one vowel per syllable", () => {
     expect(lyricsToVowels("getting on the moon")).toEqual(["e", "i", "o", "e", "u"]);
     expect(lyricsToVowels("")).toEqual(["a"]);
+  });
+});
+
+describe("voicedPitch on a voice the mic hears over the music", () => {
+  // A sung note with vibrato and harmonics, plus chords bleeding from the speakers, plus noise.
+  function sung(t0: number, hz: number, voice: number, music: number) {
+    const buf = new Float32Array(2048);
+    let seed = Math.floor(t0 * 1e6) || 1;
+    for (let i = 0; i < buf.length; i++) {
+      const t = t0 + i / SR;
+      const phase = 2 * Math.PI * hz * (t - (0.0175 * Math.cos(2 * Math.PI * 5.5 * t)) / (2 * Math.PI * 5.5));
+      let v = 0;
+      for (let h = 1; h <= 8; h++) v += Math.sin(phase * h + h) / (h * 1.3);
+      let m = 0;
+      for (const f of [110, 130.8, 164.8, 261.6, 329.6]) m += Math.sin(2 * Math.PI * f * t) * 0.3 + Math.sin(4 * Math.PI * f * t) * 0.1;
+      seed = (seed * 16807) % 2147483647;
+      buf[i] = voice * v * 0.4 + music * m * 0.3 + 0.008 * (seed / 2147483647 - 0.5);
+    }
+    return buf;
+  }
+  /** Shares of 100 frames read as the sung note (within `tolerance` semitones), and an octave off. */
+  function readings(hz: number, voice: number, music: number, tolerance: number) {
+    const off = Array.from({ length: 100 }, (_, k) => voicedPitch(sung(k * 0.012, hz, voice, music), SR)).map((r) =>
+      r === null ? null : 12 * Math.log2(r / hz),
+    );
+    return {
+      right: off.filter((d) => d !== null && Math.abs(d) < tolerance).length / 100,
+      octaveOff: off.filter((d) => d !== null && Math.abs(Math.abs(d) - 12) < 0.5).length / 100,
+    };
+  }
+
+  it.each([
+    // Low notes read less precisely (fewer periods per frame); each note's median still lands right.
+    ["a quiet G3", 196, 0.02, 0.005, 0.5, 0.85],
+    ["a quiet E4", 329.6, 0.02, 0.005, 0.5, 0.85],
+    ["a quiet A2", 110, 0.02, 0.005, 1, 0.75],
+    ["a high A4", 440, 0.03, 0.01, 0.5, 0.85],
+    ["G3 through heavy music bleed", 196, 0.05, 0.04, 0.5, 0.85],
+  ])("hears %s, without octave errors", (_, hz, voice, music, tolerance, share) => {
+    const { right, octaveOff } = readings(hz, voice, music, tolerance);
+    expect(right).toBeGreaterThan(share);
+    expect(octaveOff).toBeLessThan(0.05);
+  });
+
+  it("hears nothing in silence or breath", () => {
+    let seed = 7;
+    const breath = (amp: number) => new Float32Array(2048).map(() => ((seed = (seed * 16807) % 2147483647) / 2147483647 - 0.5) * amp);
+    expect(voicedPitch(new Float32Array(2048), SR)).toBeNull();
+    for (const amp of [0.012, 0.034]) expect(voicedPitch(breath(amp), SR)).toBeNull(); // RMS ~0.0035 and ~0.01
+  });
+});
+
+describe("quantize", () => {
+  it("drops notes far quieter than the singer (speaker bleed)", () => {
+    const note = (start: number, midi: number, level: number): SungNote => ({ start, end: start + 0.4, midi, hz: 0, level });
+    const out = quantize([note(0, 67, 0.05), note(0.5, 40, 0.004), note(1, 69, 0.03)], 0, 120, 16);
+    expect(out.map((n) => n.midi)).toEqual([67, 69]);
   });
 });

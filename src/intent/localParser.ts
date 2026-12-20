@@ -17,7 +17,7 @@ import {
   type Song,
   type SongCommand,
   type Track,
-  SONG_NAME_MAX,
+  songName,
 } from "../song/schema";
 import { parseChord, pitchClassName } from "../song/theory";
 
@@ -301,8 +301,10 @@ function capitalize(s: string): string {
 // never switch songs mid-performance.
 const NEW_SONG = /^(?:(?:ok(?:ay)?|let's|can we|please),? )*(?:(?:start )?a new song|new song|start (?:over|fresh|from scratch)|clear everything|blank slate)(?: please)?$/i;
 const SAVE = /^(?:(?:ok(?:ay)?|please),? )*save(?: (?:this|it|the song|this song))?(?: (?:as|called|under) (.+))?$/i;
-const LOAD = /^(?:(?:ok(?:ay)?|please|let's),? )*(?:load|open|go back to)(?: up)?(?: the)?(?: song)? (.+?)(?: song| one)?$/i;
-const FILLER = new Set(["the", "a", "an", "my", "song", "one", "that", "this", "it", "up", "on", "of", "to", "and"]);
+// No "open up": that's the filter idiom ("open up the bass").
+const LOAD = /^(?:(?:ok(?:ay)?|please|let's),? )*(?:load|open(?! up\b)|go back to)(?: the)?(?: song)? (.+?)( song| one)?$/i;
+// Words that don't tell names apart. "song" and "one" aren't here: "Bass song" is not just "the bass".
+const FILLER = new Set(["the", "a", "an", "my", "that", "this", "it", "on", "of", "to", "and"]);
 
 /** "save this as Sunset Disco", "save it", "load disco jam", "open the lofi one", "new song", "start over". */
 export function parseSongCommand(transcript: string, library: LibraryView): SongCommand | null {
@@ -311,21 +313,24 @@ export function parseSongCommand(transcript: string, library: LibraryView): Song
   const save = SAVE.exec(text);
   if (save) return { action: "save", name: cleanName(save[1] ?? "") || null };
   const load = LOAD.exec(text);
-  const name = load ? matchingName(cleanName(load[1]), library.saved) : null;
+  // "the lofi one" / "the disco song" say it's a song, so part of its name is enough; otherwise the whole name.
+  const name = load ? matchingName(cleanName(load[1]), library.saved, !!load[2]) : null;
   return name ? { action: "load", name } : null;
 }
 
 function cleanName(raw: string): string {
-  return raw.replace(/^["“']|["”']$/g, "").replace(/^(called|named) /i, "").trim().slice(0, SONG_NAME_MAX);
+  return songName(raw.replace(/^["“']|["”']$/g, "").replace(/^(called|named) /i, "")) ?? "";
 }
 
-/** The kept name that was meant: an exact match, else the newest whose every meaningful word was said
- * ("the lofi one" finds "Lofi sketch"; "the filter on the bass" finds nothing unless a name is just those). */
-function matchingName(said: string, names: readonly string[]): string | null {
-  const exact = names.find((n) => n.toLowerCase() === said.toLowerCase());
-  if (exact) return exact;
-  const words = (s: string) => s.toLowerCase().split(/[^a-z0-9]+/).filter((w) => w && !FILLER.has(w));
+/** The kept name that was meant, newest first: one with the same meaningful words as what was said, or, when
+ * `partial` ("the lofi one"), one containing them all ("Lofi sketch"). "Open the bass" finds "Bass" only. */
+function matchingName(said: string, names: readonly string[], partial: boolean): string | null {
+  const words = (s: string) => [...new Set(s.toLowerCase().split(/[^a-z0-9]+/).filter((w) => w && !FILLER.has(w)))];
   const want = words(said);
   if (!want.length) return null;
-  return names.find((n) => want.every((w) => words(n).includes(w))) ?? null;
+  const fits = (name: string) => {
+    const have = words(name);
+    return want.every((w) => have.includes(w)) && (partial || have.length === want.length);
+  };
+  return names.find(fits) ?? null;
 }

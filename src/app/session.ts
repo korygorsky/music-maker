@@ -6,7 +6,10 @@ import { emptySong } from "../song/model";
 import { applyOps, attachTake, togglePlaying, type ApplyResult } from "../song/ops";
 import { makeOp, type Exchange, type MelodyTake, type Song } from "../song/schema";
 
-const MEMORY = 12; // exchanges kept for "it", "more of that", etc.
+const MEMORY = 12;
+
+/** An edit changes the open song; a load swaps in another one (not an edit to it). */
+export type SessionChange = "edit" | "load"; // exchanges kept for "it", "more of that", etc.
 
 export class Session {
   private current: Song = emptySong();
@@ -14,16 +17,16 @@ export class Session {
   private readonly exchanges: Exchange[] = [];
   private lastTrack: string | null = null;
   private loads = 0;
-  private readonly listeners = new Set<() => void>();
+  private readonly listeners = new Set<(change: SessionChange) => void>();
 
   /** Hear about every change. Returns a function that stops listening. */
-  subscribe(listener: () => void): () => void {
+  subscribe(listener: (change: SessionChange) => void): () => void {
     this.listeners.add(listener);
     return () => this.listeners.delete(listener);
   }
 
-  private onChange() {
-    for (const listener of this.listeners) listener();
+  private onChange(change: SessionChange = "edit") {
+    for (const listener of this.listeners) listener(change);
   }
 
   get song(): Song {
@@ -104,7 +107,7 @@ export class Session {
     this.takeList.splice(0, this.takeList.length, ...takes);
     this.exchanges.length = 0;
     this.lastTrack = null;
-    this.onChange();
+    this.onChange("load");
   }
 
   /** Dev tools only: put a track in place without going through a sentence. */

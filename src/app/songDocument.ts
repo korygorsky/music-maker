@@ -1,7 +1,8 @@
 // The open song as a document: which kept song it is, its name, and saving it as you go. Every song is
 // kept (a song nobody has named is a draft), so switching songs, reloading or closing the tab loses nothing.
 import { emptySong } from "../song/model";
-import { draftName, newSongId, songName, type SaveResult, type SongLibrary, type StoredSong } from "./library";
+import { songName } from "../song/schema";
+import { draftName, newSongId, type SaveResult, type SongLibrary, type StoredSong } from "./library";
 import type { Session } from "./session";
 
 const AUTOSAVE_MS = 400;
@@ -20,7 +21,7 @@ export class SongDocument {
   private songName = draftName(Date.now());
   private isDraft = true;
   private timer: ReturnType<typeof setTimeout> | undefined;
-  private switching = false;
+  private dirty = false; // edited since it was last kept
   private warned = false;
 
   constructor(
@@ -28,10 +29,12 @@ export class SongDocument {
     private readonly session: Session,
     private readonly events: SongDocumentEvents,
   ) {
-    // Every change to the song is saved shortly after (changes come in bursts: one sentence can be several
-    // edits). Opening a song changes the session too, but that's not an edit, so it isn't saved again.
-    session.subscribe(() => {
-      if (!this.switching) this.scheduleSave();
+    // Every edit is saved shortly after (edits come in bursts: one sentence can be several). Opening a song
+    // isn't an edit, so it's never saved just for being opened or left.
+    session.subscribe((change) => {
+      if (change !== "edit") return;
+      this.dirty = true;
+      this.scheduleSave();
     });
   }
 
@@ -55,10 +58,13 @@ export class SongDocument {
     return last;
   }
 
-  /** Saves now (also what the autosave does). An empty song that was never kept isn't worth a draft. */
+  /** Saves now, if anything changed (also what the autosave does). An empty song that was never kept isn't
+   * worth a draft. */
   flush() {
     clearTimeout(this.timer);
     this.timer = undefined;
+    if (!this.dirty) return;
+    this.dirty = false;
     const { song, takes } = this.session;
     if (!song.tracks.length && !takes.length && !this.library.get(this.id)) return;
     this.report(this.library.put({ id: this.id, name: this.songName, draft: this.isDraft, savedAt: Date.now(), song, takes: [...takes] }));
@@ -79,6 +85,7 @@ export class SongDocument {
     if (taken && taken.id !== this.id) return { ok: false, error: `There's already a song called “${taken.name}”` };
     this.songName = name;
     this.isDraft = false;
+    this.dirty = true; // a new name is a change
     this.flush();
     return { ok: true, name };
   }
@@ -99,7 +106,7 @@ export class SongDocument {
     this.id = newSongId();
     this.songName = draftName(Date.now());
     this.isDraft = true;
-    this.load(emptySong(), []);
+    this.session.load(emptySong(), []);
     this.report(this.library.setOpen(this.id));
     this.events.onSwitch(this);
   }
@@ -119,18 +126,9 @@ export class SongDocument {
     this.id = stored.id;
     this.songName = stored.name;
     this.isDraft = stored.draft;
-    this.load(stored.song, stored.takes);
+    this.session.load(stored.song, stored.takes);
     this.report(this.library.setOpen(this.id));
     this.events.onSwitch(this);
-  }
-
-  private load(...args: Parameters<Session["load"]>) {
-    this.switching = true;
-    try {
-      this.session.load(...args);
-    } finally {
-      this.switching = false;
-    }
   }
 
   private report(result: SaveResult) {

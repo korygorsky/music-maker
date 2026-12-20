@@ -17,6 +17,8 @@ interface Bus {
   delay: Tone.FeedbackDelay;
 }
 
+const DUCKED_GAIN = 0.32; // about -10 dB
+
 export class Engine {
   readonly analyser: Tone.Analyser;
   private song: Song = emptySong();
@@ -24,10 +26,11 @@ export class Engine {
   private readonly channels = new Map<string, Channel>();
   private readonly noteListeners = new Set<NoteListener>();
   private readonly bus: Bus;
+  private readonly output = new Tone.Gain(1).toDestination();
   private lastStep = 0;
 
   constructor() {
-    const limiter = new Tone.Limiter(-1).toDestination();
+    const limiter = new Tone.Limiter(-1).connect(this.output);
     const comp = new Tone.Compressor({ threshold: -16, ratio: 3, attack: 0.01, release: 0.2 }).connect(limiter);
     const input = new Tone.Gain(0.8).connect(comp);
     this.analyser = new Tone.Analyser("fft", 64);
@@ -86,6 +89,13 @@ export class Engine {
 
   get currentStep(): number {
     return this.lastStep;
+  }
+
+  /** Turns the music down while someone sings (about -10 dB), so the speakers bleed less into the mic
+   * and the pitch tracker hears the voice. The visuals still follow the full mix. */
+  duck(on: boolean, at?: number) {
+    this.output.gain.cancelScheduledValues(at ?? Tone.now());
+    this.output.gain.rampTo(on ? DUCKED_GAIN : 1, 0.15, at);
   }
 
   barSeconds(): number {

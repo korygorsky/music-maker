@@ -132,7 +132,9 @@ describe("song document", () => {
     doc.startNew();
     vi.advanceTimersByTime(5000);
     doc.open(a);
-    vi.advanceTimersByTime(500);
+    vi.advanceTimersByTime(5000);
+    doc.flush(); // the tab is hidden, or the page closes
+    doc.startNew(); // and leaving it
     expect(library.get(a)!.savedAt).toBe(savedAt);
   });
 

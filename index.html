@@ -22,6 +22,10 @@
           <span class="tap-label">TAP</span> <span id="tap-bpm">120</span> <span class="tap-unit">BPM</span>
           <span id="tap-count"></span>
         </button>
+        <button id="pause" type="button" title="Pause or play the music (or press P)" aria-label="Pause">⏸</button>
+        <div id="mic" data-state="off" title="What the microphone hears">
+          <canvas width="128" height="40" aria-hidden="true"></canvas><span class="mic-label">MIC</span>
+        </div>
         <button id="songs-button" type="button" title="Save, load or start a song (or press S)">SONGS</button>
       </div>
       <form id="say-form" autocomplete="off">

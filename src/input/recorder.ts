@@ -5,20 +5,21 @@ import type { Engine } from "../audio/engine";
 import type { MelodyNote, MelodyTake } from "../song/schema";
 import { hzToMidi } from "../song/theory";
 import { STEPS_PER_BAR } from "../song/patterns";
-import { beatLabel, detectPitch, NoteSegmenter, quantize, rms } from "./pitch";
+import { beatLabel, levelMeter, NoteSegmenter, quantize, rms, voicedPitch } from "./pitch";
 
 export interface LiveReading {
   midi: number; // rounded
   hz: number;
   cents: number; // how far off the nearest note
-  level: number; // 0-1
+  level: number; // 0-1, for a meter
   noteSeconds: number; // how long the current note has been held
   beat: string; // "1/8." etc.
 }
 
 export interface RecordProgress {
   onCountIn(beatsLeft: number): void;
-  onRecording(barsDone: number, bars: number): void;
+  /** Called every poll while recording, whether or not a note is heard. */
+  onRecording(progress: { barsDone: number; bars: number; seconds: number; totalSeconds: number }): void;
   onLive(reading: LiveReading | null): void;
 }
 
@@ -32,6 +33,11 @@ export class MelodyRecorder {
   private finish: ((melody: RecordedMelody | null) => void) | null = null;
 
   constructor(private readonly engine: Engine) {}
+
+  /** What the mic hears, once it's open (for the meter). */
+  get input(): AnalyserNode | null {
+    return this.analyser;
+  }
 
   get recording(): boolean {
     return this.finish !== null;
@@ -74,9 +80,12 @@ export class MelodyRecorder {
     const buf = new Float32Array(analyser.fftSize);
 
     return new Promise((resolve) => {
+      // The music dips from the first sung bar (the count-in stays full so the beat is easy to hear).
+      this.engine.duck(true, start);
       this.finish = (melody) => {
         window.clearInterval(this.timer);
         this.finish = null;
+        this.engine.duck(false);
         progress.onLive(null);
         resolve(melody);
       };
@@ -86,22 +95,27 @@ export class MelodyRecorder {
         const t = now - latency;
         analyser.getFloatTimeDomainData(buf);
         const level = rms(buf);
-        const reading = detectPitch(buf, ctx.sampleRate);
-        const hz = reading && reading.clarity > 0.75 ? reading.hz : null;
+        const hz = voicedPitch(buf, ctx.sampleRate, level);
 
         if (now < start) progress.onCountIn(Math.ceil((start - now) / beat));
-        else progress.onRecording(Math.min(bars, Math.floor((now - start) / this.engine.barSeconds())), bars);
+        else
+          progress.onRecording({
+            barsDone: Math.min(bars, Math.floor((now - start) / this.engine.barSeconds())),
+            bars,
+            seconds: Math.min(now, end) - start,
+            totalSeconds: end - start,
+          });
 
         if (t >= start - 0.05 && t <= end) segmenter.push({ time: t, hz, level });
         const current = segmenter.current();
-        if (hz && level > 0.012) {
+        if (hz) {
           const midi = hzToMidi(hz);
           const held = current ? t - current.start : 0;
           progress.onLive({
             midi: Math.round(midi),
             hz,
             cents: Math.round((midi - Math.round(midi)) * 100),
-            level: Math.min(1, level * 6),
+            level: levelMeter(level),
             noteSeconds: held,
             beat: beatLabel(Math.max(1, Math.round(held / (60 / bpm / 4)))),
           });
