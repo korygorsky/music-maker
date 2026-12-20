@@ -4,6 +4,7 @@
 import { loopBars, STYLE_NAMES, STYLES, type StyleName } from "../song/model";
 import { makeTrack, uniqueId } from "../song/ops";
 import {
+  canPlayTake,
   isRhythmic,
   makeOp as op,
   ROLE_INSTRUMENTS,
@@ -191,9 +192,11 @@ export function parseLocally(transcript: string, song: Song, ctx: LocalContext):
     if (!take) record = op({ action: "record_melody", track_id: vocal.id, bars: loopBars(song) });
     said.push(take ? `${register.replace("_", " ")} on your line` : "sing it to me");
   } else if (/\b(sing|hum|lead line|melody|top ?line)\b/.test(text) && !/\b(stop|don't)\b/.test(text)) {
-    const lead = byRole("lead") ?? add("lead", { instrument: "saw_lead" });
-    record = op({ action: "record_melody", track_id: lead.id, bars: loopBars(song) });
-    said.push("recording on the next bar, sing it");
+    // "Let me sing the bassline", "I'll hum a line for the strings": that part plays what's sung.
+    const part = mentioned && canPlayTake(mentioned) ? mentioned : "lead";
+    const target = byRole(part) ?? add(part, part === "lead" ? { instrument: "saw_lead" } : {});
+    record = op({ action: "record_melody", track_id: target.id, bars: loopBars(song) });
+    said.push(part === "lead" ? "recording on the next bar, sing it" : `sing the ${target.id} on the next bar`);
   }
 
   // --- effects and mix on one track --------------------------------------------------------

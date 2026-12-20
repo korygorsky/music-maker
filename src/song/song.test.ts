@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { emptySong, loopBars, trackLyrics } from "./model";
-import { applyOps, makeTrack } from "./ops";
+import { applyOps, attachTake, makeTrack } from "./ops";
 import { chordAt, eventsAt, type NoteEvent } from "./patterns";
 import { makeOp, type MelodyTake, type Song } from "./schema";
 import { hzToMidi, midiName, midiToHz, parseChord, parseKey, voiceChord } from "./theory";
@@ -132,6 +132,33 @@ describe("applyOps", () => {
     expect(record?.trackId).toBe("lead");
   });
 
+  it("records onto any pitched part, adding it if needed, and a sung take makes it play that line", () => {
+    const withBass = applyOps(discoSong(), [op({ action: "add_track", track: makeTrack("bass") })], { takes: [] }).song;
+    expect(applyOps(withBass, [op({ action: "record_melody", track_id: "bass" })], { takes: [] }).record?.trackId).toBe("bass");
+    const { song, record } = applyOps(discoSong(), [op({ action: "record_melody", track_id: "pad" })], { takes: [] });
+    expect(record?.trackId).toBe("pad");
+    expect(song.tracks[0].role).toBe("pad");
+
+    const sung = attachTake(withBass, "bass", "take1").tracks[0];
+    expect(sung).toMatchObject({ pattern: "melody", melody_id: "take1" });
+  });
+
+  it("puts a take meant for the drums on a lead instead", () => {
+    const withDrums = applyOps(discoSong(), [op({ action: "add_track", track: makeTrack("drums") })], { takes: [] }).song;
+    const { song, record, warnings } = applyOps(withDrums, [op({ action: "record_melody", track_id: "drums" })], { takes: [] });
+    expect(song.tracks.find((t) => t.id === record?.trackId)?.role).toBe("lead");
+    expect(warnings[0]).toMatch(/can't sing a drums part/);
+  });
+
+  it("gives a part its own pattern back, and keeps it when nothing has been sung", () => {
+    const take: MelodyTake = { id: "take1", bars: 4, startBar: 0, notes: [], lyrics: "" };
+    const singing = makeTrack("bass", { pattern: "melody", melody_id: "take1" });
+    const back = applyOps(discoSong(), [op({ action: "add_track", track: { ...singing, pattern: "walking" } })], { takes: [take] });
+    expect(back.song.tracks[0]).toMatchObject({ pattern: "walking", melody_id: null });
+    const nothingSung = applyOps(discoSong(), [op({ action: "add_track", track: singing })], { takes: [] });
+    expect(nothingSung.song.tracks[0]).toMatchObject({ pattern: "root", melody_id: null });
+  });
+
   it("rejects malformed rhythm overrides", () => {
     const { song } = applyOps(
       discoSong(),
@@ -194,6 +221,25 @@ describe("patterns", () => {
     expect(eventsAt(lead, ctx(discoSong(), 16, [take]))).toHaveLength(1);
     expect((eventsAt(lead, ctx(discoSong(), 48, [take]))[0] as NoteEvent).midis).toEqual([74]);
     expect(eventsAt(lead, ctx(discoSong(), 0, [take]))).toHaveLength(0);
+  });
+
+  it("plays a sung line on the bass two octaves down, and on the lead where it was sung", () => {
+    const take: MelodyTake = {
+      id: "take1",
+      bars: 1,
+      startBar: 0,
+      notes: [
+        { step: 0, len: 2, midi: 57, velocity: 0.8 }, // A3, sung
+        { step: 4, len: 2, midi: 60, velocity: 0.8 },
+      ],
+      lyrics: "",
+    };
+    const at = (track: ReturnType<typeof makeTrack>) => (eventsAt(track, ctx(discoSong(), 0, [take]))[0] as NoteEvent).midis;
+    expect(at(makeTrack("bass", { pattern: "melody", melody_id: "take1", humanize: 0 }))).toEqual([33]); // A1
+    expect(at(makeTrack("lead", { melody_id: "take1", humanize: 0 }))).toEqual([57]);
+    expect(at(makeTrack("arp", { pattern: "melody", melody_id: "take1", humanize: 0 }))).toEqual([69]); // an octave up, to the arp
+    // Off its melody pattern, the bass plays its own line again.
+    expect(at(makeTrack("bass", { pattern: "root", melody_id: "take1", humanize: 0 }))).not.toEqual([33]);
   });
 
   it("stays silent with no progression", () => {

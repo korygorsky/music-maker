@@ -27,11 +27,11 @@ export const INSTRUMENTS = [...new Set(Object.values(ROLE_INSTRUMENTS).flat())] 
 
 /** Patterns each role may use. The first one is the role's default. */
 export const ROLE_PATTERNS = {
-  chords: ["sustained", "stabs", "offbeat", "pulse", "syncopated", "house_stabs"],
-  keys: ["house_stabs", "stabs", "offbeat", "syncopated", "sustained", "pulse"],
-  pad: ["sustained", "pulse"],
-  bass: ["root", "disco_octaves", "live", "walking", "syncopated", "offbeat"],
-  arp: ["up", "down", "updown", "random"],
+  chords: ["sustained", "stabs", "offbeat", "pulse", "syncopated", "house_stabs", "melody"],
+  keys: ["house_stabs", "stabs", "offbeat", "syncopated", "sustained", "pulse", "melody"],
+  pad: ["sustained", "pulse", "melody"],
+  bass: ["root", "disco_octaves", "live", "walking", "syncopated", "offbeat", "melody"],
+  arp: ["up", "down", "updown", "random", "melody"],
   lead: ["melody"],
   vocal: ["melody"],
   drums: ["four_on_floor", "disco", "house", "live_groove", "breakbeat", "halftime"],
@@ -59,10 +59,15 @@ export const ROLE_FAMILY: Record<Role, Family> = {
   perc: "perc",
 };
 export const familyOf = (role: Role): Family => ROLE_FAMILY[role];
-/** Lead and vocal: tracks that play a recorded take. */
-export const playsTake = (role: Role): boolean => ROLE_FAMILY[role] === "melody";
 /** Drums and percussion: tracks that play hits, not pitches. */
 export const isRhythmic = (role: Role): boolean => ROLE_FAMILY[role] === "drums" || ROLE_FAMILY[role] === "perc";
+/** Lead and vocal: parts that only ever play a sung take. */
+export const isMelodic = (role: Role): boolean => ROLE_FAMILY[role] === "melody";
+/** Any pitched part can play a sung take: lead and vocal always, the others with their "melody" pattern
+ * (a sung bassline, a line for the strings). Drums and percussion can't. */
+export const canPlayTake = (role: Role): boolean => !isRhythmic(role);
+export const playsTake = (track: Pick<Track, "role" | "pattern">): boolean =>
+  isMelodic(track.role) || (canPlayTake(track.role) && track.pattern === "melody");
 
 export const RATES = ["1/4", "1/8", "1/16", "1/32"] as const;
 
@@ -99,7 +104,10 @@ export const TrackSchema = z.object({
   humanize: z.number().describe("0-1 timing and velocity looseness; 'live' feel is 0.4-0.7"),
   swing: z.number().describe("0-1 swing of the off 16ths"),
   fx: FxSchema,
-  melody_id: z.string().nullable().describe("id of a recorded melody take, for lead and vocal tracks"),
+  melody_id: z
+    .string()
+    .nullable()
+    .describe("id of a sung take this track plays: lead and vocal tracks, or any pitched track with pattern melody"),
   lyrics: z
     .string()
     .nullable()

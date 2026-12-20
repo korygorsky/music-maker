@@ -148,3 +148,17 @@ describe("song commands, offline", () => {
     }
   });
 });
+
+describe("singing a part", () => {
+  it.each([
+    ["let me sing the bassline", "bass"],
+    ["I'll hum a line for the strings", "pad"],
+    ["let me sing the piano part", "keys"],
+    ["I'll sing it to you", "lead"],
+    ["let me hum the drums", "lead"], // drums can't play a sung line
+  ])("%s records onto the %s", (line, role) => {
+    const { record, song } = session(["we want some disco chords", line]);
+    expect(song.tracks.find((t) => t.id === record?.trackId)?.role).toBe(role);
+  });
+});
+

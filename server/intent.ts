@@ -37,9 +37,12 @@ Ops (every field not used by an op is null):
   When chords are set and the key is unclear, set the key from the first chord.
 - add_track {track}: a new part. update_track {track}: the COMPLETE track after the change, with every unchanged
   field copied from the current state (same id). remove_track {track_id}.
-- record_melody {track_id, bars}: they want to sing a line ("I'll sing it to you", "let me hum the lead").
-  The app records on the next bar for that many bars (default: the loop length) and puts the take on that
-  track. If no lead track exists, add one first (role lead) in the same response, then record onto it.
+- record_melody {track_id, bars}: they want to sing a line ("I'll sing it to you", "let me hum the lead",
+  "let me sing the bassline", "I'll hum a part for the strings"). The app records on the next bar for that
+  many bars (default: the loop length) and puts the take on that track. Any part but drums and percussion
+  can play a sung line: the bass, keys, chords, strings... then play the notes sung (pattern melody), moved
+  into their own register by whole octaves. Record onto the part they name; with none named, the lead. If
+  that part doesn't exist, add it first in the same response, then record onto it.
 - play / stop: only when they clearly ask to start or stop the music.
 
 song_command (null unless they ask to save, open or start a song; songs are kept in the browser,
@@ -62,10 +65,13 @@ ${Object.entries(ROLE_PATTERNS)
   .join("\n")}
 - id: short and stable ("chords", "bass", "keys", "arp", "drums", "tambourine", "lead", "vocal").
 - octave: ${OCTAVE_GUIDE}. volume 0-1 (0.4-0.8 typical). transpose: semitones,
-  only for lead/vocal. rate: arp speed. humanize 0-1: timing/velocity looseness. swing 0-1.
+  only for parts playing a sung take. rate: arp speed. humanize 0-1: timing/velocity looseness. swing 0-1.
 - fx (all 0-1): reverb, delay, phaser, leslie (rotary speaker), chorus, distortion, filter (1 = open, lower = darker).
 - steps: optional rhythm override, 16 chars per bar of x (accent) o (hit) g (ghost) . (rest); null to use the pattern.
-- melody_id / lyrics: for lead and vocal tracks, the take to play and the words to sing. Use the take ids you are given.
+- melody_id / lyrics: the take a track plays (lead and vocal tracks, or any pitched track with pattern melody) and
+  the words a vocal sings. Use the take ids you are given. To give a sung line to another part ("put my melody on
+  the piano", "let the strings play that"), set that track's pattern to melody and melody_id to the take; to
+  give a part its own pattern back, set that pattern (melody_id then goes null).
 
 How to hear requests:
 - "chords" with no chord track: add a chords track. A named sound ("synth", "organ", "strings") picks the

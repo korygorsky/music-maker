@@ -3,8 +3,11 @@
 // role it is used with (zod only knows it is *some* instrument).
 import { loopBars } from "./model";
 import {
+  canPlayTake,
+  isMelodic,
   isRhythmic,
   playsTake,
+  ROLES,
   ROLE_INSTRUMENTS,
   ROLE_PATTERNS,
   type ChordSlot,
@@ -110,13 +113,17 @@ export function applyOps(song: Song, ops: Op[], ctx: ApplyContext): ApplyResult 
         break;
       }
       case "record_melody": {
+        // Any pitched part can take a sung line: the lead, a vocal, or the bass, keys, strings... playing it.
         const wanted = op.track_id ?? op.track?.id ?? "lead";
         const existing = findTrack(next, wanted);
         let trackId: string;
-        if (existing && playsTake(existing.role)) trackId = existing.id;
+        if (existing && canPlayTake(existing.role)) trackId = existing.id;
         else {
-          const role: Role = /voc|sing|voice/i.test(wanted) ? "vocal" : "lead";
-          const added = upsertTrack(next, op.track ?? makeTrack(role, { id: uniqueId(next, role) }), "add_track", ctx);
+          if (existing) warnings.push(`can't sing a ${existing.role} part, so it goes on a lead`);
+          const named = ROLES.find((r) => r === wanted.toLowerCase().trim());
+          const role: Role = /voc|sing|voice/i.test(wanted) ? "vocal" : named && canPlayTake(named) ? named : "lead";
+          const raw = op.track && canPlayTake(op.track.role) ? op.track : makeTrack(role, { id: uniqueId(next, role) });
+          const added = upsertTrack(next, raw, "add_track", ctx);
           next = added.song;
           trackId = added.id;
         }
@@ -155,9 +162,15 @@ function upsertTrack(song: Song, raw: Track, action: "add_track" | "update_track
   return { song: { ...song, tracks: [...song.tracks, track] }, id: track.id };
 }
 
-/** Points a lead or vocal track at a newly recorded take and unmutes it. */
+/** Points a track at a newly recorded take and unmutes it. A bass, keys, strings... part switches to
+ * playing the take (pattern melody) instead of its own pattern. */
 export function attachTake(song: Song, trackId: string, takeId: string): Song {
-  return { ...song, tracks: song.tracks.map((t) => (t.id === trackId ? { ...t, melody_id: takeId, muted: false } : t)) };
+  return {
+    ...song,
+    tracks: song.tracks.map((t) =>
+      t.id === trackId ? { ...t, melody_id: takeId, muted: false, pattern: isMelodic(t.role) ? t.pattern : "melody" } : t,
+    ),
+  };
 }
 
 export function togglePlaying(song: Song): Song {
@@ -174,14 +187,17 @@ export function sanitizeTrack(raw: Track, ctx: ApplyContext): Track {
   const d = makeTrack(role);
   const instruments: readonly string[] = ROLE_INSTRUMENTS[role];
   const patterns: readonly string[] = ROLE_PATTERNS[role];
-  const wantsTake = playsTake(role);
+  let pattern = patterns.includes(raw.pattern) ? raw.pattern : d.pattern;
+  // A bass or keys part asked to play a sung line when nothing has been sung keeps its own pattern.
+  if (pattern === "melody" && !isMelodic(role) && ctx.takes.length === 0) pattern = d.pattern;
+  const wantsTake = playsTake({ role, pattern });
   const knownTake = raw.melody_id !== null && ctx.takes.some((t) => t.id === raw.melody_id);
   const melodyId = !wantsTake ? null : knownTake ? raw.melody_id : (ctx.takes.at(-1)?.id ?? null);
   return {
     id: slug(raw.id) || role,
     role,
     instrument: instruments.includes(raw.instrument) ? raw.instrument : d.instrument,
-    pattern: patterns.includes(raw.pattern) ? raw.pattern : d.pattern,
+    pattern,
     steps: sanitizeSteps(raw.steps),
     octave: Math.round(clamp(raw.octave, 0, 7)),
     transpose: Math.round(clamp(raw.transpose, -24, 24)),

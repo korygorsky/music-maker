@@ -1,7 +1,7 @@
 // Turns a track + the song into the notes for one 16th-note step. Pure and deterministic:
 // the same step always gives the same notes, so the loop is stable but edits apply on the next step.
 import { loopBars } from "./model";
-import { familyOf, type ChordSlot, type MelodyTake, type Pattern, type RolePattern, type Song, type Track } from "./schema";
+import { familyOf, isMelodic, playsTake, type ChordSlot, type MelodyTake, type Pattern, type RolePattern, type Song, type Track } from "./schema";
 import { mod, parseChord, voiceChord, type Chord } from "./theory";
 
 export const STEPS_PER_BAR = 16;
@@ -54,8 +54,9 @@ const VELOCITY: Record<string, number> = { x: 1, o: 0.7, g: 0.25 };
 type HarmonyPattern = RolePattern<"chords" | "keys" | "pad">;
 
 // Each table covers every pattern of its roles: adding a pattern to ROLE_PATTERNS without a rhythm here
-// is a type error.
-const CHORD_RHYTHMS: Record<HarmonyPattern, string> = {
+// is a type error. "melody" has none: a part on it plays a sung take instead (see rawEvents).
+type Own<P extends string> = Exclude<P, "melody">;
+const CHORD_RHYTHMS: Record<Own<HarmonyPattern>, string> = {
   sustained: "x...............",
   stabs: "x.....x...x.....",
   offbeat: "..x...x...x...x.",
@@ -64,7 +65,7 @@ const CHORD_RHYTHMS: Record<HarmonyPattern, string> = {
   house_stabs: "..x..x..x...x..x",
 };
 
-const BASS_RHYTHMS: Record<RolePattern<"bass">, string> = {
+const BASS_RHYTHMS: Record<Own<RolePattern<"bass">>, string> = {
   root: "x...x...x...x...",
   disco_octaves: "x.o.x.o.x.o.x.o.",
   live: "x..o..x.o.g.x.og",
@@ -171,6 +172,7 @@ export function eventsAt(track: Track, ctx: StepContext): StepEvent[] {
 }
 
 function rawEvents(track: Track, ctx: StepContext, step: number): StepEvent[] {
+  if (playsTake(track)) return melodyEvents(track, ctx);
   switch (familyOf(track.role)) {
     case "harmony":
       return chordEvents(track, ctx, step);
@@ -286,11 +288,23 @@ function melodyEvents(track: Track, ctx: StepContext): StepEvent[] {
   const take = track.melody_id ? ctx.takes.get(track.melody_id) : undefined;
   if (!take || !take.notes.length) return [];
   const pos = mod(ctx.absStep - take.startBar * STEPS_PER_BAR, take.bars * STEPS_PER_BAR);
+  const shift = track.transpose + registerShift(track, take);
   const out: StepEvent[] = [];
   take.notes.forEach((n, index) => {
-    if (n.step === pos) out.push({ kind: "note", midis: [n.midi + track.transpose], len: n.len, velocity: n.velocity, offset: 0, index });
+    if (n.step === pos) out.push({ kind: "note", midis: [n.midi + shift], len: n.len, velocity: n.velocity, offset: 0, index });
   });
   return out;
+}
+
+/**
+ * Whole octaves that move a sung line into the part's register: a bassline hummed at voice pitch plays an
+ * octave or two down on the bass, a line for the arp goes up. Lead and vocal play it where it was sung.
+ */
+export function registerShift(track: Track, take: MelodyTake): number {
+  if (isMelodic(track.role) || !take.notes.length) return 0;
+  const sorted = take.notes.map((n) => n.midi).sort((a, b) => a - b);
+  const middle = sorted[Math.floor(sorted.length / 2)];
+  return 12 * Math.round((center(track) - middle) / 12);
 }
 
 function drumEvents(track: Track, ctx: StepContext, step: number): StepEvent[] {
