@@ -60,9 +60,24 @@ interface DrumSound {
 
 type SampleSource = PitchedSource | DrumSource;
 
-const soundfont = (instrument: string, level: number): PitchedSource => ({
+/**
+ * How a soundfont holds a note past the end of its sample (each is about 3 seconds):
+ * - "published": loop points from the public soundfont loop data, looped for as long as the note lasts;
+ * - "ours": loop points this app made (scripts/soundfont-loops.py) for instruments with none published;
+ * - "decays": no loop, the sound dies away by itself the way a plucked or struck one does.
+ */
+type Sustain = "published" | "ours" | "decays";
+
+const soundfont = (instrument: string, level: number, sustain: Sustain): PitchedSource => ({
   kind: "pitched",
-  create: (ctx, opts) => Soundfont(ctx, { kit: "MusyngKite", instrument, ...opts }),
+  create: (ctx, opts) =>
+    Soundfont(ctx, {
+      kit: "MusyngKite",
+      instrument,
+      loadLoopData: sustain !== "decays",
+      ...(sustain === "ours" ? { loopDataUrl: `/loops/MusyngKite/${instrument}-loop.json` } : {}),
+      ...opts,
+    }),
   level,
 });
 
@@ -111,14 +126,14 @@ const SAMPLES: Partial<Record<Instrument, SampleSource>> = {
     create: (ctx, opts) => ElectricPiano(ctx, { instrument: "WurlitzerEP200", ...opts }),
     level: 0.46,
   },
-  organ: soundfont("drawbar_organ", 2.4),
-  strings: soundfont("string_ensemble_1", 0.4),
-  brass: soundfont("brass_section", 2.1),
-  bell: soundfont("celesta", 0.93),
-  live_bass: soundfont("electric_bass_finger", 1.5),
-  slap_bass: soundfont("slap_bass_1", 3.5),
-  flute: soundfont("flute", 4),
-  whistle: soundfont("whistle", 4),
+  organ: soundfont("drawbar_organ", 2.4, "published"),
+  strings: soundfont("string_ensemble_1", 0.4, "ours"),
+  brass: soundfont("brass_section", 2.1, "published"),
+  bell: soundfont("celesta", 0.93, "decays"),
+  live_bass: soundfont("electric_bass_finger", 1.5, "decays"),
+  slap_bass: soundfont("slap_bass_1", 3.5, "decays"),
+  flute: soundfont("flute", 4, "published"),
+  whistle: soundfont("whistle", 4, "published"),
 
   kit_909: kit("roland-tr-909", 1.0),
   kit_808: kit("roland-tr-808", 1.3),
