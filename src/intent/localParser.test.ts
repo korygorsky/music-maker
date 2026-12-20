@@ -173,11 +173,31 @@ describe("singing a part", () => {
     expect(chords.record).not.toBeNull();
   });
 
-  it("doesn't record when a request only names the melody", () => {
-    for (const line of ["make the melody louder", "more reverb on the melody"]) {
-      expect(session(["we want some disco chords", "let me sing it", line]).record?.trackId).toBe("lead");
-      expect(parseLocally(line, emptySong(), { takes: [], lastTrackId: null, library: { current: "Draft", saved: [] } }).ops.some((o) => o.action === "record_melody")).toBe(false);
-    }
+  const parse = (line: string) => parseLocally(line, session(["we want some disco chords", "add a bassline"]).song, { takes: [], lastTrackId: null, library: { current: "Draft", saved: [] } });
+  const recordsOn = (line: string) => parse(line).ops.find((o) => o.action === "record_melody")?.track_id ?? null;
+  const roles = (line: string) => parse(line).ops.flatMap((o) => (o.track ? [`${o.action}:${o.track.role}`] : o.action === "remove_track" ? [`remove:${o.track_id}`] : []));
+
+  it.each([
+    ["make the melody louder", null],
+    ["more reverb on the melody", null],
+    ["add a record scratch", null],
+    ["I'm singing the bassline", "bass"],
+    ["let me try singing", "lead"],
+    ["record a melody", "lead"],
+    ["let me sing a melody over the bass", "lead"], // over the bass: the bass is what it's sung over
+    ["let me sing the lead and add a bass line", "lead"],
+    ["let me hum the drums", "drums"], // applyOps hands it to a lead (tested above)
+  ])("%s records on %s", (line, part) => {
+    expect(recordsOn(line)).toBe(part);
+  });
+
+  it("keeps the other parts a sing request names", () => {
+    expect(roles("I'll hum a melody and add drums")).toContain("add_track:drums");
+    expect(roles("let me sing a melody, and bring in some drums")).toContain("add_track:drums");
+    expect(roles("let me sing the drums part and cut the bass")).toEqual(["remove:bass"]);
+    // Effects go on the part being sung for.
+    const louder = parse("let me sing the bass and make it louder").ops.find((o) => o.action === "update_track");
+    expect(louder?.track?.role).toBe("bass");
   });
 });
 
@@ -212,3 +232,12 @@ describe("asking for a groove or a key", () => {
   });
 });
 
+describe("the key a chord progression implies", () => {
+  it.each([
+    ["play Eb major 7 into Ab major 7 into Bb", "Eb major"],
+    ["play Bb minor into Gb major into Ab", "Bb minor"],
+    ["play Db into Ab", "Db major"],
+  ])("%s is in %s", (line, key) => {
+    expect(session([line]).song.key).toBe(key);
+  });
+});

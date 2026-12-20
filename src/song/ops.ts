@@ -17,7 +17,7 @@ import {
   type Song,
   type Track,
 } from "./schema";
-import { keyName, moveChord, parseChord, parseKey } from "./theory";
+import { chordMover, keyName, parseChord, parseKey } from "./theory";
 
 const ROLE_DEFAULTS: Record<Role, { octave: number; volume: number; rate: Track["rate"]; fx: Partial<Fx> }> = {
   chords: { octave: 4, volume: 0.55, rate: "1/8", fx: { reverb: 0.25 } },
@@ -89,7 +89,8 @@ export function applyOps(song: Song, ops: Op[], ctx: ApplyContext): ApplyResult 
           const from = parseKey(next.key);
           const to = parseKey(op.key);
           if (!chordsSet) {
-            next.progression = next.progression.map((slot) => ({ ...slot, chord: moveChord(slot.chord, from, to) }));
+            const move = chordMover(from, to);
+            next.progression = next.progression.map((slot) => ({ ...slot, chord: move(slot.chord) }));
           }
           next.key = keyName(to);
         }
