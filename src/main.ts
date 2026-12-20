@@ -1,6 +1,8 @@
 import "./style.css";
 import * as Tone from "tone";
+import { browserStore, SongLibrary } from "./app/library";
 import { Session } from "./app/session";
+import { SongDocument, type NameResult } from "./app/songDocument";
 import { Engine } from "./audio/engine";
 import { interpretSpeech } from "./intent/client";
 import { beatLabel } from "./input/pitch";
@@ -8,10 +10,12 @@ import { MelodyRecorder, type RecordedMelody } from "./input/recorder";
 import { SpeechInput, type ListenState } from "./input/speech";
 import { makeTrack, type RecordRequest } from "./song/ops";
 import { STEPS_PER_BAR } from "./song/patterns";
-import type { MelodyTake } from "./song/schema";
+import type { MelodyTake, SongCommand } from "./song/schema";
 import { midiName, midiToHz } from "./song/theory";
 import { describeOp } from "./ui/describe";
 import { NoteHud, Raw, StatusLine, StreamPanel, TrackChips } from "./ui/overlays";
+import { describeSaved, SongsPanel } from "./ui/songsPanel";
+import { TapButton } from "./ui/tapButton";
 import { Tunnel } from "./visuals/tunnel";
 
 const $ = <T extends HTMLElement>(sel: string) => document.querySelector<T>(sel)!;
@@ -23,8 +27,26 @@ const hud = new NoteHud($("#hud"));
 const chips = new TrackChips($("#tracks"));
 const status = new StatusLine($("#pill"), $("#caption"), $("#reply"));
 const recorder = new MelodyRecorder(engine);
+const library = new SongLibrary(browserStore());
+const tapButton = new TapButton($("#tap"), {
+  enabled: () => started,
+  onTempo: (bpm) => session.setTempo(bpm),
+  onRunEnd: (run) => {
+    stream.push({ t: stamp(), event: "tempo.tap", bpm: session.song.bpm, taps: run.taps });
+    status.answer(`${session.song.bpm} BPM`);
+  },
+});
 
-const session = new Session(sync);
+const session = new Session();
+const doc = new SongDocument(library, session, {
+  onSwitch: () => {
+    recorder.cancel();
+    tapButton.reset();
+    $("#resume").hidden = true;
+  },
+  onStorageProblem: (message) => stream.push({ event: "system.notice", message }),
+});
+session.subscribe(sync);
 let sessionStart = performance.now();
 let started = false;
 let queue: Promise<void> = Promise.resolve();
@@ -53,7 +75,20 @@ function say(text: string) {
 async function handle(text: string) {
   const fill = stream.push({ t: stamp(), event: "voice.prompt", transcript: text, intent: new Raw("…") });
   status.set("THINKING", "thinking");
-  const result = await interpretSpeech(text, session.song, session.takes, session.recent, session.lastTrackId);
+  const generation = session.generation;
+  const result = await interpretSpeech(text, {
+    song: session.song,
+    takes: session.takes,
+    recent: session.recent,
+    lastTrackId: session.lastTrackId,
+    library: library.view(doc.name),
+  });
+  if (session.generation !== generation) {
+    // Another song was opened while Claude was thinking: these edits were meant for the old one.
+    fill({ intent: { action: "none" }, skipped: "another song was opened meanwhile" });
+    showListenState();
+    return;
+  }
   const applied = session.apply(text, result);
 
   const intents = result.intent.ops.map((op) => describeOp(op, applied.before, applied.song));
@@ -68,15 +103,21 @@ async function handle(text: string) {
   if (result.problem) console.warn("[intent]", result.problem);
   for (const warning of applied.warnings) console.warn("[ops]", warning);
   status.answer(result.intent.reply);
+  if (result.intent.song_command) runSongCommand(result.intent.song_command);
 
-  if (applied.record) void recordTake(applied.record);
+  // Opening or starting a song replaces this one: a recording asked for in the same breath has no track left.
+  if (applied.record && session.generation === generation) void recordTake(applied.record);
   else showListenState();
 }
 
+/** Everything that shows or plays the session catches up with it. Before Start nothing is shown or
+ * playing yet (a resumed song loads then); start() syncs once the audio is up. */
 function sync() {
+  if (!started) return;
   const { song, takes } = session;
   engine.update(song, takes);
   tunnel.setTempo(song.bpm);
+  tapButton.showTempo(song.bpm);
   chips.render(song);
   stream.session(song, elapsed());
 }
@@ -137,7 +178,7 @@ async function finishTake(melody: RecordedMelody, trackId: string) {
   await new Promise((resolve) => window.setTimeout(resolve, 2500));
   const words = lyrics.join(" ").trim();
   if (words) {
-    session.setLyrics(take.id, words);
+    session.setLyrics(take, words);
     stream.push({ event: "vocal.lyrics", take: take.id, lyrics: words });
   }
 }
@@ -173,6 +214,73 @@ async function start() {
   showListenState();
   stream.push({ t: stamp(), event: "session.start", hint: "talk to start: 'we want some disco chords'" });
 }
+
+// --- songs: every song is kept in this browser -------------------------------------------------------
+
+function saveSong(name: string | null): NameResult {
+  const result = doc.save(name);
+  if (result.ok && started) stream.push({ t: stamp(), event: "session.save", name: result.name });
+  return result;
+}
+
+function openSong(id: string): NameResult {
+  const result = doc.open(id);
+  if (result.ok && started) stream.push({ t: stamp(), event: "session.open", name: result.name });
+  status.answer(result.ok ? `“${result.name}”` : result.error);
+  return result;
+}
+
+function startNewSong() {
+  doc.startNew();
+  if (started) stream.push({ t: stamp(), event: "session.new", name: doc.name });
+  status.answer("New song");
+}
+
+/** "save this as …", "load …", "new song", said out loud. Claude's reply is already on screen; this
+ * replaces it when the command can't be carried out as said. */
+function runSongCommand(command: SongCommand) {
+  switch (command.action) {
+    case "save": {
+      const result = saveSong(command.name);
+      if (!result.ok) status.answer(result.error);
+      break;
+    }
+    case "load": {
+      const stored = command.name ? library.findByName(command.name) : null;
+      if (stored) openSong(stored.id);
+      else status.answer(command.name ? `No song called “${command.name}”` : "Which song?");
+      break;
+    }
+    case "new":
+      startNewSong();
+      break;
+  }
+}
+
+const songs = new SongsPanel($<HTMLDialogElement>("#songs"), {
+  list: () => library.list(),
+  openId: () => doc.openId,
+  currentName: () => (doc.draft ? "" : doc.name),
+  save: saveSong,
+  open: openSong,
+  remove: (id) => doc.delete(id),
+  startNew: startNewSong,
+});
+$("#songs-button").addEventListener("click", () => songs.open());
+
+// Pick up where the last visit left off (the song that was open is kept, so this only reopens it).
+const resumed = doc.resume();
+if (resumed) {
+  $("#resume-text").textContent = `Picks up where you left off: ${resumed.name} · ${describeSaved(resumed)}.`;
+  $("#resume").hidden = false;
+}
+$("#fresh-button").addEventListener("click", startNewSong);
+// Save before the page goes away. pagehide covers closing and reloading; on phones a hidden tab may be
+// discarded without one, so going to the background saves too.
+window.addEventListener("pagehide", () => doc.flush());
+document.addEventListener("visibilitychange", () => {
+  if (document.visibilityState === "hidden") doc.flush();
+});
 
 // --- wiring -------------------------------------------------------------------------------------
 
@@ -215,8 +323,9 @@ $("#say-form").addEventListener("submit", (e) => {
 });
 
 window.addEventListener("keydown", (e) => {
-  if (e.target === input) {
-    if (e.key === "Escape") input.blur();
+  if (songs.isOpen) return; // the panel has its own keys (Escape closes it)
+  if (e.target instanceof HTMLInputElement) {
+    if (e.key === "Escape") e.target.blur();
     return;
   }
   if (e.code === "Space") {
@@ -244,6 +353,13 @@ window.addEventListener("keydown", (e) => {
       break;
     case "p":
       session.togglePlaying();
+      break;
+    case "t":
+      if (!e.repeat) tapButton.tap(e.timeStamp);
+      break;
+    case "s":
+      e.preventDefault(); // or the S lands in the name box
+      songs.open();
       break;
     case "r":
       if (started && !recorder.recording) say("I want to put in a lead line, I'll sing it to you");

@@ -4,7 +4,7 @@ import type { Interpretation } from "../intent/client";
 import type { RecordedMelody } from "../input/recorder";
 import { emptySong } from "../song/model";
 import { applyOps, attachTake, togglePlaying, type ApplyResult } from "../song/ops";
-import type { Exchange, MelodyTake, Song } from "../song/schema";
+import { makeOp, type Exchange, type MelodyTake, type Song } from "../song/schema";
 
 const MEMORY = 12; // exchanges kept for "it", "more of that", etc.
 
@@ -13,8 +13,18 @@ export class Session {
   private readonly takeList: MelodyTake[] = [];
   private readonly exchanges: Exchange[] = [];
   private lastTrack: string | null = null;
+  private loads = 0;
+  private readonly listeners = new Set<() => void>();
 
-  constructor(private readonly onChange: () => void) {}
+  /** Hear about every change. Returns a function that stops listening. */
+  subscribe(listener: () => void): () => void {
+    this.listeners.add(listener);
+    return () => this.listeners.delete(listener);
+  }
+
+  private onChange() {
+    for (const listener of this.listeners) listener();
+  }
 
   get song(): Song {
     return this.current;
@@ -26,6 +36,12 @@ export class Session {
 
   get recent(): readonly Exchange[] {
     return this.exchanges;
+  }
+
+  /** Changes whenever another song is loaded, so work started on the old song (a sentence still being
+   * interpreted) can tell it no longer applies. */
+  get generation(): number {
+    return this.loads;
   }
 
   /** The track the last sentence changed, so "make it darker" knows what "it" is. */
@@ -50,18 +66,28 @@ export class Session {
 
   /** Stores a sung melody as a new take and puts it on the track it was recorded for. */
   addTake(melody: RecordedMelody, trackId: string): MelodyTake {
-    const take: MelodyTake = { ...melody, id: `take${this.takeList.length + 1}`, lyrics: "" };
+    const take: MelodyTake = { ...melody, id: nextTakeId(this.takeList), lyrics: "" };
     this.takeList.push(take);
     this.current = attachTake(this.current, trackId, take.id);
     this.onChange();
     return take;
   }
 
-  /** The words for a take arrive a little after the notes (speech recognition lags). */
-  setLyrics(takeId: string, lyrics: string) {
-    const i = this.takeList.findIndex((t) => t.id === takeId);
+  /** The words for a take arrive a little after the notes (speech recognition lags). Found by identity, not
+   * id: if another song was loaded meanwhile, its take with the same id must not get these words. Words that
+   * arrive after a switch are dropped (the take was already saved without them). */
+  setLyrics(take: MelodyTake, lyrics: string) {
+    const i = this.takeList.indexOf(take);
     if (i < 0) return;
     this.takeList[i] = { ...this.takeList[i], lyrics };
+    this.onChange();
+  }
+
+  /** Sets the tempo directly (tap tempo), with the same limits and rounding as a spoken tempo change. */
+  setTempo(bpm: number) {
+    const next = applyOps(this.current, [makeOp({ action: "set_tempo", bpm })], { takes: this.takeList }).song;
+    if (next.bpm === this.current.bpm) return;
+    this.current = next;
     this.onChange();
   }
 
@@ -70,9 +96,26 @@ export class Session {
     this.onChange();
   }
 
+  /** Swaps in a whole song (a saved one, or a blank one to start over). Its takes come with it; the
+   * conversation starts fresh, since "it" and "that" meant the old song. It starts playing. */
+  load(song: Song, takes: readonly MelodyTake[]) {
+    this.loads++;
+    this.current = { ...song, playing: true };
+    this.takeList.splice(0, this.takeList.length, ...takes);
+    this.exchanges.length = 0;
+    this.lastTrack = null;
+    this.onChange();
+  }
+
   /** Dev tools only: put a track in place without going through a sentence. */
   replaceSong(song: Song) {
     this.current = song;
     this.onChange();
   }
+}
+
+/** take1, take2, ...: one past the highest number in use, so ids stay unique after a song is loaded. */
+function nextTakeId(takes: readonly MelodyTake[]): string {
+  const used = takes.map((t) => Number(/^take(\d+)$/.exec(t.id)?.[1] ?? 0));
+  return `take${Math.max(0, ...used) + 1}`;
 }

@@ -42,6 +42,15 @@ Ops (every field not used by an op is null):
   track. If no lead track exists, add one first (role lead) in the same response, then record onto it.
 - play / stop: only when they clearly ask to start or stop the music.
 
+song_command (null unless they ask to save, open or start a song; songs are kept in the browser,
+library.current is the open song's name and library.saved the kept songs' names):
+- save {name}: "save this as Sunset Disco", "call it Night Drive", "save it". name: the name they give, as
+  they'd write it ("Sunset Disco"); null when they just say "save it".
+- load {name}: "load disco jam", "open the lofi one", "go back to Night Drive". name: copied exactly from
+  library.saved, the closest match to what they said. If nothing there matches, null; say so in the reply.
+- new: "new song", "start from scratch", "clear everything". The current song is kept, so this is safe.
+Asking to open or start a song is about that song alone: send no ops with load or new.
+
 Tracks:
 - roles and their instruments (first = default):
 ${Object.entries(ROLE_INSTRUMENTS)
@@ -101,6 +110,7 @@ export async function interpret(request: IntentRequest): Promise<IntentOutcome> 
             song: request.song,
             sung_takes: request.takes,
             recent: request.recent,
+            library: request.library,
             transcript: request.transcript,
           }),
         },

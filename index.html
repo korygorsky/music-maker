@@ -16,11 +16,33 @@
 
     <footer class="ui">
       <div id="tracks" aria-label="Tracks"></div>
-      <div id="pill" data-kind="idle">PRESS START</div>
+      <div id="center">
+        <div id="pill" data-kind="idle">PRESS START</div>
+        <button id="tap" type="button" title="Tap on the beat to set the tempo (or press T)">
+          <span class="tap-label">TAP</span> <span id="tap-bpm">120</span> <span class="tap-unit">BPM</span>
+          <span id="tap-count"></span>
+        </button>
+        <button id="songs-button" type="button" title="Save, load or start a song (or press S)">SONGS</button>
+      </div>
       <form id="say-form" autocomplete="off">
         <input id="say" placeholder="…or type a request and press Enter" aria-label="Type a request" />
       </form>
     </footer>
+
+    <dialog id="songs" aria-labelledby="songs-title">
+      <h2 id="songs-title">Songs</h2>
+      <form id="save-song" autocomplete="off">
+        <input id="song-name" maxlength="60" placeholder="Name this song" aria-label="Song name" />
+        <button type="submit">Save</button>
+      </form>
+      <p id="songs-note" aria-live="polite"></p>
+      <ul id="song-list"></ul>
+      <div class="songs-actions">
+        <button id="new-song" type="button" class="link">Start a new song</button>
+        <button id="close-songs" type="button">Close</button>
+      </div>
+      <p class="fine">Every song is saved as you go, in this browser only. Unnamed songs are kept as drafts (the newest 20).</p>
+    </dialog>
 
     <div id="start">
       <div class="start-card">
@@ -31,10 +53,14 @@
           <li>Then: <q>Make it an organ with a Leslie and a phaser.</q> <q>Bring in a bass line.</q> <q>House piano.</q> <q>Sparkly arpeggiator on top.</q> <q>Tambourine.</q></li>
           <li>Say <q>I'll sing you a lead line</q>, wait for the count-in, and sing over the loop. Then: <q>make it a female vocal</q>.</li>
         </ol>
+        <p id="resume" hidden>
+          <span id="resume-text"></span>
+          <button id="fresh-button" type="button" class="link">Start a new song instead</button> (it stays in Songs)
+        </p>
         <button id="start-button" type="button">Start</button>
         <p class="keys">
           <kbd>M</kbd> hands-free / push-to-talk (hold <kbd>Space</kbd>) · <kbd>Enter</kbd> type · <kbd>R</kbd> sing a line ·
-          <kbd>P</kbd> play/stop · <kbd>H</kbd> hide overlays · <kbd>F</kbd> fullscreen
+          <kbd>P</kbd> play/stop · <kbd>T</kbd> tap the tempo · <kbd>S</kbd> songs · <kbd>H</kbd> hide overlays · <kbd>F</kbd> fullscreen
         </p>
         <p class="check"><button id="check-button" type="button" class="link">Test the Claude connection</button> <span id="check-result"></span></p>
         <p class="fine">Use Chrome for speech recognition. Headphones or a directional mic keep the music out of what it hears.</p>

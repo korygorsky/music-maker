@@ -6,10 +6,20 @@ import {
   type Exchange,
   type Intent,
   type IntentRequest,
+  type LibraryView,
   type MelodyTake,
   type Song,
 } from "../song/schema";
 import { parseLocally } from "./localParser";
+
+/** Everything a sentence is read against. */
+export interface SpeechContext {
+  song: Song;
+  takes: readonly MelodyTake[];
+  recent: readonly Exchange[];
+  lastTrackId: string | null; // what "it" means
+  library: LibraryView;
+}
 
 export interface Interpretation {
   intent: Intent;
@@ -19,20 +29,15 @@ export interface Interpretation {
   problem: string | null; // why Claude wasn't used, if it wasn't
 }
 
-export async function interpretSpeech(
-  transcript: string,
-  song: Song,
-  takes: readonly MelodyTake[],
-  recent: readonly Exchange[],
-  lastTrackId: string | null,
-): Promise<Interpretation> {
+export async function interpretSpeech(transcript: string, ctx: SpeechContext): Promise<Interpretation> {
+  const { song, takes, recent, library } = ctx;
   const started = performance.now();
   const controller = new AbortController();
   const timeout = window.setTimeout(() => controller.abort(), 20000);
   let problem: string;
   try {
     const { playing: _playing, ...songView } = song;
-    const request: IntentRequest = { transcript, song: songView, takes: takes.map(summarizeTake), recent: recent.slice(-6) };
+    const request: IntentRequest = { transcript, song: songView, takes: takes.map(summarizeTake), recent: recent.slice(-6), library };
     const res = await fetch("/api/intent", {
       method: "POST",
       headers: { "content-type": "application/json" },
@@ -61,7 +66,7 @@ export async function interpretSpeech(
     window.clearTimeout(timeout);
   }
   return {
-    intent: parseLocally(transcript, song, { takes, lastTrackId }),
+    intent: parseLocally(transcript, song, ctx),
     engine: "rules",
     model: null,
     ms: Math.round(performance.now() - started),

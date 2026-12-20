@@ -41,7 +41,7 @@ async function handleIntent(req: IncomingMessage, res: ServerResponse) {
 /** One real call with a tiny request, so you can tell whether Claude is reachable before you perform. */
 async function handleCheck(res: ServerResponse) {
   const { playing: _playing, ...song } = emptySong();
-  const outcome = await interpret({ transcript: "nice", song, takes: [], recent: [] });
+  const outcome = await interpret({ transcript: "nice", song, takes: [], recent: [], library: { current: "Untitled", saved: [] } });
   send(res, outcome.ok ? 200 : outcome.status, outcome.ok ? { ok: true, model: outcome.model, ms: outcome.ms } : { ok: false, model: MODEL, error: outcome.error });
 }
 

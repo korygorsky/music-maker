@@ -9,12 +9,15 @@ import {
   ROLE_INSTRUMENTS,
   type ChordSlot,
   type Intent,
+  type LibraryView,
   type MelodyTake,
   type Op,
   type Role,
   type RoleInstrument,
   type Song,
+  type SongCommand,
   type Track,
+  SONG_NAME_MAX,
 } from "../song/schema";
 import { parseChord, pitchClassName } from "../song/theory";
 
@@ -37,10 +40,14 @@ const NUMBER_WORDS: Record<string, string> = { one: "1", two: "2", three: "3", f
 export interface LocalContext {
   takes: readonly MelodyTake[];
   lastTrackId: string | null;
+  library: LibraryView;
 }
 
 export function parseLocally(transcript: string, song: Song, ctx: LocalContext): Intent {
   const text = transcript.toLowerCase().replace(/[’']/g, "'");
+  // Saving and loading come first and alone: "save this as disco jam" isn't a request for disco.
+  const songCommand = parseSongCommand(transcript, ctx.library);
+  if (songCommand) return { reply: songReply(songCommand), ops: [], song_command: songCommand };
   const ops: Op[] = [];
   const said: string[] = [];
   // Work on a scratch copy so later rules see tracks added by earlier ones.
@@ -233,7 +240,7 @@ export function parseLocally(transcript: string, song: Song, ctx: LocalContext):
   }
   if (record) ops.push(record);
 
-  return { reply: said.length ? capitalize(said.join(", ")) : "", ops };
+  return { reply: said.length ? capitalize(said.join(", ")) : "", ops, song_command: null };
 }
 
 /** "D minor 7, 2 bars, into F major 7, into G" -> Dm7 x2, Fmaj7, G. */
@@ -280,7 +287,45 @@ function averageMidi(take: MelodyTake): number {
   return take.notes.length ? take.notes.reduce((s, n) => s + n.midi, 0) / take.notes.length : 60;
 }
 
+function songReply(command: SongCommand): string {
+  if (command.action === "new") return "New song";
+  if (command.action === "load") return `Opening “${command.name}”`;
+  return command.name ? `Saved as “${command.name}”` : "Saved";
+}
+
 function capitalize(s: string): string {
   return s.charAt(0).toUpperCase() + s.slice(1);
 }
 
+// Only whole requests count, said from the start: "open up the filter" or "start over with the drums" must
+// never switch songs mid-performance.
+const NEW_SONG = /^(?:(?:ok(?:ay)?|let's|can we|please),? )*(?:(?:start )?a new song|new song|start (?:over|fresh|from scratch)|clear everything|blank slate)(?: please)?$/i;
+const SAVE = /^(?:(?:ok(?:ay)?|please),? )*save(?: (?:this|it|the song|this song))?(?: (?:as|called|under) (.+))?$/i;
+const LOAD = /^(?:(?:ok(?:ay)?|please|let's),? )*(?:load|open|go back to)(?: up)?(?: the)?(?: song)? (.+?)(?: song| one)?$/i;
+const FILLER = new Set(["the", "a", "an", "my", "song", "one", "that", "this", "it", "up", "on", "of", "to", "and"]);
+
+/** "save this as Sunset Disco", "save it", "load disco jam", "open the lofi one", "new song", "start over". */
+export function parseSongCommand(transcript: string, library: LibraryView): SongCommand | null {
+  const text = transcript.trim().replace(/[’']/g, "'").replace(/[.!?]+$/, "");
+  if (NEW_SONG.test(text)) return { action: "new", name: null };
+  const save = SAVE.exec(text);
+  if (save) return { action: "save", name: cleanName(save[1] ?? "") || null };
+  const load = LOAD.exec(text);
+  const name = load ? matchingName(cleanName(load[1]), library.saved) : null;
+  return name ? { action: "load", name } : null;
+}
+
+function cleanName(raw: string): string {
+  return raw.replace(/^["“']|["”']$/g, "").replace(/^(called|named) /i, "").trim().slice(0, SONG_NAME_MAX);
+}
+
+/** The kept name that was meant: an exact match, else the newest whose every meaningful word was said
+ * ("the lofi one" finds "Lofi sketch"; "the filter on the bass" finds nothing unless a name is just those). */
+function matchingName(said: string, names: readonly string[]): string | null {
+  const exact = names.find((n) => n.toLowerCase() === said.toLowerCase());
+  if (exact) return exact;
+  const words = (s: string) => s.toLowerCase().split(/[^a-z0-9]+/).filter((w) => w && !FILLER.has(w));
+  const want = words(said);
+  if (!want.length) return null;
+  return names.find((n) => want.every((w) => words(n).includes(w))) ?? null;
+}

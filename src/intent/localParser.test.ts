@@ -11,7 +11,7 @@ function session(lines: string[], takes: MelodyTake[] = []) {
   const replies: string[] = [];
   let record: { trackId: string; bars: number } | null = null;
   for (const line of lines) {
-    const intent = parseLocally(line, song, { takes, lastTrackId });
+    const intent = parseLocally(line, song, { takes, lastTrackId, library: { current: "Draft", saved: [] } });
     const result = applyOps(song, intent.ops, { takes });
     song = result.song;
     record = result.record ?? record;
@@ -107,5 +107,33 @@ describe("other requests", () => {
     const { track } = session(["Bring in a bass line", "Some chords please", "put a lot of distortion on the bass"]);
     expect(track("bass")!.fx.distortion).toBeGreaterThan(0.3);
     expect(track("chords")!.fx.distortion).toBe(0);
+  });
+});
+
+describe("song commands, offline", () => {
+  const library = { current: "Draft", saved: ["Disco jam", "Night Drive", "Lofi sketch", "Bass song"] };
+  const parse = (line: string) => parseLocally(line, emptySong(), { takes: [], lastTrackId: null, library });
+  const command = (line: string) => parse(line).song_command;
+
+  it("saves under the name given, without reading the name as a request", () => {
+    expect(parse("Save this as disco jam")).toMatchObject({ ops: [], song_command: { action: "save", name: "disco jam" } });
+    expect(command("save it")).toEqual({ action: "save", name: null });
+  });
+
+  it("opens the kept song that matches", () => {
+    expect(command("load disco jam")).toEqual({ action: "load", name: "Disco jam" });
+    expect(command("open the lofi one")).toEqual({ action: "load", name: "Lofi sketch" });
+    expect(command("go back to night drive")).toEqual({ action: "load", name: "Night Drive" });
+  });
+
+  it("starts a new song", () => {
+    expect(command("let's start from scratch")).toEqual({ action: "new", name: null });
+    expect(command("New song.")).toEqual({ action: "new", name: null });
+  });
+
+  it("never mistakes a music request for a song command", () => {
+    for (const line of ["open up the filter on the bass", "open it up", "start over with the drums", "don't save it", "bring in a disco bassline", "open up the bass filter"]) {
+      expect(command(line), line).toBeNull();
+    }
   });
 });

@@ -40,9 +40,22 @@ much less flexible). The start screen has a **Test the Claude connection** link.
 | `Enter` or `/` | type a request instead |
 | `R` | sing a line |
 | `P` | play / stop |
+| `T` | tap the tempo (or click **TAP**): tap on the beat; it follows the average of your last 10 taps |
+| `S` | songs (or click **SONGS**): name this song, open or delete a kept one (drafts included), start a new one |
 | `H` | hide the overlays (visuals only) |
 | `F` | fullscreen, for the projector |
 | `Esc` | cancel a recording |
+
+Every song is kept in this browser (localStorage), saved as you go: a reload or a closed tab picks up where you
+left off, and opening another song or starting a new one never loses the old one. A song you haven't named is a
+dated draft (the newest 20 drafts are kept); name it in **Songs** or by voice. You can also say:
+
+- "save this as Sunset Disco", "call it Night Drive", "save it"
+- "load disco jam", "open the lofi one", "go back to Night Drive"
+- "new song", "start from scratch"
+
+A name another song already has is refused rather than replacing that song. Songs don't travel between
+browsers or computers.
 
 Tips: use Chrome (speech recognition). The music coming out of the speakers can confuse the
 recognizer and the pitch tracker; headphones or a directional mic close to whoever is talking help a lot.

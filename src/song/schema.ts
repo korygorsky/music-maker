@@ -156,27 +156,41 @@ export function makeOp(o: Partial<Op> & Pick<Op, "action">): Op {
   return { bpm: null, key: null, style: null, progression: null, track: null, track_id: null, bars: null, ...o };
 }
 
+/** Longest song name kept; longer ones are cut. */
+export const SONG_NAME_MAX = 60;
+
+// Saving, opening and starting songs: not edits to the song, so not ops. The app carries it out after the edits.
+export const SongCommandSchema = z.object({
+  action: z.enum(["save", "load", "new"]),
+  name: z.string().nullable().describe("save: the name to save under (null: keep the current name); load: a song's name from library.saved"),
+});
+export type SongCommand = z.infer<typeof SongCommandSchema>;
+
 export const IntentSchema = z.object({
   reply: z.string().describe("a few words shown on screen, like a producer answering ('Disco chords, coming up')"),
   ops: z.array(OpSchema).describe("edits to apply in order; empty when the speaker is just reacting ('nice', 'that's sick')"),
+  song_command: SongCommandSchema.nullable().describe("save, open or start a song; null for anything else"),
 });
 export type Intent = z.infer<typeof IntentSchema>;
 
-/** A sung melody, quantized to the song grid. */
-export interface MelodyNote {
-  step: number; // 16th-note step from the start of the take
-  len: number; // length in 16th steps
-  midi: number;
-  velocity: number; // 0-1
-}
+/** One note of a sung melody, quantized to the song grid. */
+export const MelodyNoteSchema = z.object({
+  step: z.number(), // 16th-note step from the start of the take
+  len: z.number(), // length in 16th steps
+  midi: z.number(),
+  velocity: z.number(), // 0-1
+});
+export type MelodyNote = z.infer<typeof MelodyNoteSchema>;
 
-export interface MelodyTake {
-  id: string;
-  bars: number;
-  startBar: number; // transport bar the take was recorded on, so playback lines up with the chords it was sung over
-  notes: MelodyNote[];
-  lyrics: string;
-}
+/** A sung melody and the words heard while it was sung. */
+export const MelodyTakeSchema = z.object({
+  id: z.string(),
+  bars: z.number(),
+  startBar: z.number(), // transport bar the take was recorded on, so playback lines up with the chords it was sung over
+  notes: z.array(MelodyNoteSchema),
+  lyrics: z.string(),
+});
+export type MelodyTake = z.infer<typeof MelodyTakeSchema>;
 
 export const TakeSummarySchema = z.object({
   id: z.string(),
@@ -199,11 +213,22 @@ export function summarizeTake(take: MelodyTake): TakeSummary {
 export const ExchangeSchema = z.object({ said: z.string().max(2000), reply: z.string().max(500) });
 export type Exchange = z.infer<typeof ExchangeSchema>;
 
+/** How many song names the AI is shown at most. */
+export const LIBRARY_VIEW_MAX = 100;
+
+/** The songs kept in the browser, as the AI sees them: enough to save under a name or find one to load. */
+export const LibraryViewSchema = z.object({
+  current: z.string().max(SONG_NAME_MAX), // the open song's name
+  saved: z.array(z.string().max(SONG_NAME_MAX)).max(LIBRARY_VIEW_MAX), // kept songs' names, newest first
+});
+export type LibraryView = z.infer<typeof LibraryViewSchema>;
+
 export const IntentRequestSchema = z.object({
   transcript: z.string().min(1).max(2000),
   song: SongSchema.omit({ playing: true }),
   takes: z.array(TakeSummarySchema).max(50),
   recent: z.array(ExchangeSchema).max(12),
+  library: LibraryViewSchema,
 });
 export type IntentRequest = z.infer<typeof IntentRequestSchema>;
 
