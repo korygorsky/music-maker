@@ -2,6 +2,7 @@
 // listens to the mic (the recorder, the meter) goes through here, and hears about every change, however it
 // came about: opened at Start or by a first recording, another input picked, one unplugged, muted.
 // Voice commands are separate: the browser's speech recognition always uses the system's default input.
+import type { KeyValueStore } from "../app/library";
 import { rawAudioContext } from "../audio/context";
 
 /** An input to choose from. "default" is the system's default input, whatever that is at the moment. */
@@ -17,8 +18,6 @@ export type MicStatus =
   | { state: "open"; analyser: AnalyserNode; deviceId: string; inputs: MicInput[]; muted: boolean }
   | { state: "blocked"; reason: string; muted: boolean };
 
-/** Where the picked input is remembered (localStorage in the app). */
-export type ChoiceStore = Pick<Storage, "getItem" | "setItem">;
 const CHOICE_KEY = "music-maker.mic";
 
 export class Microphone {
@@ -29,10 +28,10 @@ export class Microphone {
   private inputs: MicInput[] = [];
   private muted = false;
   private blockedReason: string | null = null;
-  private opening = 0; // counts open requests: only the latest one asked for may take effect
+  private queue: Promise<unknown> = Promise.resolve(); // opens run one at a time, in the order asked for
   private readonly listeners = new Set<(status: MicStatus) => void>();
 
-  constructor(private readonly store: ChoiceStore) {
+  constructor(private readonly store: KeyValueStore) {
     navigator.mediaDevices?.addEventListener("devicechange", () => void this.devicesChanged());
   }
 
@@ -58,17 +57,28 @@ export class Microphone {
   /** Opens the input picked last time (or the default), unless the mic is already open. Rejects if the
    * browser won't open any. */
   async open(): Promise<AnalyserNode> {
-    if (!this.stream) await this.use(this.store.getItem(CHOICE_KEY) ?? DEFAULT_INPUT, false);
-    return this.analyserNode!;
+    await this.enqueue(async () => {
+      if (!this.stream) await this.openDevice(this.store.getItem(CHOICE_KEY) ?? DEFAULT_INPUT, false);
+    });
+    return this.analyserNode!; // set by any open that succeeded; a failed one rejected above
   }
 
   /**
    * Switches to an input and remembers it. Takes effect at once, mid-recording too: the analyser stays,
-   * only what feeds it changes. Falls back to the default if that input is gone. If another switch is asked
-   * for before this one opens, the later one wins.
+   * only what feeds it changes. Falls back to the default if that input is gone. Switches run in the order
+   * asked for, so the last one picked is the one that ends up open. If it fails, the input in use stays.
    */
-  async use(deviceId: string, remember = true): Promise<void> {
-    const request = ++this.opening;
+  use(deviceId: string): Promise<void> {
+    return this.enqueue(() => this.openDevice(deviceId, true));
+  }
+
+  private enqueue(job: () => Promise<void>): Promise<void> {
+    const run = this.queue.then(job);
+    this.queue = run.catch(() => {});
+    return run;
+  }
+
+  private async openDevice(deviceId: string, remember: boolean) {
     let stream: MediaStream;
     let opened = deviceId;
     try {
@@ -80,20 +90,31 @@ export class Microphone {
         stream = await getUserMedia(DEFAULT_INPUT);
       }
     } catch (err) {
-      if (request === this.opening && !this.stream) {
-        this.blockedReason = err instanceof Error ? err.message : String(err);
-        this.emit();
-      }
+      // Nothing open: the mic is blocked. Something open: it stays, and the menu goes back to it.
+      if (!this.stream) this.blockedReason = describe(err);
+      this.emit();
       throw err;
     }
-    if (request !== this.opening) {
-      stream.getTracks().forEach((t) => t.stop()); // a later request replaced this one
-      return;
-    }
     this.swapIn(stream, opened);
-    if (remember) this.store.setItem(CHOICE_KEY, opened);
+    if (remember) {
+      try {
+        this.store.setItem(CHOICE_KEY, opened);
+      } catch {
+        // Storage full or blocked: the pick works, it just isn't remembered.
+      }
+    }
     this.inputs = await listInputs();
     this.emit();
+  }
+
+  /** The input in use went away (unplugged, taken by another app): let go of it, then try the default. */
+  private lost(stream: MediaStream) {
+    if (this.stream !== stream) return;
+    this.source?.disconnect();
+    this.stream.getTracks().forEach((t) => t.stop());
+    this.stream = null;
+    this.source = null;
+    void this.enqueue(() => this.openDevice(DEFAULT_INPUT, false)).catch(() => {}); // a failure shows as NO MIC
   }
 
   /** Mute: the mic stays open (so unmuting is instant) but everything it hears is silence. */
@@ -114,9 +135,7 @@ export class Microphone {
     for (const track of stream.getAudioTracks()) {
       track.enabled = !this.muted;
       // The input was unplugged (or taken away): go back to the default rather than record silence.
-      track.addEventListener("ended", () => {
-        if (this.stream === stream) void this.use(DEFAULT_INPUT, false).catch(() => {});
-      });
+      track.addEventListener("ended", () => this.lost(stream));
     }
     this.stream = stream;
     this.deviceId = deviceId;
@@ -130,7 +149,7 @@ export class Microphone {
     this.inputs = await listInputs();
     // The input in use disappeared without its track ending (some browsers): fall back to the default.
     if (this.deviceId !== DEFAULT_INPUT && !this.inputs.some((i) => i.id === this.deviceId)) {
-      await this.use(DEFAULT_INPUT, false).catch(() => {});
+      this.lost(this.stream);
       return;
     }
     this.emit();
@@ -142,7 +161,13 @@ export class Microphone {
   }
 }
 
+function describe(err: unknown): string {
+  return err instanceof Error ? err.message : String(err);
+}
+
 function getUserMedia(deviceId: string): Promise<MediaStream> {
+  // Missing outside a secure context (http:// on another machine): say so rather than a TypeError.
+  if (!navigator.mediaDevices) return Promise.reject(new Error("the browser only allows the mic on https or localhost"));
   return navigator.mediaDevices.getUserMedia({
     audio: {
       // Echo cancellation keeps the speakers out of the pitch tracker; the others would distort the voice.

@@ -34,12 +34,7 @@ export class MelodyRecorder {
   constructor(
     private readonly engine: Engine,
     private readonly mic: Microphone,
-  ) {
-    // A take can't go on without the mic.
-    mic.subscribe((status) => {
-      if (status.muted) this.cancel();
-    });
-  }
+  ) {}
 
   get recording(): boolean {
     return this.finish !== null;
@@ -51,7 +46,7 @@ export class MelodyRecorder {
    */
   async record(bars: number, progress: RecordProgress): Promise<RecordedMelody | null> {
     if (this.recording) return null;
-    if (this.mic.isMuted) throw new Error("The mic is muted. Unmute it (Shift+M) to sing.");
+    if (this.mic.isMuted) throw new Error("The mic is muted. Unmute it to sing.");
     let analyser: AnalyserNode;
     try {
       analyser = await this.mic.open();
@@ -81,6 +76,8 @@ export class MelodyRecorder {
       };
 
       const poll = () => {
+        // A take can't go on without the mic (muted at any point, even while it was opening).
+        if (this.mic.isMuted) return this.finish?.(null);
         const now = ctx.currentTime;
         const t = now - latency;
         analyser.getFloatTimeDomainData(buf);

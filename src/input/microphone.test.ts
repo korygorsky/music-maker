@@ -131,18 +131,41 @@ describe("Microphone", () => {
     expect(last()).toMatchObject({ state: "open", deviceId: "usb" });
   });
 
-  it("keeps the latest pick when an earlier one opens after it", async () => {
+  it("opens picks in the order made, so the last one picked ends up open", async () => {
     const { mic, last } = await makeMic();
     manual = true;
     const first = mic.use("built-in");
     const second = mic.use("usb");
     await flush();
-    pending.find((p) => p.id === "usb")!.resolve();
-    await second;
-    pending.find((p) => p.id === "built-in")!.resolve();
+    expect(pending.map((p) => p.id)).toEqual(["built-in"]); // the second waits its turn
+    pending.shift()!.resolve();
     await first;
+    await flush();
+    pending.shift()!.resolve();
+    await second;
     expect(last()).toMatchObject({ state: "open", deviceId: "usb" });
     expect(opened.find((s) => s.track.deviceId === "built-in")!.track.stopped).toBe(true);
+  });
+
+  it("keeps the input in use, and says so, when a switch fails", async () => {
+    const { mic, last, seen } = await makeMic();
+    await mic.open();
+    const before = seen.length;
+    devices = devices.filter((d) => d.deviceId !== "usb");
+    deny = new Error("Device in use");
+    await expect(mic.use("usb")).rejects.toThrow();
+    expect(seen.length).toBeGreaterThan(before); // the menu hears the mic is unchanged
+    expect(last()).toMatchObject({ state: "open", deviceId: "default" });
+  });
+
+  it("shows NO MIC when the input is unplugged and nothing else will open", async () => {
+    const { mic, last } = await makeMic();
+    await mic.open();
+    deny = new Error("No microphone");
+    opened[0].track.unplug();
+    await flush();
+    await flush();
+    expect(last()).toMatchObject({ state: "blocked", reason: "No microphone" });
   });
 
   it("falls back to the default when the remembered input is gone, or the one in use is unplugged", async () => {

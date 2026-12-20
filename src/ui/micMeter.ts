@@ -24,6 +24,7 @@ export class MicMeter {
   constructor(
     private readonly el: HTMLElement,
     mic: Microphone,
+    onError: (message: string) => void,
   ) {
     this.canvas = el.querySelector("canvas")!;
     this.draw2d = this.canvas.getContext("2d")!;
@@ -35,9 +36,8 @@ export class MicMeter {
     this.canvas.height = Math.round((box.height || 20) * devicePixelRatio);
 
     this.select.addEventListener("change", () => {
-      mic.use(this.select.value).catch((err) => {
-        this.el.title = `Couldn't open that microphone: ${err instanceof Error ? err.message : err}`;
-      });
+      // On failure the mic keeps the input it had, and the menu shows that one again.
+      mic.use(this.select.value).catch((err) => onError(`Couldn't open that microphone: ${err instanceof Error ? err.message : err}`));
     });
     // Keys typed while the menu has focus are for the menu, not the app's shortcuts.
     this.select.addEventListener("keydown", (e) => e.stopPropagation());

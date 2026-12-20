@@ -152,10 +152,7 @@ export class TrackChips {
   ) {
     root.addEventListener("click", (e) => {
       const chip = (e.target as HTMLElement).closest<HTMLElement>(".chip");
-      if (!chip?.dataset.track) return;
-      // A mouse click leaves no focus behind, so Space stays push-to-talk instead of clicking it again.
-      if (e.detail > 0) chip.blur();
-      onToggle(chip.dataset.track);
+      if (chip?.dataset.track) onToggle(chip.dataset.track);
     });
   }
 

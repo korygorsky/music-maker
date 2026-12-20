@@ -33,12 +33,19 @@ const chips = new TrackChips($("#tracks"), (trackId) => {
   status.answer(muted ? `${trackId} muted` : `${trackId} back in`);
 });
 const status = new StatusLine($("#pill"), $("#caption"), $("#reply"));
-const mic = new Microphone(localStorage);
+const mic = new Microphone(browserStore());
 const recorder = new MelodyRecorder(engine, mic);
 const library = new SongLibrary(browserStore());
-new MicMeter($("#mic"), mic);
+new MicMeter($("#mic"), mic, (message) => {
+  status.answer(message);
+  stream.push({ event: "system.notice", message });
+});
 const muteButton = $("#mute");
 muteButton.addEventListener("click", () => toggleMute());
+// A clicked button doesn't keep focus, so Space stays push-to-talk instead of clicking it again.
+$("footer").addEventListener("click", (e) => {
+  if (e.detail > 0) (e.target as HTMLElement).closest("button")?.blur();
+});
 const pauseButton = $("#pause");
 pauseButton.addEventListener("click", () => togglePlay());
 const tapButton = new TapButton($("#tap"), {
@@ -77,6 +84,16 @@ const speech = new SpeechInput({
     listenState = state;
     if (!recorder.recording) showListenState();
   },
+});
+// Mute lives in one place, the mic; voice commands and the button follow it.
+let micMuted = false;
+mic.subscribe(({ muted }) => {
+  if (muted === micMuted) return; // the mic reports every change; only a mute or unmute matters here
+  micMuted = muted;
+  speech.setMuted(muted);
+  muteButton.setAttribute("aria-pressed", String(muted));
+  muteButton.textContent = muted ? "🔇" : "🎙";
+  muteButton.title = muted ? "Unmute the mic (or press Shift+M)" : "Mute the mic: no commands, no singing (or press Shift+M)";
 });
 
 /** Queue a sentence: each one is interpreted against the song as the previous one left it. */
@@ -252,15 +269,11 @@ function openSong(id: string): NameResult {
 
 // --- the microphone ----------------------------------------------------------------------------------
 
-/** Mute or unmute the mic and voice commands together (noise around, a conversation not for the app). */
+/** Mute or unmute the mic, voice commands included (noise around, a conversation not for the app). A take
+ * being sung stops. */
 function toggleMute() {
-  const muted = !mic.isMuted;
-  mic.setMuted(muted); // a take being sung stops: the recorder hears about it
-  speech.setMuted(muted);
-  muteButton.setAttribute("aria-pressed", String(muted));
-  muteButton.textContent = muted ? "🔇" : "🎙";
-  muteButton.title = muted ? "Unmute the mic (or press Shift+M)" : "Mute the mic: no commands, no singing (or press Shift+M)";
-  status.answer(muted ? "Mic muted" : "Mic on");
+  mic.setMuted(!mic.isMuted);
+  status.answer(mic.isMuted ? "Mic muted · Shift+M to unmute" : "Mic on");
 }
 
 function togglePlay() {
