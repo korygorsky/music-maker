@@ -17,7 +17,7 @@ import {
   type Song,
   type Track,
 } from "./schema";
-import { moveChord, parseChord, parseKey, spellPitchClass } from "./theory";
+import { keyName, moveChord, parseChord, parseKey } from "./theory";
 
 const ROLE_DEFAULTS: Record<Role, { octave: number; volume: number; rate: Track["rate"]; fx: Partial<Fx> }> = {
   chords: { octave: 4, volume: 0.55, rate: "1/8", fx: { reverb: 0.25 } },
@@ -91,7 +91,7 @@ export function applyOps(song: Song, ops: Op[], ctx: ApplyContext): ApplyResult 
           if (!chordsSet) {
             next.progression = next.progression.map((slot) => ({ ...slot, chord: moveChord(slot.chord, from, to) }));
           }
-          next.key = `${spellPitchClass(to.tonic, to)} ${to.mode}`;
+          next.key = keyName(to);
         }
         break;
       case "set_style":
@@ -182,7 +182,7 @@ export function attachTake(song: Song, trackId: string, takeId: string): Song {
   return {
     ...song,
     tracks: song.tracks.map((t) =>
-      t.id === trackId ? { ...t, melody_id: takeId, muted: false, pattern: "melody" } : t,
+      t.id === trackId && canPlayTake(t.role) ? { ...t, melody_id: takeId, muted: false, pattern: "melody" } : t,
     ),
   };
 }

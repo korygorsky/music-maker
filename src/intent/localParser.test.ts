@@ -162,6 +162,23 @@ describe("singing a part", () => {
     // Only the part sung for is added: naming the strings doesn't also add a strings chords track.
     expect(song.tracks.map((t) => t.role).sort()).toEqual([...new Set(["chords", role])].sort());
   });
+
+  it("keeps the rest of a request that also asks to sing", () => {
+    const faster = session(["we want some disco chords", "make it faster and let me sing"]);
+    expect(faster.song.bpm).toBeGreaterThan(emptySong().bpm);
+    expect(faster.record).not.toBeNull();
+    const chords = session(["play D minor 7 into F major 7 into G and I'll hum a melody"]);
+    expect(chords.song.progression.map((s) => s.chord)).toEqual(["Dm7", "Fmaj7", "G"]);
+    expect(chords.song.key).toBe("D minor");
+    expect(chords.record).not.toBeNull();
+  });
+
+  it("doesn't record when a request only names the melody", () => {
+    for (const line of ["make the melody louder", "more reverb on the melody"]) {
+      expect(session(["we want some disco chords", "let me sing it", line]).record?.trackId).toBe("lead");
+      expect(parseLocally(line, emptySong(), { takes: [], lastTrackId: null, library: { current: "Draft", saved: [] } }).ops.some((o) => o.action === "record_melody")).toBe(false);
+    }
+  });
 });
 
 describe("asking for a groove or a key", () => {
@@ -185,6 +202,9 @@ describe("asking for a groove or a key", () => {
     ["change the key to E minor", "E minor"],
     ["put it in E minor", "E minor"],
     ["key of G", "G minor"], // keeps the mode
+    ["change it to E minor", "E minor"],
+    ["switch to A minor", "A minor"],
+    ["take it to F sharp major", "F# major"],
   ])("%s moves the song and its chords to %s", (line, key) => {
     const { song } = session(["play D minor 7 two bars into F major 7 into G", line]);
     expect(song.key).toBe(key);

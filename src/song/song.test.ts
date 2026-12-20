@@ -73,6 +73,9 @@ describe("moving chords to another key", () => {
     ["Bb", "D minor", "D dorian", "Bb"], // other modes just move by the distance between the tonics
     ["C#dim", "D minor", "G minor", "F#dim"], // the leading tone is sharp, even in a flat key
     ["C/E", "C major", "C minor", "Cm/Eb"],
+    ["G/B", "C major", "C minor", "G/B"], // the major V keeps its leading tone in the bass too
+    ["G7/B", "C major", "C minor", "G7/B"],
+    ["Dm7", "C major", "F# major", "G#m7"], // a sharp key spells sharp
   ])("%s in %s becomes %s in %s", (chord, from, to, want) => {
     expect(moveChord(chord, parseKey(from), parseKey(to))).toBe(want);
   });
@@ -89,6 +92,7 @@ describe("moving chords to another key", () => {
     expect(chosen.progression.map((s) => s.chord)).toEqual(["Am"]);
     // Keys are named the way they're written: Eb major, not D# major.
     expect(applyOps(discoSong(), [op({ action: "set_key", key: "Eb major" })], { takes: [] }).song.key).toBe("Eb major");
+    expect(applyOps(discoSong(), [op({ action: "set_key", key: "F# major" })], { takes: [] }).song.key).toBe("F# major");
     // Chords that couldn't be read set nothing, so the key change still moves the old ones.
     const rejected = applyOps(
       discoSong(),
@@ -187,6 +191,9 @@ describe("applyOps", () => {
 
     const sung = attachTake(withBass, "bass", "take1").tracks[0];
     expect(sung).toMatchObject({ pattern: "melody", melody_id: "take1" });
+    // A part that became drums while the take was recorded keeps its groove.
+    const drums = { ...discoSong(), tracks: [makeTrack("drums", { id: "bass" })] };
+    expect(attachTake(drums, "bass", "take1").tracks[0]).toMatchObject({ pattern: "four_on_floor", melody_id: null });
   });
 
   it("puts a take meant for the drums on a lead instead", () => {

@@ -56,13 +56,12 @@ export interface LocalContext {
 }
 
 export function parseLocally(transcript: string, song: Song, ctx: LocalContext): Intent {
-  const text = transcript.toLowerCase().replace(/[’']/g, "'");
   // Saving and loading come first and alone: "save this as disco jam" isn't a request for disco.
   const songCommand = parseSongCommand(transcript, ctx.library);
   if (songCommand) return { reply: songReply(songCommand), ops: [], song_command: songCommand };
-  // So does singing: in "hum a line for the strings", "strings" names the part, it doesn't ask for strings.
-  const singing = parseSinging(text, song);
-  if (singing) return singing;
+  // A request to sing claims the part it names, so the rules below don't also read "hum a line for the
+  // strings" as asking for strings. The rest of the request ("faster, and let me sing") still applies.
+  const { singFor, text } = claimSinging(transcript.toLowerCase().replace(/[’']/g, "'"));
   const ops: Op[] = [];
   const said: string[] = [];
   // Work on a scratch copy so later rules see tracks added by earlier ones.
@@ -103,9 +102,12 @@ export function parseLocally(transcript: string, song: Song, ctx: LocalContext):
     said.push(`${Math.round(newBpm)} BPM`);
   }
 
-  // "in E minor", "change the key to E minor", "key of G" (keeping the mode it's in).
+  // "in E minor", "change the key to E minor", "switch to A minor", "key of G" (keeping the mode it's in).
+  // "C major to A minor to F" is chords, so a bare "to E minor" is a key only when no chords were named.
+  const progression = extractProgression(transcript);
   const key =
     /\b(?:in|key(?: of| to| in)?) ([a-g])( sharp| flat|#|b)? ?(major|minor)\b/.exec(text) ??
+    (progression ? null : /\bto ([a-g])( sharp| flat|#|b)? ?(major|minor)\b/.exec(text)) ??
     /\bkey(?: of| to| in)? ([a-g])( sharp| flat|#|b)?\b(?! ?(?:major|minor))/.exec(text);
   if (key) {
     const mode = key[3] ?? (/\bmajor\b/.test(song.key.toLowerCase()) ? "major" : "minor");
@@ -114,7 +116,6 @@ export function parseLocally(transcript: string, song: Song, ctx: LocalContext):
     said.push(`now in ${name}`);
   }
 
-  const progression = extractProgression(transcript);
   if (progression) {
     ops.push(op({ action: "set_progression", progression }));
     const first = parseChord(progression[0].chord);
@@ -216,6 +217,11 @@ export function parseLocally(transcript: string, song: Song, ctx: LocalContext):
     if (lead && take && lead.melody_id === take.id) edit(lead, (t) => (t.muted = true));
     if (!take) record = op({ action: "record_melody", track_id: vocal.id, bars: loopBars(song) });
     said.push(take ? `${register.replace("_", " ")} on your line` : "sing it to me");
+  } else if (singFor) {
+    // The part sung for, by role: applyOps adds it if it isn't there, and hands drums' lines to a lead.
+    const part = byRole(singFor);
+    record = op({ action: "record_melody", track_id: part?.id ?? singFor, bars: loopBars(song) });
+    said.push(singFor === "lead" ? "recording on the next bar, sing it" : `sing the ${part?.id ?? singFor} on the next bar`);
   }
 
   // --- effects and mix on one track --------------------------------------------------------
@@ -266,23 +272,18 @@ export function parseLocally(transcript: string, song: Song, ctx: LocalContext):
 }
 
 /**
- * "Let me sing the bassline", "I'll hum a line for the strings": record a sung line onto the part named
- * (added if it isn't there), or onto the lead. Asking for a singer ("add a female vocal") isn't this.
+ * "Let me sing the bassline", "I'll hum a line for the strings": the part to record a sung line onto
+ * (the one named after the singing, else the lead), and the text with that part's name taken out so no
+ * other rule acts on it. Asking for a singer ("add a female vocal") isn't this.
  */
-function parseSinging(text: string, song: Song): Intent | null {
-  if (!/\b(sing|hum|lead line|melody|top ?line)\b/.test(text) || /\b(stop|don't)\b/.test(text)) return null;
-  if (/\b(vocal|vocals|singer|voice)\b/.test(text)) return null;
-  const mentioned = ROLE_WORDS.find(([re]) => re.test(text))?.[1];
-  const part: Role = mentioned && canPlayTake(mentioned) ? mentioned : "lead";
-  const ops: Op[] = [];
-  let target = song.tracks.find((t) => t.role === part);
-  if (!target) {
-    target = makeTrack(part, { id: uniqueId(song, part), ...(part === "lead" ? { instrument: "saw_lead" } : {}) });
-    ops.push(op({ action: "add_track", track: target }));
-  }
-  ops.push(op({ action: "record_melody", track_id: target.id, bars: loopBars(song) }));
-  const reply = part === "lead" ? "Recording on the next bar, sing it" : `Sing the ${target.id} on the next bar`;
-  return { reply, ops, song_command: null };
+function claimSinging(text: string): { singFor: Role | null; text: string } {
+  const sing = /\b(sing|hum|record)\b/.exec(text);
+  if (!sing || /\b(stop|don't)\b/.test(text) || /\b(vocal|vocals|singer|voice)\b/.test(text)) return { singFor: null, text };
+  const clause = text.slice(sing.index);
+  const named = ROLE_WORDS.find(([re]) => re.test(clause));
+  if (!named) return { singFor: "lead", text };
+  const [re, role] = named;
+  return { singFor: canPlayTake(role) ? role : "lead", text: text.slice(0, sing.index) + clause.replace(re, " ") };
 }
 
 /** "D minor 7, 2 bars, into F major 7, into G" -> Dm7 x2, Fmaj7, G. */

@@ -101,6 +101,10 @@ export interface Key {
   tonic: number;
   mode: string;
   scale: number[];
+  /** The tonic as written ("F#", "Eb"), when the text had one. */
+  name?: string;
+  /** Spell notes with flats (written "Eb") or sharps ("F#"); unset follows the key signature. */
+  flats?: boolean;
 }
 
 /** "D minor", "F# major", "Eb dorian", "Am". Defaults to C minor when unreadable. */
@@ -110,7 +114,9 @@ export function parseKey(text: string): Key {
   if (!m || tonic === null) return { tonic: 0, mode: "minor", scale: SCALES.minor };
   const word = (m[2] ?? "major").toLowerCase();
   const mode = word === "m" || word === "min" ? "minor" : word === "maj" ? "major" : word in SCALES ? word : "major";
-  return { tonic, mode, scale: SCALES[mode] };
+  const acc = m[1].slice(1).replace("♯", "#").replace("♭", "b");
+  const name = m[1][0].toUpperCase() + acc;
+  return { tonic, mode, scale: SCALES[mode], name, flats: acc === "b" ? true : acc === "#" ? false : undefined };
 }
 
 /** Chord pitch classes as MIDI notes in root position, starting at the given octave. */
@@ -170,18 +176,37 @@ const FLAT_NAMES = ["C", "Db", "D", "Eb", "E", "F", "Gb", "G", "Ab", "A", "Bb", 
 const MODE_OFFSET: Record<string, number> = { major: 0, minor: 9, dorian: 2, phrygian: 4, lydian: 5, mixolydian: 7 };
 const FLAT_MAJORS = new Set([5, 10, 3, 8, 1, 6]); // F Bb Eb Ab Db Gb
 
-/** A pitch class named the way the key writes it: Bb in F major or G minor, A# in B major. */
+/** A pitch class named the way the key writes it: Bb in F major or G minor, A# in B major, F# in G minor. */
 export function spellPitchClass(pc: number, key: Key): string {
   const n = mod(pc, 12);
   // The leading tone is a raised note: F# in G minor, not Gb.
   if (n === mod(key.tonic - 1, 12)) return SHARP_NAMES[n];
-  const major = mod(key.tonic - (MODE_OFFSET[key.mode] ?? 0), 12);
-  return (FLAT_MAJORS.has(major) ? FLAT_NAMES : SHARP_NAMES)[n];
+  const flats = key.flats ?? FLAT_MAJORS.has(mod(key.tonic - (MODE_OFFSET[key.mode] ?? 0), 12));
+  return (flats ? FLAT_NAMES : SHARP_NAMES)[n];
+}
+
+/** A key's name with its tonic as it was written: "F# major" stays F#, "eb minor" becomes "Eb minor". */
+export function keyName(key: Key): string {
+  return `${key.name ?? spellPitchClass(key.tonic, key)} ${key.mode}`;
 }
 
 /** The pitch classes a key uses. D minor and F major share theirs. */
 function notesOf(key: Key): Set<number> {
   return new Set(key.scale.map((i) => mod(key.tonic + i, 12)));
+}
+
+/**
+ * How a key change treats chords, which depends only on the two keys:
+ * - same-notes: they share their notes (D minor and F major), so the chords stay;
+ * - parallel: major to minor or back, so the key's own chords take the new key's quality;
+ * - transpose: everything else moves by the distance between the tonics.
+ */
+function keyChange(from: Key, to: Key): "same-notes" | "parallel" | "transpose" {
+  const a = notesOf(from);
+  const b = notesOf(to);
+  if (a.size === b.size && [...a].every((n) => b.has(n))) return "same-notes";
+  const majorMinor = [from.mode, to.mode].every((m) => m === "major" || m === "minor");
+  return from.mode !== to.mode && majorMinor ? "parallel" : "transpose";
 }
 
 // The chord a key builds on each degree, as a chord-symbol suffix.
@@ -197,38 +222,31 @@ function diatonicSuffix(key: Key, degree: number, seventh: boolean): string | un
 }
 
 /**
- * A chord symbol moved from one key to another.
- * - Keys with the same notes (D minor and F major) keep their chords.
- * - Between major and minor, a chord that belongs to the old key becomes the new key's chord on the same
- *   degree (Dm7 in D minor is Dmaj7 in D major). Borrowed chords keep their quality, and so does the major
- *   V in a minor key.
- * - Otherwise every chord moves by the distance between the tonics.
+ * A chord symbol moved from one key to another (see keyChange). In a parallel change, a chord that belongs
+ * to the old key becomes the new key's chord on the same degree (Dm7 in D minor is Dmaj7 in D major);
+ * borrowed chords, and the major V going into a minor key, keep their quality and move by the tonics.
  */
 export function moveChord(symbol: string, from: Key, to: Key): string {
   const chord = parseChord(symbol);
   if (!chord) return symbol;
-  const notes = [...notesOf(to)];
-  if (notesOf(from).size === notes.length && notes.every((n) => notesOf(from).has(n))) return chord.symbol;
+  const change = keyChange(from, to);
+  if (change === "same-notes") return chord.symbol;
 
   const shift = to.tonic - from.tonic;
-  const reharmonise = from.mode !== to.mode && [from.mode, to.mode].every((m) => m === "major" || m === "minor");
-  const degreeOf = (pc: number) => (reharmonise ? from.scale.indexOf(mod(pc - from.tonic, 12)) : -1);
-  const move = (pc: number) => {
-    const degree = degreeOf(pc);
-    return degree < 0 ? pc + shift : to.tonic + to.scale[degree];
-  };
-
-  let quality = chord.quality;
-  const degree = degreeOf(chord.root);
-  const plain = SAME_AS[quality] ?? quality;
+  const plain = SAME_AS[chord.quality] ?? chord.quality;
   const seventh = chord.intervals.length > 3;
-  const belongs = degree >= 0 && diatonicSuffix(from, degree, seventh) === plain;
+  const degree = change === "parallel" ? from.scale.indexOf(mod(chord.root - from.tonic, 12)) : -1;
   const majorFive = to.mode === "minor" && degree === 4 && (plain === "" || plain === "7");
-  if (belongs && !majorFive) quality = diatonicSuffix(to, degree, seventh) ?? quality;
-  // A borrowed chord the change doesn't move stays exactly as written (Bb in D minor, then D dorian).
+  const belongs = degree >= 0 && !majorFive && diatonicSuffix(from, degree, seventh) === plain;
+  // A chord that doesn't move stays exactly as written (G/B, C major to C minor).
   if (!belongs && mod(shift, 12) === 0) return chord.symbol;
-  // A borrowed chord keeps its quality, so its root moves by the distance between the tonics.
-  const root = belongs ? move(chord.root) : chord.root + shift;
-  const bass = chord.slash ? `/${spellPitchClass(belongs ? move(chord.bass) : chord.bass + shift, to)}` : "";
-  return `${spellPitchClass(root, to)}${quality}${bass}`;
+
+  // A chord of the key moves its notes by scale degree; any other moves them all by the same distance.
+  const move = (pc: number) => {
+    const d = belongs ? from.scale.indexOf(mod(pc - from.tonic, 12)) : -1;
+    return d < 0 ? pc + shift : to.tonic + to.scale[d];
+  };
+  const quality = belongs ? (diatonicSuffix(to, degree, seventh) ?? chord.quality) : chord.quality;
+  const bass = chord.slash ? `/${spellPitchClass(move(chord.bass), to)}` : "";
+  return `${spellPitchClass(move(chord.root), to)}${quality}${bass}`;
 }
