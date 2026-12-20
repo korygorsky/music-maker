@@ -1,0 +1,123 @@
+// Records a sung melody over the loop: counts in to the next bar, tracks pitch for N bars,
+// then quantizes what it heard into a take that lines up with the chords it was sung over.
+import { rawAudioContext } from "../audio/context";
+import type { Engine } from "../audio/engine";
+import type { MelodyNote, MelodyTake } from "../song/schema";
+import { hzToMidi } from "../song/theory";
+import { STEPS_PER_BAR } from "../song/patterns";
+import { beatLabel, detectPitch, NoteSegmenter, quantize, rms } from "./pitch";
+
+export interface LiveReading {
+  midi: number; // rounded
+  hz: number;
+  cents: number; // how far off the nearest note
+  level: number; // 0-1
+  noteSeconds: number; // how long the current note has been held
+  beat: string; // "1/8." etc.
+}
+
+export interface RecordProgress {
+  onCountIn(beatsLeft: number): void;
+  onRecording(barsDone: number, bars: number): void;
+  onLive(reading: LiveReading | null): void;
+}
+
+/** A sung melody before it becomes a take: the session gives it an id and the words. */
+export type RecordedMelody = Omit<MelodyTake, "id" | "lyrics">;
+
+export class MelodyRecorder {
+  private stream: MediaStream | null = null;
+  private analyser: AnalyserNode | null = null;
+  private timer: number | undefined;
+  private finish: ((melody: RecordedMelody | null) => void) | null = null;
+
+  constructor(private readonly engine: Engine) {}
+
+  get recording(): boolean {
+    return this.finish !== null;
+  }
+
+  async ensureMic(): Promise<void> {
+    if (this.analyser) return;
+    this.stream = await navigator.mediaDevices.getUserMedia({
+      // Echo cancellation keeps the speakers out of the pitch tracker; the others would distort the voice.
+      audio: { echoCancellation: true, noiseSuppression: false, autoGainControl: false },
+    });
+    const ctx = rawAudioContext();
+    const source = ctx.createMediaStreamSource(this.stream);
+    this.analyser = ctx.createAnalyser();
+    this.analyser.fftSize = 2048;
+    source.connect(this.analyser);
+  }
+
+  /**
+   * Counts in to the next bar and records `bars` bars. Resolves with the melody, or null if cancelled.
+   * Rejects if the microphone can't be opened.
+   */
+  async record(bars: number, progress: RecordProgress): Promise<RecordedMelody | null> {
+    if (this.recording) return null;
+    try {
+      await this.ensureMic();
+    } catch (err) {
+      throw new Error(`Microphone unavailable: ${err instanceof Error ? err.message : err}`);
+    }
+    const analyser = this.analyser!;
+    const ctx = rawAudioContext();
+    const beat = this.engine.barSeconds() / 4;
+    const { time: start, bar: startBar } = this.engine.nextBar(beat * 2.5);
+    const end = start + bars * this.engine.barSeconds();
+    const bpm = this.engine.bpm;
+    const totalSteps = bars * STEPS_PER_BAR;
+    // You sing along to what you hear, which reaches you `outputLatency` late; the mic adds a little more.
+    const latency = (ctx.outputLatency || ctx.baseLatency || 0) + 0.01;
+    const segmenter = new NoteSegmenter();
+    const buf = new Float32Array(analyser.fftSize);
+
+    return new Promise((resolve) => {
+      this.finish = (melody) => {
+        window.clearInterval(this.timer);
+        this.finish = null;
+        progress.onLive(null);
+        resolve(melody);
+      };
+
+      const poll = () => {
+        const now = ctx.currentTime;
+        const t = now - latency;
+        analyser.getFloatTimeDomainData(buf);
+        const level = rms(buf);
+        const reading = detectPitch(buf, ctx.sampleRate);
+        const hz = reading && reading.clarity > 0.75 ? reading.hz : null;
+
+        if (now < start) progress.onCountIn(Math.ceil((start - now) / beat));
+        else progress.onRecording(Math.min(bars, Math.floor((now - start) / this.engine.barSeconds())), bars);
+
+        if (t >= start - 0.05 && t <= end) segmenter.push({ time: t, hz, level });
+        const current = segmenter.current();
+        if (hz && level > 0.012) {
+          const midi = hzToMidi(hz);
+          const held = current ? t - current.start : 0;
+          progress.onLive({
+            midi: Math.round(midi),
+            hz,
+            cents: Math.round((midi - Math.round(midi)) * 100),
+            level: Math.min(1, level * 6),
+            noteSeconds: held,
+            beat: beatLabel(Math.max(1, Math.round(held / (60 / bpm / 4)))),
+          });
+        } else progress.onLive(null);
+
+        if (now > end + latency + 0.05) {
+          segmenter.flush(end);
+          const notes: MelodyNote[] = quantize(segmenter.notes(), start, bpm, totalSteps);
+          this.finish?.({ bars, startBar, notes });
+        }
+      };
+      this.timer = window.setInterval(poll, 12);
+    });
+  }
+
+  cancel() {
+    this.finish?.(null);
+  }
+}

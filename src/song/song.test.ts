@@ -1,0 +1,202 @@
+import { describe, expect, it } from "vitest";
+import { emptySong, loopBars, trackLyrics } from "./model";
+import { applyOps, makeTrack } from "./ops";
+import { chordAt, eventsAt, type NoteEvent } from "./patterns";
+import { makeOp, type MelodyTake, type Song } from "./schema";
+import { hzToMidi, midiName, midiToHz, parseChord, parseKey, voiceChord } from "./theory";
+
+const op = makeOp;
+
+const discoSong = (): Song => ({
+  ...emptySong(),
+  bpm: 122,
+  key: "D minor",
+  progression: [
+    { chord: "Dm7", bars: 2 },
+    { chord: "Fmaj7", bars: 1 },
+    { chord: "G", bars: 1 },
+  ],
+});
+
+describe("theory", () => {
+  it("parses the chords from the video", () => {
+    expect(parseChord("Dm7")).toMatchObject({ root: 2, intervals: [0, 3, 7, 10] });
+    expect(parseChord("Fmaj7")).toMatchObject({ root: 5, intervals: [0, 4, 7, 11] });
+    expect(parseChord("G")).toMatchObject({ root: 7, intervals: [0, 4, 7] });
+  });
+
+  it("parses slash chords, flats and suspensions", () => {
+    expect(parseChord("C/E")).toMatchObject({ root: 0, bass: 4 });
+    expect(parseChord("Bbsus2")).toMatchObject({ root: 10, intervals: [0, 2, 7] });
+    expect(parseChord("F#m7b5")).toMatchObject({ root: 6, intervals: [0, 3, 6, 10] });
+    expect(parseChord("H7")).toBeNull();
+    expect(parseChord("Cfoo")).toBeNull();
+  });
+
+  it("reads keys", () => {
+    expect(parseKey("D minor")).toMatchObject({ tonic: 2, mode: "minor" });
+    expect(parseKey("Eb major")).toMatchObject({ tonic: 3, mode: "major" });
+    expect(parseKey("Am")).toMatchObject({ tonic: 9, mode: "minor" });
+  });
+
+  it("converts between Hz, MIDI and names", () => {
+    expect(midiToHz(69)).toBeCloseTo(440);
+    expect(Math.round(hzToMidi(132.3))).toBe(48); // the C3 on the HUD in the video
+    expect(midiName(48)).toBe("C3");
+  });
+
+  it("voice-leads chords instead of jumping to root position", () => {
+    const dm7 = voiceChord(parseChord("Dm7")!, 64, null);
+    const fmaj7 = voiceChord(parseChord("Fmaj7")!, 64, dm7);
+    const movement = fmaj7.reduce((sum, n, i) => sum + Math.abs(n - dm7[i]), 0);
+    expect(movement).toBeLessThanOrEqual(4); // Dm7 -> Fmaj7 is one note moving a step
+    expect(new Set(fmaj7.map((n) => n % 12))).toEqual(new Set([5, 9, 0, 4]));
+  });
+});
+
+describe("applyOps", () => {
+  it("sets the disco progression and clamps tempo", () => {
+    const { song } = applyOps(
+      emptySong(),
+      [op({ action: "set_progression", progression: discoSong().progression }), op({ action: "set_tempo", bpm: 999 })],
+      { takes: [] },
+    );
+    expect(song.progression.map((s) => s.chord)).toEqual(["Dm7", "Fmaj7", "G"]);
+    expect(loopBars(song)).toBe(4);
+    expect(song.bpm).toBe(200);
+  });
+
+  it("drops unreadable chords but keeps the rest", () => {
+    const { song, warnings } = applyOps(
+      emptySong(),
+      [op({ action: "set_progression", progression: [{ chord: "Dm7", bars: 2 }, { chord: "banana", bars: 1 }] })],
+      { takes: [] },
+    );
+    expect(song.progression).toEqual([{ chord: "Dm7", bars: 2 }]);
+    expect(warnings[0]).toMatch(/banana/);
+  });
+
+  it("swaps the chord synth for an organ with a Leslie and phaser", () => {
+    const start = applyOps(discoSong(), [op({ action: "add_track", track: makeTrack("chords") })], { takes: [] }).song;
+    const organ = makeTrack("chords", { instrument: "organ" });
+    organ.fx.leslie = 0.8;
+    organ.fx.phaser = 0.5;
+    const { song } = applyOps(start, [op({ action: "update_track", track: organ })], { takes: [] });
+    expect(song.tracks).toHaveLength(1);
+    expect(song.tracks[0]).toMatchObject({ instrument: "organ", fx: { leslie: 0.8, phaser: 0.5 } });
+  });
+
+  it("falls back to the role's default when the instrument doesn't fit the role", () => {
+    const wrong = makeTrack("bass", { instrument: "organ" as never, pattern: "four_on_floor" as never });
+    const { song } = applyOps(discoSong(), [op({ action: "add_track", track: wrong })], { takes: [] });
+    expect(song.tracks[0]).toMatchObject({ instrument: "synth_bass", pattern: "root" });
+  });
+
+  it("updates by role when the id is new ('make the bassline more live')", () => {
+    const withBass = applyOps(discoSong(), [op({ action: "add_track", track: makeTrack("bass") })], { takes: [] }).song;
+    const live = makeTrack("bass", { id: "bassline", instrument: "live_bass", pattern: "live", humanize: 0.6 });
+    const { song } = applyOps(withBass, [op({ action: "update_track", track: live })], { takes: [] });
+    expect(song.tracks).toHaveLength(1);
+    expect(song.tracks[0]).toMatchObject({ id: "bass", instrument: "live_bass", pattern: "live" });
+  });
+
+  it("asks for a recording and creates the lead track it will land on", () => {
+    const { song, record } = applyOps(discoSong(), [op({ action: "record_melody", track_id: "lead" })], { takes: [] });
+    expect(record).toEqual({ trackId: "lead", bars: 4 });
+    expect(song.tracks.find((t) => t.id === "lead")?.role).toBe("lead");
+  });
+
+  it("points a new vocal at the latest take and its words", () => {
+    const take: MelodyTake = { id: "take1", bars: 4, startBar: 0, notes: [], lyrics: "a secret of getting on the moon" };
+    const { song } = applyOps(
+      discoSong(),
+      [op({ action: "add_track", track: makeTrack("vocal", { instrument: "female_vocal" }) })],
+      { takes: [take] },
+    );
+    expect(song.tracks[0].melody_id).toBe("take1");
+    expect(trackLyrics(song.tracks[0], [take])).toBe("a secret of getting on the moon");
+  });
+
+  it("sings the words of the take it plays, not the newest take's", () => {
+    const first: MelodyTake = { id: "take1", bars: 4, startBar: 0, notes: [], lyrics: "first words" };
+    const second: MelodyTake = { id: "take2", bars: 4, startBar: 0, notes: [], lyrics: "second words" };
+    const vocal = makeTrack("vocal", { instrument: "female_vocal", melody_id: "take1" });
+    const { song } = applyOps(discoSong(), [op({ action: "add_track", track: vocal })], { takes: [first, second] });
+    expect(song.tracks[0].melody_id).toBe("take1");
+    expect(trackLyrics(song.tracks[0], [first, second])).toBe("first words");
+  });
+
+  it("records onto the track the op names even when that id already exists", () => {
+    const withLead = applyOps(discoSong(), [op({ action: "add_track", track: makeTrack("lead") }), op({ action: "add_track", track: makeTrack("bass") })], { takes: [] }).song;
+    const { record } = applyOps(withLead, [op({ action: "record_melody", track: makeTrack("lead"), track_id: "melody" })], { takes: [] });
+    expect(record?.trackId).toBe("lead");
+  });
+
+  it("rejects malformed rhythm overrides", () => {
+    const { song } = applyOps(
+      discoSong(),
+      [
+        op({ action: "add_track", track: makeTrack("perc", { id: "a", steps: "x.x.x.x.x.x.x.x." }) }),
+        op({ action: "add_track", track: makeTrack("perc", { id: "b", steps: "x.x" }) }),
+      ],
+      { takes: [] },
+    );
+    expect(song.tracks.map((t) => t.steps)).toEqual(["x.x.x.x.x.x.x.x.", null]);
+  });
+});
+
+describe("patterns", () => {
+  const ctx = (song: Song, absStep: number, takes: MelodyTake[] = []) => ({
+    song,
+    absStep,
+    takes: new Map(takes.map((t) => [t.id, t])),
+  });
+
+  it("walks the progression bar by bar and loops", () => {
+    const song = discoSong();
+    expect(chordAt(song, 0)?.slot.chord).toBe("Dm7");
+    expect(chordAt(song, 16)?.slot.chord).toBe("Dm7");
+    expect(chordAt(song, 32)?.slot.chord).toBe("Fmaj7");
+    expect(chordAt(song, 48)?.slot.chord).toBe("G");
+    expect(chordAt(song, 64)?.slot.chord).toBe("Dm7");
+  });
+
+  it("plays four on the floor", () => {
+    const drums = makeTrack("drums");
+    const kicks = Array.from({ length: 16 }, (_, s) => eventsAt(drums, ctx(discoSong(), s))).map((evs) =>
+      evs.some((e) => e.kind === "hit" && e.hit === "kick"),
+    );
+    expect(kicks.map((k) => (k ? "x" : ".")).join("")).toBe("x...x...x...x...");
+  });
+
+  it("plays disco octaves on the chord root", () => {
+    const bass = makeTrack("bass", { pattern: "disco_octaves", humanize: 0 });
+    const notes = [0, 2, 4, 6].map((s) => (eventsAt(bass, ctx(discoSong(), s))[0] as NoteEvent).midis[0]);
+    expect(notes).toEqual([38, 50, 38, 50]); // D2 / D3
+  });
+
+  it("repeats the same notes every loop, with humanized timing that varies pass to pass", () => {
+    const bass = makeTrack("bass", { pattern: "live", humanize: 0.6 });
+    const notes = (step: number) => eventsAt(bass, ctx(discoSong(), step)).map((e) => (e as NoteEvent).midis);
+    for (const step of [0, 3, 6, 8, 10, 12, 14, 15]) expect(notes(step)).toEqual(notes(step + 64));
+    expect(eventsAt(bass, ctx(discoSong(), 6))).toEqual(eventsAt(bass, ctx(discoSong(), 6)));
+  });
+
+  it("plays a recorded take in time with the bar it was sung over", () => {
+    const take: MelodyTake = {
+      id: "take1",
+      bars: 2,
+      startBar: 1,
+      notes: [{ step: 0, len: 2, midi: 62, velocity: 0.8 }],
+      lyrics: "",
+    };
+    const lead = makeTrack("lead", { melody_id: "take1", transpose: 12, humanize: 0 });
+    expect(eventsAt(lead, ctx(discoSong(), 16, [take]))).toHaveLength(1);
+    expect((eventsAt(lead, ctx(discoSong(), 48, [take]))[0] as NoteEvent).midis).toEqual([74]);
+    expect(eventsAt(lead, ctx(discoSong(), 0, [take]))).toHaveLength(0);
+  });
+
+  it("stays silent with no progression", () => {
+    expect(eventsAt(makeTrack("chords"), ctx(emptySong(), 0))).toEqual([]);
+  });
+});

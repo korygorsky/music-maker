@@ -1,0 +1,111 @@
+import { describe, expect, it } from "vitest";
+import { emptySong, trackLyrics } from "../song/model";
+import { applyOps } from "../song/ops";
+import type { MelodyTake, Song } from "../song/schema";
+import { extractProgression, parseLocally } from "./localParser";
+
+/** Replays utterances through the parser and applyOps, like the app does. */
+function session(lines: string[], takes: MelodyTake[] = []) {
+  let song: Song = emptySong();
+  let lastTrackId: string | null = null;
+  const replies: string[] = [];
+  let record: { trackId: string; bars: number } | null = null;
+  for (const line of lines) {
+    const intent = parseLocally(line, song, { takes, lastTrackId });
+    const result = applyOps(song, intent.ops, { takes });
+    song = result.song;
+    record = result.record ?? record;
+    const touched = intent.ops.map((o) => o.track?.id).filter(Boolean);
+    lastTrackId = (touched.at(-1) as string | undefined) ?? lastTrackId;
+    replies.push(intent.reply);
+  }
+  const track = (role: string) => song.tracks.find((t) => t.role === role);
+  return { song, replies, record, track };
+}
+
+describe("extractProgression", () => {
+  it.each([
+    ["D minor 7, 2 bars, into F major 7, into G", ["Dm7:2", "Fmaj7:1", "G:1"]],
+    ["Dm7 two bars into Fmaj7 into G", ["Dm7:2", "Fmaj7:1", "G:1"]],
+    ["play A minor then F then C then G", ["Am:1", "F:1", "C:1", "G:1"]],
+    ["B flat major seven into E flat", ["Bbmaj7:1", "Eb:1"]],
+    ["C sharp minor for 4 bars then A", ["C#m:4", "A:1"]],
+  ])("reads %s", (line, expected) => {
+    expect(extractProgression(line)?.map((s) => `${s.chord}:${s.bars}`)).toEqual(expected);
+  });
+
+  it("ignores sentences that aren't about chords", () => {
+    expect(extractProgression("A bass line please")).toBeNull();
+    expect(extractProgression("Bring in a tambourine")).toBeNull();
+  });
+});
+
+describe("the session from the video, offline", () => {
+  const video = [
+    "We're producing a music track using only our voice. We want some chords.",
+    "We want them to be kind of disco-y.",
+    "D minor 7, 2 bars, into F major 7, into G. Synth.",
+    "Can you change it to more like an organ sound, but like with a Leslie and a kind of phaser on it",
+    "Yeah, that's sick. Let's bring in a bass line.",
+    "Make the bassline more live.",
+    "All right, how about like a housey piano, classic kind of house piano sound",
+    "Nice. That's sick.",
+    "Arpeggiator type thing, like a kind of sparkling on top of everything",
+    "Perfect. Bring in a tambourine.",
+    "I want to put in a lead line. I'll sing it to you.",
+  ];
+
+  it("builds the same arrangement they built", () => {
+    const { song, track, record } = session(video);
+    expect(song.style).toBe("disco");
+    expect(song.bpm).toBe(122);
+    expect(song.key).toBe("D minor");
+    expect(song.progression).toEqual([
+      { chord: "Dm7", bars: 2 },
+      { chord: "Fmaj7", bars: 1 },
+      { chord: "G", bars: 1 },
+    ]);
+    expect(track("chords")).toMatchObject({ instrument: "organ" });
+    expect(track("chords")!.fx.leslie).toBeGreaterThan(0.5);
+    expect(track("chords")!.fx.phaser).toBeGreaterThan(0.3);
+    expect(track("bass")).toMatchObject({ instrument: "live_bass", pattern: "live" });
+    expect(track("keys")).toMatchObject({ instrument: "house_piano" });
+    expect(track("arp")).toMatchObject({ instrument: "sparkle" });
+    expect(track("perc")).toMatchObject({ instrument: "tambourine" });
+    expect(record).toEqual({ trackId: "lead", bars: 4 });
+  });
+
+  it("makes no changes for reactions", () => {
+    const before = session(video.slice(0, 7));
+    const after = session([...video.slice(0, 7), "Nice. That's sick."]);
+    expect(after.song).toEqual(before.song);
+  });
+
+  it("goes live drums, then hands the sung line to a female vocal", () => {
+    const take: MelodyTake = {
+      id: "take1",
+      bars: 4,
+      startBar: 0,
+      lyrics: "that's inside there's a secret of getting on the moon",
+      notes: [{ step: 0, len: 4, midi: 55, velocity: 0.8 }],
+    };
+    const { track } = session([...video, "Go live drums", "Change it to like a female vocal"], [take]);
+    expect(track("drums")).toMatchObject({ instrument: "kit_live", pattern: "live_groove" });
+    expect(track("vocal")).toMatchObject({ instrument: "female_vocal", melody_id: "take1", transpose: 12 });
+    expect(trackLyrics(track("vocal")!, [take])).toMatch(/secret/);
+  });
+});
+
+describe("other requests", () => {
+  it("changes tempo and removes tracks", () => {
+    const { song } = session(["Bring in some drums", "Make it 128 bpm", "Kill the drums"]);
+    expect(song.bpm).toBe(128);
+    expect(song.tracks).toHaveLength(0);
+  });
+
+  it("adds effects to the track you name", () => {
+    const { track } = session(["Bring in a bass line", "Some chords please", "put a lot of distortion on the bass"]);
+    expect(track("bass")!.fx.distortion).toBeGreaterThan(0.3);
+    expect(track("chords")!.fx.distortion).toBe(0);
+  });
+});
