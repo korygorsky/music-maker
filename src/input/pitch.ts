@@ -13,7 +13,6 @@ const BLEED_RATIO = 1 / 8; // about -18 dB
 
 export interface PitchReading {
   hz: number;
-  clarity: number; // 0-1, how periodic the frame is
 }
 
 /** The sung pitch of one frame (Hz), or null when it isn't singing: too quiet, or not periodic enough. */
@@ -58,7 +57,7 @@ export function detectPitch(buf: Float32Array, sampleRate: number, minHz = 70, m
   const c = cmnd[tau + 1] ?? cmnd[tau];
   const denom = a - 2 * b + c;
   const refined = denom !== 0 ? tau + (a - c) / (2 * denom) : tau;
-  return { hz: sampleRate / refined, clarity: 1 - b };
+  return { hz: sampleRate / refined };
 }
 
 /** The bottom of the first dip under `limit`, or null if there is none. */
@@ -72,10 +71,13 @@ function firstDip(cmnd: Float32Array, minTau: number, maxTau: number, limit: num
   return null;
 }
 
-/** A level (RMS) as 0-1 for a meter: MIN_VOICE_LEVEL (-48 dBFS) to -12 dBFS. */
+const dbfs = (level: number) => 20 * Math.log10(Math.max(level, 1e-6));
+const METER_FLOOR = dbfs(MIN_VOICE_LEVEL); // about -48 dBFS: where singing starts to count
+const METER_TOP = -12; // dBFS: a loud voice close to the mic
+
+/** A level (RMS) as 0-1 for a meter, from the quietest singing that counts to a loud voice. */
 export function levelMeter(level: number): number {
-  const db = 20 * Math.log10(Math.max(level, 1e-6));
-  return Math.min(1, Math.max(0, (db + 48) / 36));
+  return Math.min(1, Math.max(0, (dbfs(level) - METER_FLOOR) / (METER_TOP - METER_FLOOR)));
 }
 
 export function rms(buf: Float32Array): number {
@@ -114,7 +116,7 @@ export class NoteSegmenter {
 
   push(frame: Frame): SungNote | null {
     if (frame.hz === null) return this.flush(frame.time);
-    const midi = hzToMidi(frame.hz!);
+    const midi = hzToMidi(frame.hz);
     if (this.frames.length >= 3) {
       const settled = median(this.frames.map((f) => hzToMidi(f.hz!)));
       if (Math.abs(midi - settled) > this.jump) {

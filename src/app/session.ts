@@ -6,10 +6,10 @@ import { emptySong } from "../song/model";
 import { applyOps, attachTake, togglePlaying, type ApplyResult } from "../song/ops";
 import { makeOp, type Exchange, type MelodyTake, type Song } from "../song/schema";
 
-const MEMORY = 12;
+const MEMORY = 12; // exchanges kept for "it", "more of that", etc.
 
 /** An edit changes the open song; a load swaps in another one (not an edit to it). */
-export type SessionChange = "edit" | "load"; // exchanges kept for "it", "more of that", etc.
+export type SessionChange = "edit" | "load";
 
 export class Session {
   private current: Song = emptySong();

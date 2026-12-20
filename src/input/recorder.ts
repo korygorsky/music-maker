@@ -2,6 +2,7 @@
 // then quantizes what it heard into a take that lines up with the chords it was sung over.
 import { rawAudioContext } from "../audio/context";
 import type { Engine } from "../audio/engine";
+import type { Microphone } from "./microphone";
 import type { MelodyNote, MelodyTake } from "../song/schema";
 import { hzToMidi } from "../song/theory";
 import { STEPS_PER_BAR } from "../song/patterns";
@@ -27,92 +28,36 @@ export interface RecordProgress {
 export type RecordedMelody = Omit<MelodyTake, "id" | "lyrics">;
 
 export class MelodyRecorder {
-  private stream: MediaStream | null = null;
-  private source: MediaStreamAudioSourceNode | null = null;
-  private analyser: AnalyserNode | null = null;
-  private wanted: string | null = null; // the input picked, or null for the system default
-  private muted = false;
   private timer: number | undefined;
   private finish: ((melody: RecordedMelody | null) => void) | null = null;
 
-  constructor(private readonly engine: Engine) {}
-
-  /** What the mic hears, once it's open (for the meter). */
-  get input(): AnalyserNode | null {
-    return this.analyser;
+  constructor(
+    private readonly engine: Engine,
+    private readonly mic: Microphone,
+  ) {
+    // A take can't go on without the mic.
+    mic.subscribe((status) => {
+      if (status.muted) this.cancel();
+    });
   }
 
   get recording(): boolean {
     return this.finish !== null;
   }
 
-  /** The id of the input in use (from the browser, so "default" resolves to a real one), once open. */
-  get deviceId(): string | null {
-    return this.stream?.getAudioTracks()[0]?.getSettings().deviceId ?? null;
-  }
-
-  /** Mute: the mic still runs (so unmuting is instant) but everything it hears is silence. */
-  setMuted(muted: boolean) {
-    this.muted = muted;
-    this.stream?.getAudioTracks().forEach((t) => (t.enabled = !muted));
-  }
-
-  get isMuted(): boolean {
-    return this.muted;
-  }
-
-  async ensureMic(): Promise<void> {
-    if (!this.stream) await this.open();
-  }
-
-  /** Switches to another input (null: the system default). Takes effect at once, mid-recording too: the
-   * analyser stays, only what feeds it changes. Falls back to the default if that input is gone. */
-  async useDevice(deviceId: string | null): Promise<void> {
-    this.wanted = deviceId;
-    await this.open();
-  }
-
-  private async open() {
-    // Echo cancellation keeps the speakers out of the pitch tracker; the others would distort the voice.
-    const audio = (deviceId: string | null): MediaTrackConstraints => ({
-      echoCancellation: true,
-      noiseSuppression: false,
-      autoGainControl: false,
-      ...(deviceId ? { deviceId: { exact: deviceId } } : {}),
-    });
-    let stream: MediaStream;
-    try {
-      stream = await navigator.mediaDevices.getUserMedia({ audio: audio(this.wanted) });
-    } catch (err) {
-      if (!this.wanted || !(err instanceof Error) || err.name !== "OverconstrainedError") throw err;
-      this.wanted = null; // unplugged since it was picked
-      stream = await navigator.mediaDevices.getUserMedia({ audio: audio(null) });
-    }
-    this.source?.disconnect();
-    this.stream?.getTracks().forEach((t) => t.stop());
-    const ctx = rawAudioContext();
-    if (!this.analyser) {
-      this.analyser = ctx.createAnalyser();
-      this.analyser.fftSize = 2048;
-    }
-    stream.getAudioTracks().forEach((t) => (t.enabled = !this.muted));
-    this.stream = stream;
-    this.source = ctx.createMediaStreamSource(stream);
-    this.source.connect(this.analyser);
-  }
-
   /**
    * Counts in to the next bar and records `bars` bars. Resolves with the melody, or null if cancelled.
-   * Rejects if the microphone can't be opened.
+   * Rejects if the microphone is muted or can't be opened.
    */
   async record(bars: number, progress: RecordProgress): Promise<RecordedMelody | null> {
     if (this.recording) return null;
+    if (this.mic.isMuted) throw new Error("The mic is muted. Unmute it (Shift+M) to sing.");
+    let analyser: AnalyserNode;
     try {
-      await this.ensureMic();
+      analyser = await this.mic.open();
     } catch (err) {
       throw new Error(`Microphone unavailable: ${err instanceof Error ? err.message : err}`);
     }
-    const analyser = this.analyser!;
     const ctx = rawAudioContext();
     const beat = this.engine.barSeconds() / 4;
     const { time: start, bar: startBar } = this.engine.nextBar(beat * 2.5);
