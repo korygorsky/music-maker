@@ -24,11 +24,11 @@ import {
 import { parseChord } from "../song/theory";
 
 const ROLE_WORDS: [RegExp, Role][] = [
-  [/\bbass ?(line)?\b/, "bass"],
+  [/\bbass(?: ?line)?\b/, "bass"],
   [/\b(piano|keys|rhodes)\b/, "keys"],
-  [/\barp|arpeggi/, "arp"],
+  [/\b(?:arps?|arpeggi\w*)\b/, "arp"],
   [/\b(pad|strings?)\b/, "pad"],
-  [/\bdrum|\bbeat\b|\bkit\b/, "drums"],
+  [/\b(?:drums?|drummer|drumming|beat|kit)\b/, "drums"],
   [/\b(tambourine|shaker|cowbell|conga|clap|rimshot|percussion|perc)\b/, "perc"],
   [/\b(lead|melody|top ?line)\b/, "lead"],
   [/\b(vocal|vocals|voice|singer)\b/, "vocal"],
@@ -145,7 +145,7 @@ export function parseLocally(transcript: string, song: Song, ctx: LocalContext):
   const swap = instrumentSwaps.find(([re]) => re.test(text))?.[1];
 
   if (/\bbass/.test(text)) {
-    const live = /\b(live|funky|groov|real|played)\w*/.test(text);
+    const live = /\b(live|funky|groov\w*|real|played)\b/.test(text);
     const kind: RoleInstrument<"bass"> | null = /\bacid\b/.test(text) ? "acid_bass" : /\bsub\b/.test(text) ? "sub_bass" : /\bslap\b/.test(text) ? "slap_bass" : null;
     let bass = byRole("bass");
     if (!bass) bass = add("bass", { pattern: (style ?? song.style) === "disco" ? "disco_octaves" : "root" });
@@ -278,27 +278,28 @@ export function parseLocally(transcript: string, song: Song, ctx: LocalContext):
 
 // Asking for a singer ("add a female vocal"): a vocal part, not a request to sing a line yourself.
 const VOCAL_WORDS = /\b(vocal|vocals|singer)\b|(?<!own )\bvoice\b/;
-// "Record" as a verb ("hit record", "record the bass"), not the noun ("a record scratch").
-const SING = /\b(?:sing(?:ing)?|hum(?:ming)?|(?<!\b(?:a|the|this|that|my|your) )record(?:ing)?(?! (?:scratch|player|label|store|button)))\b/;
-// Words that can stand between the verb and the part sung for: "sing it on the bass", "hum a riff for the
-// keys", "sing a bit of bass". "Melody", "harmony" and the like name the line, not a part.
-const SING_FILLER = new Set(
-  "a an the my some new it me this another again now line part bit of for on melody tune riff something harmony top lead take".split(" "),
-);
-// Words that put the part named after them behind the singing: "sing over the bass", "hum along with
-// the strings". That part is accompaniment: it isn't sung for, and it isn't asked for either.
-const SING_BACKING = new Set(["over", "along", "with", "to", "under", "against"]);
+// "Record" only where it's a command ("record", "hit record", "let me record the bass"), so "like a broken
+// record" or "an old vinyl record" never starts a take.
+const SING = /\b(?:sing(?:ing)?|hum(?:ming)?)\b|(?:^|[,.]\s*|\b(?:and|then|let me|let's|lets|i'll|i will|can i|could i|hit|press|start|to|i'm|i am|please|now|ok|okay)\s+)(record(?:ing)?)\b/;
+// A part named after these is what the line is sung against, not for: "sing over the bass", "hum along
+// with the strings", "on top of the chords".
+const SING_BACKING = /\b(?:over|along|with|to|under|against|top)\b/;
+// Role words that name the line rather than a part to play it: "a melody", "a harmony", "my own voice".
+const NAMES_THE_LINE = new Set<Role>(["lead", "chords", "vocal"]);
 
 interface SingRequest {
-  role: Role; // the part named, as named: applyOps' takeRole decides what can actually play it
-  word: string | null; // how it was named ("the strings"), for the reply
+  role: Role; // the part named, as named; the parser hands drums' lines to a lead with takeRole
+  word: string | null; // how it was named ("strings"), for the reply
 }
 
 /**
- * "Let me sing the bassline", "I'll hum a line for the strings", "hit record": what part a sung line is
- * for, and the text with the parts named in the singing clause taken out, so the rules that add parts
- * don't read "for the strings" or "over the bass" as asking for them. The singing clause runs from the
- * verb to the next "and", "then" or comma; the rest of the request applies as usual.
+ * "Let me sing the bassline", "I'll hum a line for the strings", "hit record". The singing clause runs from
+ * the verb to the next "and", "then", "but" or comma. Two separate steps:
+ * - every part named in that clause is taken out of the text, so the rules that add parts and pick an
+ *   effects target don't read "for the strings" or "over the drums" as asking for those parts;
+ * - the part sung for is the first one named that isn't the line itself (melody, harmony) and isn't
+ *   behind a backing word ("over", "along with"). None: the lead.
+ * The rest of the request applies as usual.
  */
 function claimSinging(text: string): { sing: SingRequest | null; text: string } {
   const verb = SING.exec(text);
@@ -307,17 +308,15 @@ function claimSinging(text: string): { sing: SingRequest | null; text: string } 
   const rest = text.slice(start);
   const clause = rest.slice(0, /\b(?:and|then|but)\b|,/.exec(rest)?.index ?? rest.length);
   const named = roleWordsIn(clause);
-  const without = (m: { at: number; word: string }) =>
-    text.slice(0, start + m.at) + text.slice(start + m.at + m.word.length);
 
-  for (const m of named) {
-    const before = clause.slice(0, m.at).split(/\s+/).filter(Boolean);
-    if (before.some((w) => SING_BACKING.has(w))) return { sing: { role: "lead", word: null }, text: without(m) };
-    if (!before.every((w) => SING_FILLER.has(w))) break; // "sing the melody really loud on the bass": unclear
-    if (m.role === "lead" || m.word === "harmony") continue; // "a melody for the strings": keep looking
-    return { sing: { role: m.role, word: m.word }, text: without(m) };
-  }
-  return { sing: { role: "lead", word: null }, text };
+  const target = named.find((m, i) => {
+    const since = i ? named[i - 1].at + named[i - 1].word.length : 0;
+    return !NAMES_THE_LINE.has(m.role) && !SING_BACKING.test(clause.slice(since, m.at));
+  });
+  let stripped = rest;
+  for (const m of [...named].reverse()) stripped = stripped.slice(0, m.at) + stripped.slice(m.at + m.word.length);
+  const sing = target ? { role: target.role, word: target.word } : { role: "lead" as const, word: null };
+  return { sing, text: text.slice(0, start) + stripped };
 }
 
 /** The role words in a stretch of text, in the order they're said. */
@@ -325,7 +324,7 @@ function roleWordsIn(text: string): { role: Role; at: number; word: string }[] {
   const found: { role: Role; at: number; word: string }[] = [];
   for (const [re, role] of ROLE_WORDS) {
     for (const m of text.matchAll(new RegExp(re.source, "g"))) {
-      const word = m[0] + (/^\w*/.exec(text.slice(m.index + m[0].length))?.[0] ?? ""); // "drum" -> "drums"
+      const word = m[0];
       if (!found.some((f) => m.index < f.at + f.word.length && f.at < m.index + word.length)) found.push({ role, at: m.index, word });
     }
   }

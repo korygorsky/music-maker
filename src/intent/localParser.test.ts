@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { emptySong, trackLyrics } from "../song/model";
-import { applyOps } from "../song/ops";
+import { applyOps, makeTrack } from "../song/ops";
 import type { MelodyTake, Song } from "../song/schema";
 import { extractProgression, parseLocally } from "./localParser";
 
@@ -211,6 +211,23 @@ describe("singing a part", () => {
     ["let me sing the lead and add a bass line", "lead"],
     ["let me hum the drums", "lead"], // drums can't play a sung line
     ["sing a tambourine part", "lead"],
+    ["sing the bass louder", "bass"],
+    ["hum the bass with lots of delay", "bass"],
+    ["can i sing a bass line over the drums", "bass"],
+    ["let me sing over the drum beat", "lead"],
+    ["hum the drum beat", "lead"],
+    ["sing a counter melody to the bass", "lead"],
+    ["sing a little melody on the piano", "keys"],
+    ["sing the melody really loud on the bass", "bass"],
+    ["sing a melody on the chords", "lead"],
+    ["let me sing on the chords", "lead"],
+    ["sing a melody on top of the bass", "lead"],
+    ["record my own voice", "lead"],
+    ["start recording", "lead"],
+    ["record another take on the bass", "bass"],
+    ["it's stuck like a broken record", null],
+    ["add vinyl crackle like an old record", null],
+    ["turn off record", null],
   ])("%s records on %s", (line, part) => {
     expect(recordsOn(line)).toBe(part);
   });
@@ -222,6 +239,13 @@ describe("singing a part", () => {
     expect(roles("let me sing a melody for the strings")).toEqual(["add_track:pad"]);
     expect(roles("i want to hum along with the strings")).toEqual(["add_track:lead"]);
     expect(roles("hum a riff on the keys")).toEqual(["add_track:keys"]);
+    expect(roles("can i sing a bass line over the drums")).toEqual([]);
+    expect(roles("let me sing over the drum beat")).toEqual(["add_track:lead"]);
+    expect(roles("hum the drum beat")).toEqual(["add_track:lead"]);
+    expect(roles("sing a counter melody to the bass")).toEqual(["add_track:lead"]);
+    expect(roles("sing a little melody on the piano")).toEqual(["add_track:keys"]);
+    // "Really" isn't "real": the bass keeps its sound.
+    expect(roles("sing the melody really loud on the bass")).toEqual([]);
   });
 
   it.each([
@@ -230,9 +254,18 @@ describe("singing a part", () => {
     ["let me sing the keys and add reverb", "keys"],
     ["hum the arp with lots of delay", "arp"],
     ["let me sing the drums and make them louder", "lead"],
+    ["sing the bass louder", "bass"],
+    ["hum the bass with lots of delay", "bass"],
+    ["sing a harmony and make it louder", "lead"],
   ])("%s puts the effect on the %s", (line, role) => {
-    const changed = parse(line).ops.filter((o) => o.track && o.track.role !== "bass" ? true : o.track?.role === "bass" && o.action === "update_track");
-    expect(changed.map((o) => o.track?.role)).toEqual([role]);
+    expect(parse(line).ops.filter((o) => o.track).map((o) => o.track?.role)).toEqual([role]);
+  });
+
+  it("puts the effect on the part sung for even when the song has a lead", () => {
+    const base = session(["we want some disco chords", "add a bassline"]).song;
+    const withLead = { ...base, tracks: [...base.tracks, makeTrack("lead")] };
+    const ops = parseLocally("sing a melody for the strings and make it louder", withLead, { takes: [], lastTrackId: null, library: { current: "Draft", saved: [] } }).ops;
+    expect(ops.filter((o) => o.track).map((o) => o.track?.role)).toEqual(["pad"]);
   });
 
   it("says when a part can't play a sung line", () => {
