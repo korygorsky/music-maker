@@ -159,6 +159,8 @@ describe("singing a part", () => {
   ])("%s records onto the %s", (line, role) => {
     const { record, song } = session(["we want some disco chords", line]);
     expect(song.tracks.find((t) => t.id === record?.trackId)?.role).toBe(role);
+    // Only the part sung for is added: naming the strings doesn't also add a strings chords track.
+    expect(song.tracks.map((t) => t.role).sort()).toEqual([...new Set(["chords", role])].sort());
   });
 });
 
@@ -172,6 +174,11 @@ describe("asking for a groove or a key", () => {
   ])("%s puts the drums on %s", (line, pattern) => {
     const { track } = session(["we want some disco chords", "add some live drums", line]);
     expect(track("drums")?.pattern).toBe(pattern);
+  });
+
+  it("reads chords joined by 'to' as chords, not a key change", () => {
+    expect(session(["play D minor 7 two bars to F major 7 to G"]).song.key).toBe("D minor");
+    expect(session(["C major to A minor to F to G"]).song.key).toBe("C major");
   });
 
   it.each([

@@ -60,6 +60,9 @@ export function parseLocally(transcript: string, song: Song, ctx: LocalContext):
   // Saving and loading come first and alone: "save this as disco jam" isn't a request for disco.
   const songCommand = parseSongCommand(transcript, ctx.library);
   if (songCommand) return { reply: songReply(songCommand), ops: [], song_command: songCommand };
+  // So does singing: in "hum a line for the strings", "strings" names the part, it doesn't ask for strings.
+  const singing = parseSinging(text, song);
+  if (singing) return singing;
   const ops: Op[] = [];
   const said: string[] = [];
   // Work on a scratch copy so later rules see tracks added by earlier ones.
@@ -102,8 +105,8 @@ export function parseLocally(transcript: string, song: Song, ctx: LocalContext):
 
   // "in E minor", "change the key to E minor", "key of G" (keeping the mode it's in).
   const key =
-    /\b(?:in|key (?:of |to |in )?|to) ([a-g])( sharp| flat|#|b)? ?(major|minor)\b/.exec(text) ??
-    /\bkey (?:of |to |in )?([a-g])( sharp| flat|#|b)?\b(?! ?(?:major|minor))/.exec(text);
+    /\b(?:in|key(?: of| to| in)?) ([a-g])( sharp| flat|#|b)? ?(major|minor)\b/.exec(text) ??
+    /\bkey(?: of| to| in)? ([a-g])( sharp| flat|#|b)?\b(?! ?(?:major|minor))/.exec(text);
   if (key) {
     const mode = key[3] ?? (/\bmajor\b/.test(song.key.toLowerCase()) ? "major" : "minor");
     const name = `${key[1].toUpperCase()}${accidental(key[2])} ${mode}`;
@@ -213,12 +216,6 @@ export function parseLocally(transcript: string, song: Song, ctx: LocalContext):
     if (lead && take && lead.melody_id === take.id) edit(lead, (t) => (t.muted = true));
     if (!take) record = op({ action: "record_melody", track_id: vocal.id, bars: loopBars(song) });
     said.push(take ? `${register.replace("_", " ")} on your line` : "sing it to me");
-  } else if (/\b(sing|hum|lead line|melody|top ?line)\b/.test(text) && !/\b(stop|don't)\b/.test(text)) {
-    // "Let me sing the bassline", "I'll hum a line for the strings": that part plays what's sung.
-    const part = mentioned && canPlayTake(mentioned) ? mentioned : "lead";
-    const target = byRole(part) ?? add(part, part === "lead" ? { instrument: "saw_lead" } : {});
-    record = op({ action: "record_melody", track_id: target.id, bars: loopBars(song) });
-    said.push(part === "lead" ? "recording on the next bar, sing it" : `sing the ${target.id} on the next bar`);
   }
 
   // --- effects and mix on one track --------------------------------------------------------
@@ -266,6 +263,26 @@ export function parseLocally(transcript: string, song: Song, ctx: LocalContext):
   if (record) ops.push(record);
 
   return { reply: said.length ? capitalize(said.join(", ")) : "", ops, song_command: null };
+}
+
+/**
+ * "Let me sing the bassline", "I'll hum a line for the strings": record a sung line onto the part named
+ * (added if it isn't there), or onto the lead. Asking for a singer ("add a female vocal") isn't this.
+ */
+function parseSinging(text: string, song: Song): Intent | null {
+  if (!/\b(sing|hum|lead line|melody|top ?line)\b/.test(text) || /\b(stop|don't)\b/.test(text)) return null;
+  if (/\b(vocal|vocals|singer|voice)\b/.test(text)) return null;
+  const mentioned = ROLE_WORDS.find(([re]) => re.test(text))?.[1];
+  const part: Role = mentioned && canPlayTake(mentioned) ? mentioned : "lead";
+  const ops: Op[] = [];
+  let target = song.tracks.find((t) => t.role === part);
+  if (!target) {
+    target = makeTrack(part, { id: uniqueId(song, part), ...(part === "lead" ? { instrument: "saw_lead" } : {}) });
+    ops.push(op({ action: "add_track", track: target }));
+  }
+  ops.push(op({ action: "record_melody", track_id: target.id, bars: loopBars(song) }));
+  const reply = part === "lead" ? "Recording on the next bar, sing it" : `Sing the ${target.id} on the next bar`;
+  return { reply, ops, song_command: null };
 }
 
 /** "D minor 7, 2 bars, into F major 7, into G" -> Dm7 x2, Fmaj7, G. */

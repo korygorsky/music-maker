@@ -1,7 +1,7 @@
 // Turns a track + the song into the notes for one 16th-note step. Pure and deterministic:
 // the same step always gives the same notes, so the loop is stable but edits apply on the next step.
 import { loopBars } from "./model";
-import { familyOf, isMelodic, playsTake, type ChordSlot, type MelodyTake, type Pattern, type RolePattern, type Song, type Track } from "./schema";
+import { familyOf, playsTake, type ChordSlot, type MelodyTake, type Pattern, type RolePattern, type Song, type Track } from "./schema";
 import { mod, parseChord, voiceChord, type Chord } from "./theory";
 
 export const STEPS_PER_BAR = 16;
@@ -181,7 +181,7 @@ function rawEvents(track: Track, ctx: StepContext, step: number): StepEvent[] {
     case "arp":
       return arpEvents(track, ctx, step);
     case "melody":
-      return melodyEvents(track, ctx);
+      return []; // lead and vocal always play a take (above)
     case "drums":
       return drumEvents(track, ctx, step);
     case "perc":
@@ -193,29 +193,27 @@ function chordEvents(track: Track, ctx: StepContext, step: number): StepEvent[] 
   const at = chordAt(ctx.song, ctx.absStep);
   if (!at) return [];
   const rhythm = track.steps ?? lookup(CHORD_RHYTHMS, track.pattern, "sustained");
-  const ch = charAt(rhythm, ctx.absStep);
-  if (!isHit(ch)) return [];
+  const hit = strike(rhythm, ctx.absStep, at, step);
+  if (!hit) return [];
   const voicing = voicingFor(ctx.song, at.slotIndex, center(track));
   const sustained = !track.steps && track.pattern === "sustained";
   // A sustained chord rings for its whole slot, except on a pad, which re-swells every bar.
   if (sustained && at.barInSlot > 0 && track.role !== "pad") return [];
-  const len = sustained
-    ? (at.slot.bars - at.barInSlot) * STEPS_PER_BAR - step
-    : (held(rhythm, ctx.absStep, at, step) ?? Math.min(gapAfter(rhythm, ctx.absStep), track.pattern === "pulse" ? 1 : 3));
-  return [{ kind: "note", midis: voicing, len, velocity: VELOCITY[ch] ?? 0.7, offset: 0 }];
+  const len = sustained ? toChordChange(at, step) : (hit.held ?? Math.min(hit.gap, track.pattern === "pulse" ? 1 : 3));
+  return [{ kind: "note", midis: voicing, len, velocity: hit.velocity, offset: 0 }];
 }
 
 function bassEvents(track: Track, ctx: StepContext, step: number): StepEvent[] {
   const at = chordAt(ctx.song, ctx.absStep);
   if (!at) return [];
   const rhythm = track.steps ?? lookup(BASS_RHYTHMS, track.pattern, "root");
-  const ch = charAt(rhythm, ctx.absStep);
-  if (!isHit(ch)) return [];
+  const hit = strike(rhythm, ctx.absStep, at, step);
+  if (!hit) return [];
   const root = bassRoot(at.chord.bass, track.octave);
   const lastBarOfSlot = at.barInSlot === at.slot.bars - 1;
-  const hitIndex = hitsBefore(rhythm, ctx.absStep);
+  const hitIndex = hit.index;
   let midi = root;
-  let len = Math.min(gapAfter(rhythm, ctx.absStep), 3);
+  let len = Math.min(hit.gap, 3);
   const third = root + (at.chord.intervals[1] ?? 4);
   const fifth = root + (at.chord.intervals.includes(7) ? 7 : (at.chord.intervals[2] ?? 7));
   const nextRoot = bassRoot(at.next.bass, track.octave);
@@ -238,12 +236,12 @@ function bassEvents(track: Track, ctx: StepContext, step: number): StepEvent[] {
       const r = hash(ctx.absStep % (STEPS_PER_BAR * 2), 7);
       midi = step === 0 ? root : choices[Math.floor(r * choices.length)];
       if (lastBarOfSlot && step >= 14) midi = approach;
-      if (ch === "g") len = 0.5;
+      if (hit.ghost) len = 0.5;
       break;
     }
   }
-  len = held(rhythm, ctx.absStep, at, step) ?? len;
-  return [{ kind: "note", midis: [midi], len, velocity: VELOCITY[ch] ?? 0.7, offset: 0 }];
+  // A note the rhythm holds ("x---") rings for its hold, whatever length the pattern gives its notes.
+  return [{ kind: "note", midis: [midi], len: hit.held ?? len, velocity: hit.velocity, offset: 0 }];
 }
 
 function arpEvents(track: Track, ctx: StepContext, step: number): StepEvent[] {
@@ -302,10 +300,20 @@ function melodyEvents(track: Track, ctx: StepContext): StepEvent[] {
  * octave or two down on the bass, a line for the arp goes up. Lead and vocal play it where it was sung.
  */
 export function registerShift(track: Track, take: MelodyTake): number {
-  if (isMelodic(track.role) || !take.notes.length) return 0;
-  const sorted = take.notes.map((n) => n.midi).sort((a, b) => a - b);
-  const middle = sorted[Math.floor(sorted.length / 2)];
-  return 12 * Math.round((center(track) - middle) / 12);
+  if (familyOf(track.role) === "melody" || !take.notes.length) return 0;
+  return 12 * Math.round((center(track) - middleNote(take)) / 12);
+}
+
+const MIDDLE_NOTES = new WeakMap<MelodyTake, number>();
+/** The take's middle note (upper median), worked out once per take. */
+function middleNote(take: MelodyTake): number {
+  let middle = MIDDLE_NOTES.get(take);
+  if (middle === undefined) {
+    const sorted = take.notes.map((n) => n.midi).sort((a, b) => a - b);
+    middle = sorted[Math.floor(sorted.length / 2)];
+    MIDDLE_NOTES.set(take, middle);
+  }
+  return middle;
 }
 
 function drumEvents(track: Track, ctx: StepContext, step: number): StepEvent[] {
@@ -352,32 +360,70 @@ function charAt(rhythm: string, absStep: number): string {
   return rhythm[mod(absStep, rhythm.length)] ?? ".";
 }
 
-/** Steps until the next hit in the rhythm (at least 1). */
 /** x, o and g start a note; "." is a rest and "-" holds the note before it. */
 function isHit(ch: string | undefined): boolean {
   return ch === "x" || ch === "o" || ch === "g";
 }
 
-function gapAfter(rhythm: string, absStep: number): number {
-  for (let k = 1; k <= rhythm.length; k++) if (isHit(charAt(rhythm, absStep + k))) return k;
-  return rhythm.length;
+/** One step of a rhythm, worked out once per rhythm string. */
+type RhythmStep =
+  | { kind: "rest" }
+  /** hold: steps it rings with the "-" after it, null when none follow. gap: steps to the next hit. */
+  | { kind: "hit"; velocity: number; ghost: boolean; index: number; hold: number | null; gap: number }
+  /** A "-" step: the hit that started it, and the steps left to ring counting this one. */
+  | { kind: "hold"; from: Extract<RhythmStep, { kind: "hit" }>; left: number };
+
+const RHYTHMS = new Map<string, RhythmStep[]>();
+
+function compileRhythm(rhythm: string): RhythmStep[] {
+  let steps = RHYTHMS.get(rhythm);
+  if (steps) return steps;
+  const n = rhythm.length;
+  const at = (i: number) => rhythm[mod(i, n)];
+  let index = 0;
+  steps = [...rhythm].map((ch, i) => {
+    if (!isHit(ch)) return { kind: "rest" } as RhythmStep;
+    let ring = 1;
+    while (ring < n && at(i + ring) === "-") ring++;
+    let gap = 1;
+    while (gap < n && !isHit(at(i + gap))) gap++;
+    return { kind: "hit", velocity: VELOCITY[ch] ?? 0.7, ghost: ch === "g", index: index++, hold: ring > 1 ? ring : null, gap };
+  });
+  // Holds point back at their hit (wrapping, so a rhythm can hold across its own end).
+  for (let i = 0; i < n; i++) {
+    if (rhythm[i] !== "-") continue;
+    let back = 1;
+    while (back < n && at(i - back) === "-") back++;
+    const from = steps[mod(i - back, n)];
+    if (from.kind === "hit" && from.hold !== null) steps[i] = { kind: "hold", from, left: from.hold - back };
+  }
+  RHYTHMS.set(rhythm, steps);
+  return steps;
+}
+
+/** Steps from here to the next chord change. */
+function toChordChange(at: ChordAtStep, step: number): number {
+  return (at.slot.bars - at.barInSlot) * STEPS_PER_BAR - step;
 }
 
 /**
- * How long a hit rings when the rhythm holds it ("x---" is a quarter note): itself plus the "-" after it,
- * up to the next chord change. Null when nothing holds it, so the part's pattern decides.
+ * What a pitched part's rhythm plays at this step: a note, or nothing. A held note stops at a chord change,
+ * and a hold that runs on into the new chord strikes it, so the change is heard. held is the note's
+ * length when the rhythm holds it, null when the part's pattern decides.
  */
-function held(rhythm: string, absStep: number, at: { slot: { bars: number }; barInSlot: number }, step: number): number | null {
-  if (charAt(rhythm, absStep + 1) !== "-") return null;
-  let len = 1;
-  while (len < rhythm.length && charAt(rhythm, absStep + len) === "-") len++;
-  const toChordChange = (at.slot.bars - at.barInSlot) * STEPS_PER_BAR - step;
-  return Math.min(len, toChordChange);
-}
-
-function hitsBefore(rhythm: string, absStep: number): number {
-  const bar = rhythm.slice(0, mod(absStep, rhythm.length));
-  return [...bar].filter(isHit).length;
+function strike(rhythm: string, absStep: number, at: ChordAtStep, step: number) {
+  const s = compileRhythm(rhythm)[mod(absStep, rhythm.length)];
+  const startsChord = at.barInSlot === 0 && step === 0;
+  if (s.kind === "rest" || (s.kind === "hold" && !startsChord)) return null;
+  const hit = s.kind === "hit" ? s : s.from;
+  const ring = s.kind === "hit" ? s.hold : s.left;
+  return {
+    velocity: hit.velocity,
+    ghost: hit.ghost,
+    index: hit.index,
+    gap: hit.gap,
+    held: ring === null ? null : Math.min(ring, toChordChange(at, step)),
+  };
 }
 
 /** Deterministic 0-1 value for a step, so "random" parts repeat identically every loop. */

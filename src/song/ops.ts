@@ -4,7 +4,6 @@
 import { loopBars } from "./model";
 import {
   canPlayTake,
-  isMelodic,
   isRhythmic,
   playsTake,
   ROLES,
@@ -18,7 +17,7 @@ import {
   type Song,
   type Track,
 } from "./schema";
-import { moveChord, parseChord, parseKey, pitchClassName } from "./theory";
+import { moveChord, parseChord, parseKey, spellPitchClass } from "./theory";
 
 const ROLE_DEFAULTS: Record<Role, { octave: number; volume: number; rate: Track["rate"]; fx: Partial<Fx> }> = {
   chords: { octave: 4, volume: 0.55, rate: "1/8", fx: { reverb: 0.25 } },
@@ -77,6 +76,8 @@ export function applyOps(song: Song, ops: Op[], ctx: ApplyContext): ApplyResult 
   let next: Song = { ...song, tracks: [...song.tracks], progression: [...song.progression] };
   let record: RecordRequest | null = null;
   const warnings: string[] = [];
+  // Once new chords are set, a key change in the same request names their key rather than moving them.
+  let chordsSet = false;
 
   for (const op of ops) {
     switch (op.action) {
@@ -87,11 +88,10 @@ export function applyOps(song: Song, ops: Op[], ctx: ApplyContext): ApplyResult 
         if (op.key) {
           const from = parseKey(next.key);
           const to = parseKey(op.key);
-          // The chords move with the key, unless this same request sets the chords itself.
-          if (!ops.some((o) => o.action === "set_progression")) {
+          if (!chordsSet) {
             next.progression = next.progression.map((slot) => ({ ...slot, chord: moveChord(slot.chord, from, to) }));
           }
-          next.key = `${pitchClassName(to.tonic)} ${to.mode}`;
+          next.key = `${spellPitchClass(to.tonic, to)} ${to.mode}`;
         }
         break;
       case "set_style":
@@ -99,7 +99,10 @@ export function applyOps(song: Song, ops: Op[], ctx: ApplyContext): ApplyResult 
         break;
       case "set_progression": {
         const slots = sanitizeProgression(op.progression ?? [], warnings);
-        if (slots.length) next.progression = slots;
+        if (slots.length) {
+          next.progression = slots;
+          chordsSet = true;
+        }
         break;
       }
       case "add_track":
@@ -118,20 +121,10 @@ export function applyOps(song: Song, ops: Op[], ctx: ApplyContext): ApplyResult 
         break;
       }
       case "record_melody": {
-        // Any pitched part can take a sung line: the lead, a vocal, or the bass, keys, strings... playing it.
-        const wanted = op.track_id ?? op.track?.id ?? "lead";
-        const existing = findTrack(next, wanted);
-        let trackId: string;
-        if (existing && canPlayTake(existing.role)) trackId = existing.id;
-        else {
-          if (existing) warnings.push(`can't sing a ${existing.role} part, so it goes on a lead`);
-          const named = ROLES.find((r) => r === wanted.toLowerCase().trim());
-          const role: Role = /voc|sing|voice/i.test(wanted) ? "vocal" : named && canPlayTake(named) ? named : "lead";
-          const raw = op.track && canPlayTake(op.track.role) ? op.track : makeTrack(role, { id: uniqueId(next, role) });
-          const added = upsertTrack(next, raw, "add_track", ctx);
-          next = added.song;
-          trackId = added.id;
-        }
+        const target = recordTarget(next, op, ctx);
+        next = target.song;
+        if (target.warning) warnings.push(target.warning);
+        const trackId = target.trackId;
         const bars = op.bars ?? loopBars(next);
         record = { trackId, bars: Math.round(clamp(bars, 1, 8)) };
         break;
@@ -145,6 +138,22 @@ export function applyOps(song: Song, ops: Op[], ctx: ApplyContext): ApplyResult 
     }
   }
   return { song: next, record, warnings };
+}
+
+/**
+ * The part a sung line goes on. Any pitched part can take one: the lead, a vocal, or the bass, keys,
+ * strings... playing it. A part that isn't there yet is added; drums and percussion hand it to a lead.
+ */
+function recordTarget(song: Song, op: Op, ctx: ApplyContext): { song: Song; trackId: string; warning: string | null } {
+  const wanted = op.track_id ?? op.track?.id ?? "lead";
+  const existing = findTrack(song, wanted);
+  if (existing && canPlayTake(existing.role)) return { song, trackId: existing.id, warning: null };
+  const named = ROLES.find((r) => r === wanted.toLowerCase().trim());
+  const role: Role = /voc|sing|voice/i.test(wanted) ? "vocal" : named && canPlayTake(named) ? named : "lead";
+  const raw = op.track && canPlayTake(op.track.role) ? op.track : makeTrack(role, { id: uniqueId(song, role) });
+  const added = upsertTrack(song, raw, "add_track", ctx);
+  const warning = existing ? `can't sing a ${existing.role} part, so it goes on a lead` : null;
+  return { song: added.song, trackId: added.id, warning };
 }
 
 /** The tracks as the user would refer to them: by id, else by role ("the bass"). */
@@ -173,7 +182,7 @@ export function attachTake(song: Song, trackId: string, takeId: string): Song {
   return {
     ...song,
     tracks: song.tracks.map((t) =>
-      t.id === trackId ? { ...t, melody_id: takeId, muted: false, pattern: isMelodic(t.role) ? t.pattern : "melody" } : t,
+      t.id === trackId ? { ...t, melody_id: takeId, muted: false, pattern: "melody" } : t,
     ),
   };
 }
@@ -194,8 +203,8 @@ export function sanitizeTrack(raw: Track, ctx: ApplyContext): Track {
   const patterns: readonly string[] = ROLE_PATTERNS[role];
   let pattern = patterns.includes(raw.pattern) ? raw.pattern : d.pattern;
   // A bass or keys part asked to play a sung line when nothing has been sung keeps its own pattern.
-  if (pattern === "melody" && !isMelodic(role) && ctx.takes.length === 0) pattern = d.pattern;
-  const wantsTake = playsTake({ role, pattern });
+  if (pattern === "melody" && ctx.takes.length === 0) pattern = d.pattern;
+  const wantsTake = playsTake({ pattern });
   const knownTake = raw.melody_id !== null && ctx.takes.some((t) => t.id === raw.melody_id);
   const melodyId = !wantsTake ? null : knownTake ? raw.melody_id : (ctx.takes.at(-1)?.id ?? null);
   return {

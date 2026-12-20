@@ -66,6 +66,13 @@ describe("moving chords to another key", () => {
     ["Bb", "D minor", "D major", "Bm"],
     ["Gsus4", "D minor", "D major", "Gsus4"], // colour chords keep their colour
     ["A7", "D minor", "E minor", "B7"], // a chord outside the key moves by the distance between them
+    ["E7", "C major", "C minor", "E7"], // borrowed chords keep their quality into another mode
+    ["G7", "C major", "C minor", "G7"], // the V stays major in a minor key
+    ["G", "C major", "C minor", "G"],
+    ["Dm7", "D minor", "F major", "Dm7"], // same notes: the relative key keeps its chords
+    ["Bb", "D minor", "D dorian", "Bb"], // other modes just move by the distance between the tonics
+    ["C#dim", "D minor", "G minor", "F#dim"], // the leading tone is sharp, even in a flat key
+    ["C/E", "C major", "C minor", "Cm/Eb"],
   ])("%s in %s becomes %s in %s", (chord, from, to, want) => {
     expect(moveChord(chord, parseKey(from), parseKey(to))).toBe(want);
   });
@@ -80,6 +87,16 @@ describe("moving chords to another key", () => {
       { takes: [] },
     ).song;
     expect(chosen.progression.map((s) => s.chord)).toEqual(["Am"]);
+    // Keys are named the way they're written: Eb major, not D# major.
+    expect(applyOps(discoSong(), [op({ action: "set_key", key: "Eb major" })], { takes: [] }).song.key).toBe("Eb major");
+    // Chords that couldn't be read set nothing, so the key change still moves the old ones.
+    const rejected = applyOps(
+      discoSong(),
+      [op({ action: "set_progression", progression: [{ chord: "Xyz", bars: 4 }] }), op({ action: "set_key", key: "E minor" })],
+      { takes: [] },
+    );
+    expect(rejected.song.progression.map((s) => s.chord)).toEqual(["Em7", "Gmaj7", "A"]);
+    expect(rejected.warnings).toContain("couldn't read chord 'Xyz'");
   });
 });
 
@@ -276,11 +293,19 @@ describe("patterns", () => {
     const first = eventsAt(organ, ctx(discoSong(), 0))[0] as NoteEvent;
     expect(first.len).toBe(8);
     expect(eventsAt(organ, ctx(discoSong(), 1))).toEqual([]); // a hold doesn't strike again
-    const tied = makeTrack("chords", { steps: "x---------------", humanize: 0 });
-    // Fmaj7 lasts one bar (bar 2): a hold can't ring on into the G.
-    expect((eventsAt(tied, ctx(discoSong(), 32))[0] as NoteEvent).len).toBe(16);
+
     // Without holds, a stab stays short.
     expect((eventsAt(makeTrack("chords", { pattern: "stabs", humanize: 0 }), ctx(discoSong(), 0))[0] as NoteEvent).len).toBe(3);
+  });
+
+  it("stops a held note at a chord change and strikes the new chord", () => {
+    // Dm7 for two bars, Fmaj7 and G one bar each, under one note held for all four bars.
+    const held = makeTrack("chords", { steps: `x${"-".repeat(63)}`, humanize: 0 });
+    const lens = [0, 16, 32, 48].map((s) => (eventsAt(held, ctx(discoSong(), s)) as NoteEvent[]).map((e) => e.len));
+    expect(lens).toEqual([[32], [], [16], [16]]);
+    // The bass follows the same rule.
+    const bass = makeTrack("bass", { steps: `x${"-".repeat(63)}`, humanize: 0 });
+    expect((eventsAt(bass, ctx(discoSong(), 32)) as NoteEvent[]).map((e) => e.len)).toEqual([16]);
   });
 
   it("stays silent with no progression", () => {

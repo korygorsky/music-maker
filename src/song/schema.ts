@@ -61,13 +61,10 @@ export const ROLE_FAMILY: Record<Role, Family> = {
 export const familyOf = (role: Role): Family => ROLE_FAMILY[role];
 /** Drums and percussion: tracks that play hits, not pitches. */
 export const isRhythmic = (role: Role): boolean => ROLE_FAMILY[role] === "drums" || ROLE_FAMILY[role] === "perc";
-/** Lead and vocal: parts that only ever play a sung take. */
-export const isMelodic = (role: Role): boolean => ROLE_FAMILY[role] === "melody";
-/** Any pitched part can play a sung take: lead and vocal always, the others with their "melody" pattern
- * (a sung bassline, a line for the strings). Drums and percussion can't. */
-export const canPlayTake = (role: Role): boolean => !isRhythmic(role);
-export const playsTake = (track: Pick<Track, "role" | "pattern">): boolean =>
-  isMelodic(track.role) || (canPlayTake(track.role) && track.pattern === "melody");
+/** The parts with a "melody" pattern, which plays a sung take: every pitched part (a sung bassline, a line
+ * for the strings), and lead and vocal always. Drums and percussion have none. */
+export const canPlayTake = (role: Role): boolean => (ROLE_PATTERNS[role] as readonly string[]).includes("melody");
+export const playsTake = (track: Pick<Track, "pattern">): boolean => track.pattern === "melody";
 
 export const RATES = ["1/4", "1/8", "1/16", "1/32"] as const;
 

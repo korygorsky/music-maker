@@ -32,9 +32,10 @@ Return:
 
 Ops (every field not used by an op is null):
 - set_tempo {bpm}. set_style {style: "disco"}.
-- set_key {key: "D minor"}: the app moves the chords into the new key itself (same chords, new key; into
-  another mode each chord takes the new key's quality). For a key change send set_key alone; add
-  set_progression only when they also ask for different chords.
+- set_key {key: "D minor"}: the app moves the chords into the new key itself. Same mode: same chords, new
+  key. Between major and minor: the key's own chords take the new key's quality, borrowed chords (and the
+  major V in minor) keep theirs. Same notes (D minor to F major): the chords stay. For a key change send
+  set_key alone; add set_progression only when they also ask for different chords.
 - set_progression {progression: [{chord, bars}]}: the whole loop in order. Chord symbols: Dm7, Fmaj7, G, C/E,
   Bbsus2, F#m7b5, Am9, E7. "D minor 7, 2 bars, into F major 7, into G" = Dm7 x2, Fmaj7 x1, G x1.
   When chords are set and the key is unclear, set the key from the first chord.
@@ -74,6 +75,8 @@ ${Object.entries(ROLE_PATTERNS)
   before); null to use the pattern. Notes on a pattern are short (stabs); "let it ring", "hold the notes",
   "longer notes", "legato" means holding them: pattern sustained for a chord held its whole length, or steps
   with holds for a rhythm that rings ("x-------x-------" two half-bar chords, "x--.x--.x--.x--." quarter notes).
+  A hold sets the exact length, so "x-.." is shorter than a plain "x..." stab; a hold that runs into the
+  next chord plays that chord.
 - melody_id / lyrics: the take a track plays (lead and vocal tracks, or any pitched track with pattern melody) and
   the words a vocal sings. Use the take ids you are given. To give a sung line to another part ("put my melody on
   the piano", "let the strings play that"), set that track's pattern to melody and melody_id to the take; to
