@@ -2,7 +2,9 @@
 // field for field, so saved songs and Claude's structured output decode unchanged. Decoding checks what zod
 // checks: a missing field, a wrong type, a name outside an enum or a fraction where a whole number belongs
 // is an error, while a nullable field must be present (null is fine). Unknown fields are ignored, as zod
-// strips them. Encoding writes every field, nulls included.
+// strips them. Encoding writes every field, nulls included. Two property wrappers carry those rules into the
+// synthesized Codable (@Nullable and @WholeNumber, at the end of this file); only the types with checks of
+// their own (lengths, counts, an empty transcript) decode by hand.
 
 import Foundation
 
@@ -151,10 +153,10 @@ public struct Track: Codable, Equatable, Hashable, Sendable {
     public var instrument: Instrument
     public var pattern: Pattern
     /// Rhythm override, 16 characters per bar: x accent, o hit, g ghost, . rest, - hold. Nil uses the pattern.
-    public var steps: String?
-    public var octave: Int
+    @Nullable public var steps: String?
+    @WholeNumber public var octave: Int
     /// Semitones added to a recorded melody.
-    public var transpose: Int
+    @WholeNumber public var transpose: Int
     public var volume: Double
     public var muted: Bool
     public var rate: Rate
@@ -162,9 +164,9 @@ public struct Track: Codable, Equatable, Hashable, Sendable {
     public var swing: Double
     public var fx: Fx
     /// The sung take this track plays.
-    public var melodyId: String?
+    @Nullable public var melodyId: String?
     /// Words a vocal sings; nil sings the words of its take.
-    public var lyrics: String?
+    @Nullable public var lyrics: String?
 
     public init(id: String, role: Role, instrument: Instrument, pattern: Pattern, steps: String?, octave: Int, transpose: Int, volume: Double, muted: Bool, rate: Rate, humanize: Double, swing: Double, fx: Fx, melodyId: String?, lyrics: String?) {
         self.id = id
@@ -189,44 +191,6 @@ public struct Track: Codable, Equatable, Hashable, Sendable {
         case melodyId = "melody_id"
     }
 
-    public init(from decoder: Decoder) throws {
-        let c = try decoder.container(keyedBy: CodingKeys.self)
-        id = try c.decode(String.self, forKey: .id)
-        role = try c.decode(Role.self, forKey: .role)
-        instrument = try c.decode(Instrument.self, forKey: .instrument)
-        pattern = try c.decode(Pattern.self, forKey: .pattern)
-        steps = try c.decodeNullable(String.self, forKey: .steps)
-        octave = try c.decodeWhole(forKey: .octave)
-        transpose = try c.decodeWhole(forKey: .transpose)
-        volume = try c.decode(Double.self, forKey: .volume)
-        muted = try c.decode(Bool.self, forKey: .muted)
-        rate = try c.decode(Rate.self, forKey: .rate)
-        humanize = try c.decode(Double.self, forKey: .humanize)
-        swing = try c.decode(Double.self, forKey: .swing)
-        fx = try c.decode(Fx.self, forKey: .fx)
-        melodyId = try c.decodeNullable(String.self, forKey: .melodyId)
-        lyrics = try c.decodeNullable(String.self, forKey: .lyrics)
-    }
-
-    public func encode(to encoder: Encoder) throws {
-        var c = encoder.container(keyedBy: CodingKeys.self)
-        try c.encode(id, forKey: .id)
-        try c.encode(role, forKey: .role)
-        try c.encode(instrument, forKey: .instrument)
-        try c.encode(pattern, forKey: .pattern)
-        try c.encode(steps, forKey: .steps)
-        try c.encode(octave, forKey: .octave)
-        try c.encode(transpose, forKey: .transpose)
-        try c.encode(volume, forKey: .volume)
-        try c.encode(muted, forKey: .muted)
-        try c.encode(rate, forKey: .rate)
-        try c.encode(humanize, forKey: .humanize)
-        try c.encode(swing, forKey: .swing)
-        try c.encode(fx, forKey: .fx)
-        try c.encode(melodyId, forKey: .melodyId)
-        try c.encode(lyrics, forKey: .lyrics)
-    }
-
     /// Whether the track plays a sung take rather than its own pattern.
     public var playsTake: Bool { pattern == .melody }
 }
@@ -235,20 +199,13 @@ public struct ChordSlot: Codable, Equatable, Hashable, Sendable {
     /// A chord symbol, e.g. "Dm7", "Fmaj7", "G", "C/E", "Bbsus2".
     public var chord: String
     /// Bars the chord lasts, 1-8.
-    public var bars: Int
+    @WholeNumber public var bars: Int
 
     public init(chord: String, bars: Int) {
         self.chord = chord
         self.bars = bars
     }
 
-    enum CodingKeys: String, CodingKey { case chord, bars }
-
-    public init(from decoder: Decoder) throws {
-        let c = try decoder.container(keyedBy: CodingKeys.self)
-        chord = try c.decode(String.self, forKey: .chord)
-        bars = try c.decodeWhole(forKey: .bars)
-    }
 }
 
 public struct Song: Codable, Equatable, Hashable, Sendable {
@@ -304,13 +261,13 @@ public enum Action: String, Codable, CaseIterable, Sendable {
 /// Which fields an action uses is up to the action; a nil field is "not given".
 public struct Op: Codable, Equatable, Sendable {
     public var action: Action
-    public var bpm: Double? // set_tempo
-    public var key: String? // set_key, e.g. "D minor"
-    public var style: String? // set_style
-    public var progression: [ChordSlot]? // set_progression: the whole loop
-    public var track: Track? // add_track / update_track: the complete track after the change
-    public var trackId: String? // remove_track; record_melody: the part that gets the take
-    public var bars: Int? // record_melody: bars to record (default: the loop)
+    @Nullable public var bpm: Double? // set_tempo
+    @Nullable public var key: String? // set_key, e.g. "D minor"
+    @Nullable public var style: String? // set_style
+    @Nullable public var progression: [ChordSlot]? // set_progression: the whole loop
+    @Nullable public var track: Track? // add_track / update_track: the complete track after the change
+    @Nullable public var trackId: String? // remove_track; record_melody: the part that gets the take
+    @WholeNumber public var bars: Int? // record_melody: bars to record (default: the loop)
 
     /// makeOp: every field not given is nil.
     public init(_ action: Action, bpm: Double? = nil, key: String? = nil, style: String? = nil, progression: [ChordSlot]? = nil, track: Track? = nil, trackId: String? = nil, bars: Int? = nil) {
@@ -329,29 +286,6 @@ public struct Op: Codable, Equatable, Sendable {
         case trackId = "track_id"
     }
 
-    public init(from decoder: Decoder) throws {
-        let c = try decoder.container(keyedBy: CodingKeys.self)
-        action = try c.decode(Action.self, forKey: .action)
-        bpm = try c.decodeNullable(Double.self, forKey: .bpm)
-        key = try c.decodeNullable(String.self, forKey: .key)
-        style = try c.decodeNullable(String.self, forKey: .style)
-        progression = try c.decodeNullable([ChordSlot].self, forKey: .progression)
-        track = try c.decodeNullable(Track.self, forKey: .track)
-        trackId = try c.decodeNullable(String.self, forKey: .trackId)
-        bars = try c.decodeNil(forKey: .bars) ? nil : try c.decodeWhole(forKey: .bars)
-    }
-
-    public func encode(to encoder: Encoder) throws {
-        var c = encoder.container(keyedBy: CodingKeys.self)
-        try c.encode(action, forKey: .action)
-        try c.encode(bpm, forKey: .bpm)
-        try c.encode(key, forKey: .key)
-        try c.encode(style, forKey: .style)
-        try c.encode(progression, forKey: .progression)
-        try c.encode(track, forKey: .track)
-        try c.encode(trackId, forKey: .trackId)
-        try c.encode(bars, forKey: .bars)
-    }
 }
 
 /// Saving, opening and starting songs: not edits to the song, so not ops.
@@ -359,33 +293,20 @@ public struct SongCommand: Codable, Equatable, Sendable {
     public enum Kind: String, Codable, Sendable { case save, load, new }
     public var action: Kind
     /// save: the name to save under (nil keeps the current name); load: a kept song's name.
-    public var name: String?
+    @Nullable public var name: String?
 
     public init(_ action: Kind, name: String? = nil) {
         self.action = action
         self.name = name
     }
 
-    enum CodingKeys: String, CodingKey { case action, name }
-
-    public init(from decoder: Decoder) throws {
-        let c = try decoder.container(keyedBy: CodingKeys.self)
-        action = try c.decode(Kind.self, forKey: .action)
-        name = try c.decodeNullable(String.self, forKey: .name)
-    }
-
-    public func encode(to encoder: Encoder) throws {
-        var c = encoder.container(keyedBy: CodingKeys.self)
-        try c.encode(action, forKey: .action)
-        try c.encode(name, forKey: .name)
-    }
 }
 
 /// What a sentence meant: a few words for the screen, the edits, and maybe a song command.
 public struct Intent: Codable, Equatable, Sendable {
     public var reply: String
     public var ops: [Op]
-    public var songCommand: SongCommand?
+    @Nullable public var songCommand: SongCommand?
 
     public init(reply: String, ops: [Op], songCommand: SongCommand? = nil) {
         self.reply = reply
@@ -398,19 +319,6 @@ public struct Intent: Codable, Equatable, Sendable {
         case songCommand = "song_command"
     }
 
-    public init(from decoder: Decoder) throws {
-        let c = try decoder.container(keyedBy: CodingKeys.self)
-        reply = try c.decode(String.self, forKey: .reply)
-        ops = try c.decode([Op].self, forKey: .ops)
-        songCommand = try c.decodeNullable(SongCommand.self, forKey: .songCommand)
-    }
-
-    public func encode(to encoder: Encoder) throws {
-        var c = encoder.container(keyedBy: CodingKeys.self)
-        try c.encode(reply, forKey: .reply)
-        try c.encode(ops, forKey: .ops)
-        try c.encode(songCommand, forKey: .songCommand)
-    }
 }
 
 // MARK: - sung takes
@@ -418,9 +326,9 @@ public struct Intent: Codable, Equatable, Sendable {
 /// One note of a sung melody, quantized to the song grid. The web app's schema takes any number for step, len
 /// and midi; the recorder only ever writes whole ones, so here they're whole numbers.
 public struct MelodyNote: Codable, Equatable, Hashable, Sendable {
-    public var step: Int // 16th-note step from the start of the take
-    public var len: Int // in 16th steps
-    public var midi: Int
+    @WholeNumber public var step: Int // 16th-note step from the start of the take
+    @WholeNumber public var len: Int // in 16th steps
+    @WholeNumber public var midi: Int
     public var velocity: Double // 0-1
 
     public init(step: Int, len: Int, midi: Int, velocity: Double) {
@@ -430,23 +338,14 @@ public struct MelodyNote: Codable, Equatable, Hashable, Sendable {
         self.velocity = velocity
     }
 
-    enum CodingKeys: String, CodingKey { case step, len, midi, velocity }
-
-    public init(from decoder: Decoder) throws {
-        let c = try decoder.container(keyedBy: CodingKeys.self)
-        step = try c.decodeWhole(forKey: .step)
-        len = try c.decodeWhole(forKey: .len)
-        midi = try c.decodeWhole(forKey: .midi)
-        velocity = try c.decode(Double.self, forKey: .velocity)
-    }
 }
 
 /// A sung melody and the words heard while it was sung.
 public struct MelodyTake: Codable, Equatable, Hashable, Sendable {
     public var id: String
-    public var bars: Int
+    @WholeNumber public var bars: Int
     /// The transport bar it was recorded on, so playback lines up with the chords it was sung over.
-    public var startBar: Int
+    @WholeNumber public var startBar: Int
     public var notes: [MelodyNote]
     public var lyrics: String
 
@@ -458,16 +357,6 @@ public struct MelodyTake: Codable, Equatable, Hashable, Sendable {
         self.lyrics = lyrics
     }
 
-    enum CodingKeys: String, CodingKey { case id, bars, startBar, notes, lyrics }
-
-    public init(from decoder: Decoder) throws {
-        let c = try decoder.container(keyedBy: CodingKeys.self)
-        id = try c.decode(String.self, forKey: .id)
-        bars = try c.decodeWhole(forKey: .bars)
-        startBar = try c.decodeWhole(forKey: .startBar)
-        notes = try c.decode([MelodyNote].self, forKey: .notes)
-        lyrics = try c.decode(String.self, forKey: .lyrics)
-    }
 }
 
 /// A take as the recorder hands it over, before it has an id or words.
@@ -486,8 +375,8 @@ public struct RecordedMelody: Equatable, Sendable {
 /// What the AI sees of a take: enough to choose a range and words, not every note.
 public struct TakeSummary: Codable, Equatable, Sendable {
     public var id: String
-    public var bars: Int
-    public var notes: Int
+    @WholeNumber public var bars: Int
+    @WholeNumber public var notes: Int
     public var range: String
     public var lyrics: String
 
@@ -505,16 +394,6 @@ public struct TakeSummary: Codable, Equatable, Sendable {
         self.init(id: take.id, bars: take.bars, notes: take.notes.count, range: range, lyrics: take.lyrics)
     }
 
-    enum CodingKeys: String, CodingKey { case id, bars, notes, range, lyrics }
-
-    public init(from decoder: Decoder) throws {
-        let c = try decoder.container(keyedBy: CodingKeys.self)
-        id = try c.decode(String.self, forKey: .id)
-        bars = try c.decodeWhole(forKey: .bars)
-        notes = try c.decodeWhole(forKey: .notes)
-        range = try c.decode(String.self, forKey: .range)
-        lyrics = try c.decode(String.self, forKey: .lyrics)
-    }
 }
 
 // MARK: - song names
@@ -623,24 +502,74 @@ public struct IntentResponse: Codable, Equatable, Sendable {
 
 // MARK: - decoding helpers
 
-extension KeyedDecodingContainer {
-    /// A nullable field: must be there, may be null (zod's .nullable()).
-    func decodeNullable<T: Decodable>(_ type: T.Type, forKey key: Key) throws -> T? {
-        guard contains(key) else {
-            throw DecodingError.keyNotFound(key, .init(codingPath: codingPath, debugDescription: "missing (null is fine)"))
-        }
-        return try decodeNil(forKey: key) ? nil : decode(T.self, forKey: key)
+/// A nullable field, as zod's .nullable() has it: the key must be there, its value may be null, and nil encodes
+/// as an explicit null. A missing key fails, because synthesized decoding asks for the wrapper with `decode`,
+/// never `decodeIfPresent`.
+@propertyWrapper
+public struct Nullable<Wrapped: Codable & Sendable>: Codable, Sendable {
+    public var wrappedValue: Wrapped?
+
+    public init(wrappedValue: Wrapped?) { self.wrappedValue = wrappedValue }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.singleValueContainer()
+        wrappedValue = c.decodeNil() ? nil : try c.decode(Wrapped.self)
     }
 
-    /// A whole number (zod's .int()): any JSON number with no fraction, within JavaScript's safe integers.
-    func decodeWhole(forKey key: Key) throws -> Int {
-        let value = try decode(Double.self, forKey: key)
+    public func encode(to encoder: Encoder) throws {
+        var c = encoder.singleValueContainer()
+        if let wrappedValue { try c.encode(wrappedValue) } else { try c.encodeNil() }
+    }
+}
+
+extension Nullable: Equatable where Wrapped: Equatable {}
+extension Nullable: Hashable where Wrapped: Hashable {}
+
+/// A whole number, as zod's .int() has it: any JSON number with no fraction, within JavaScript's safe integers
+/// (|x| ≤ 2^53−1), kept as an `Int`. On an `Int?` it is also nullable, as with @Nullable.
+@propertyWrapper
+public struct WholeNumber<Value: WholeNumberValue>: Codable, Hashable, Sendable {
+    public var wrappedValue: Value
+
+    public init(wrappedValue: Value) { self.wrappedValue = wrappedValue }
+
+    public init(from decoder: Decoder) throws { wrappedValue = try Value(wholeNumberIn: decoder.singleValueContainer()) }
+
+    public func encode(to encoder: Encoder) throws {
+        var c = encoder.singleValueContainer()
+        try wrappedValue.encodeWholeNumber(into: &c)
+    }
+}
+
+/// What @WholeNumber can hold: `Int`, or `Int?` for a nullable whole number.
+public protocol WholeNumberValue: Hashable, Sendable {
+    init(wholeNumberIn c: SingleValueDecodingContainer) throws
+    func encodeWholeNumber(into c: inout SingleValueEncodingContainer) throws
+}
+
+extension Int: WholeNumberValue {
+    public init(wholeNumberIn c: SingleValueDecodingContainer) throws {
+        let value = try c.decode(Double.self)
         guard value == value.rounded(), abs(value) <= 9_007_199_254_740_991 else {
-            throw invalid(self, key, "\(value), not a whole number")
+            throw DecodingError.dataCorruptedError(in: c, debugDescription: "\(value), not a whole number")
         }
-        return Int(value)
+        self = Int(value)
     }
 
+    public func encodeWholeNumber(into c: inout SingleValueEncodingContainer) throws { try c.encode(self) }
+}
+
+extension Optional: WholeNumberValue where Wrapped == Int {
+    public init(wholeNumberIn c: SingleValueDecodingContainer) throws {
+        self = c.decodeNil() ? nil : try Int(wholeNumberIn: c)
+    }
+
+    public func encodeWholeNumber(into c: inout SingleValueEncodingContainer) throws {
+        if let self { try c.encode(self) } else { try c.encodeNil() }
+    }
+}
+
+extension KeyedDecodingContainer {
     /// A string no longer than maxLength, counted as zod counts (see zodLength).
     func decodeString(forKey key: Key, maxLength: Int) throws -> String {
         let value = try decode(String.self, forKey: key)

@@ -12,7 +12,7 @@ cd mac/Packages/LumoraCore && swift test
 
 | File | Ported from | What it gives you |
 | --- | --- | --- |
-| `Schema.swift` | `song/schema.ts` | `Song`, `Track`, `Fx`, `ChordSlot`, `Op`, `Intent`, `SongCommand`, `MelodyTake`, `TakeSummary`, `IntentRequest`, `IntentResponse` and the enums (`Role`, `Instrument`, `Pattern`, `Rate`, `Action`). Their JSON matches the web app's field for field, so saved songs and Claude's structured output decode unchanged. Decoding checks what zod checks (see below). |
+| `Schema.swift` | `song/schema.ts` | `Song`, `Track`, `Fx`, `ChordSlot`, `Op`, `Intent`, `SongCommand`, `MelodyTake`, `TakeSummary`, `IntentRequest`, `IntentResponse` and the enums (`Role`, `Instrument`, `Pattern`, `Rate`, `Action`). Their JSON matches the web app's field for field, so saved songs and Claude's structured output decode unchanged. Decoding checks what zod checks (see below), through two property wrappers on the synthesized Codable: `@Nullable` (the key must be there, null is fine, nil encodes as null: zod's `.nullable()`) and `@WholeNumber` (an `Int` read from any JSON number with no fraction and \|x\| ≤ 2^53−1: zod's `.int()`; on an `Int?` it is nullable too). |
 | `Model.swift` | `song/model.ts` | `Song.empty()`, `song.loopBars`, `track.sungLyrics(takes:)`, `styles` and `style(named:)` |
 | `Theory.swift` | `song/theory.ts` | `parseChord`, `parseKey`, `keyName`, `chordNotes`, `voiceChord`, `chordMover(from:to:)`, `spellPitchClass`, `midiName`, `midiToHz`, `hzToMidi` |
 | `Ops.swift` | `song/ops.ts` | `applyOps(song, ops, takes:)` → `ApplyResult` (song, record request, warnings); `Track(role, id:)` (makeTrack) and `track.with { … }`; `attachTake`, `toggleMuted`, `togglePlaying`, `findTrack`, `uniqueId` |
