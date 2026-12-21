@@ -1,27 +1,19 @@
 import Foundation
 import simd
 
-/// The tunnel's moving parts, stepped on the CPU and drawn by `TunnelRenderer`. No Metal here, so it's tested
-/// directly. Behaviour follows `src/visuals/tunnel.ts` closely; the differences are noted where they are.
+/// The tunnel's moving parts, stepped on the CPU. No Metal and no drawing here (`TunnelScene.swift` turns a
+/// simulation into draw lists), so it's tested directly. Behaviour follows `src/visuals/tunnel.ts` closely; the
+/// differences are noted where they are.
 struct TunnelSimulation {
-    struct Block {
-        var position: SIMD3<Float> = .zero
-        var scale: SIMD3<Float> = .one
-        var color: SIMD3<Float> = .zero
-        var speed: Float = 0
-        var alive = false
-    }
-
     struct Spark {
-        var position: SIMD3<Float> = .zero
-        var velocity: SIMD3<Float> = .zero
-        var alive = false
+        var position: SIMD3<Float>
+        var velocity: SIMD3<Float>
     }
 
     struct Drifter {
         enum Look {
-            /// Stepped "staircase" blocks in a coral color (sRGB hex).
-            case stairs(hex: UInt32)
+            /// Stepped "staircase" blocks, premultiplied linear color.
+            case stairs(SIMD4<Float>)
             /// A dot with a thin ring around it.
             case dot
         }
@@ -36,13 +28,14 @@ struct TunnelSimulation {
     /// The smoothed loudness the colors and bloom follow.
     private(set) var energy: Float = 0
     /// The latest loudness reported; `energy` eases toward it.
-    var energyTarget: Float = 0
+    private(set) var energyTarget: Float = 0
     private(set) var kick: Float = 0
     private(set) var time: Double = 0
 
     private(set) var ringZ: [Float]
-    private(set) var blocks: [Block]
-    private(set) var sparks: [Spark]
+    /// Pools: nil is a free slot. The next spawn takes the slot after the last one, oldest first when full.
+    private(set) var blocks: [Block?]
+    private(set) var sparks: [Spark?]
     private(set) var drifters: [Drifter] = []
     private var nextBlock = 0
     private var nextSpark = 0
@@ -51,11 +44,13 @@ struct TunnelSimulation {
     init(seed: UInt64 = 1) {
         random = SplitMix64(seed: seed)
         ringZ = (0..<Layout.ringCount).map { -Float($0) * Layout.ringGap }
-        blocks = Array(repeating: Block(), count: Layout.blockCapacity)
-        sparks = Array(repeating: Spark(), count: Layout.sparkCapacity)
+        blocks = Array(repeating: nil, count: Layout.blockCapacity)
+        sparks = Array(repeating: nil, count: Layout.sparkCapacity)
         for i in 0..<Layout.drifterCount {
             let still = i % 2 == 1
-            var drifter = Drifter(look: still ? .dot : .stairs(hex: i % 4 == 0 ? 0xFF5A4E : 0xFF8A5C))
+            let opacity: Float = 0.85
+            let coral = linearRGB(hex: i % 4 == 0 ? 0xFF5A4E : 0xFF8A5C)
+            var drifter = Drifter(look: still ? .dot : .stairs(SIMD4(coral * opacity, opacity)))
             if !still {
                 drifter.spin = [random.unit() * 0.4, random.unit() * 0.6, random.unit() * 0.3]
             }
@@ -68,21 +63,24 @@ struct TunnelSimulation {
         0.55 + energy * 0.4 + kick * 0.25
     }
 
-    mutating func setTempo(_ bpm: Double) {
-        self.bpm = min(max(bpm, 20), 400)
+    /// One frame: take in the frame's input (tempo and loudness first, so new blocks move at the new tempo; then
+    /// the notes), then move everything on by `dt`.
+    mutating func advance(taking frame: TunnelInput.Frame, dt: Double) {
+        bpm = frame.bpm
+        energyTarget = frame.energy
+        for note in frame.notes { apply(note) }
+        step(dt: dt)
     }
 
-    mutating func apply(_ note: PlayedNote) {
+    mutating func apply(_ note: TunnelNote) {
         switch NoteMapping.effect(of: note, bpm: bpm) {
         case .kick(let strength):
             kick = max(kick, strength)
         case .sparks(let count, let velocity):
             spark(count: count, velocity: velocity)
-        case .blocks(let spawns):
-            for spawn in spawns {
-                blocks[nextBlock] = Block(
-                    position: spawn.position, scale: spawn.scale, color: spawn.color, speed: spawn.speed, alive: true
-                )
+        case .blocks(let spawned):
+            for block in spawned {
+                blocks[nextBlock] = block
                 nextBlock = (nextBlock + 1) % blocks.count
             }
         case .none:
@@ -102,12 +100,13 @@ struct TunnelSimulation {
             if ringZ[i] > 2 { ringZ[i] += Layout.far }
         }
 
-        let shrink = Easing.shrink(dt: dt)
-        for i in blocks.indices where blocks[i].alive {
-            blocks[i].position.z -= blocks[i].speed * fdt
-            let depth = (Layout.spawnZ - blocks[i].position.z) / Layout.blockRun
-            if depth > 0.6 { blocks[i].scale *= shrink }
-            if depth > 1 { blocks[i].alive = false }
+        let shrink = Easing.decay(1, dt: dt, ratePerSecond: Easing.farBlockShrinkPerSecond)
+        for i in blocks.indices {
+            guard var block = blocks[i] else { continue }
+            block.position.z -= block.speed * fdt
+            let depth = (Layout.spawnZ - block.position.z) / Layout.blockRun
+            if depth > 0.6 { block.scale *= shrink }
+            blocks[i] = depth > 1 ? nil : block
         }
 
         for i in drifters.indices {
@@ -118,10 +117,11 @@ struct TunnelSimulation {
             }
         }
 
-        for i in sparks.indices where sparks[i].alive {
-            sparks[i].position += sparks[i].velocity * fdt
-            sparks[i].velocity.y -= 1.5 * fdt
-            if sparks[i].position.z < -60 { sparks[i].alive = false }
+        for i in sparks.indices {
+            guard var spark = sparks[i] else { continue }
+            spark.position += spark.velocity * fdt
+            spark.velocity.y -= 1.5 * fdt
+            sparks[i] = spark.position.z < -60 ? nil : spark
         }
     }
 
@@ -135,75 +135,16 @@ struct TunnelSimulation {
     static let cameraTarget: SIMD3<Float> = [0, 0.35, -60]
     static let fieldOfViewDegrees: Float = 72
 
-    /// A ring's opacity at depth `z`: bright near the camera, fading into the distance, and faded in again right at
-    /// the far end so wrapping rings don't pop.
-    func ringOpacity(z: Float) -> Float {
-        let depth = min(max(-z / -Layout.far, 0), 1)
-        let fadeIn = depth < 0.04 ? depth / 0.04 : 1
-        return (1 - depth) * (0.35 + kick * 0.5) * fadeIn
+    /// How far down the tunnel `z` is: 0 at the camera, 1 at the far end.
+    static func ringDepth(z: Float) -> Float {
+        min(max(-z / -Layout.far, 0), 1)
     }
 
-    /// Writes this frame's draw lists.
-    func instances(into scene: inout SceneInstances, aspect: Float, sceneSize: SIMD2<Float>) {
-        scene.removeAll()
-        let projection = float4x4.perspective(
-            fovyRadians: Self.fieldOfViewDegrees * .pi / 180, aspect: aspect, near: 0.1, far: 400
-        )
-        let view = float4x4.lookAt(eye: cameraPosition, target: Self.cameraTarget, up: [0, 1, 0])
-        scene.uniforms = FrameUniforms(
-            viewProjection: projection * view,
-            params: [Float(time), energy, kick, aspect],
-            viewport: [sceneSize.x, sceneSize.y, bloomStrength, 0]
-        )
-
-        for (i, z) in ringZ.enumerated() {
-            let depth = min(max(-z / -Layout.far, 0), 1)
-            let s = 1 + kick * 0.06 * (1 - depth)
-            let opacity = ringOpacity(z: z)
-            guard opacity > 0.0005 else { continue }
-            scene.rings.append(RingInstance(
-                model: .translation([0, Layout.ringY, z]) * .scale([s, s, 1]),
-                color: [opacity, opacity, opacity, 0],
-                radii: [5.6, i % 3 == 0 ? 5.75 : 5.66, 0, 0]
-            ))
-        }
-        let haloScale = 1 + kick * 0.04
-        let haloOpacity = 0.5 + kick * 0.5
-        scene.rings.append(RingInstance(
-            model: .translation([0, Layout.ringY, -6]) * .scale([haloScale, haloScale, 1]),
-            color: [haloOpacity, haloOpacity, haloOpacity, 0],
-            radii: [9.6, 9.9, 0, 0]
-        ))
-
-        for block in blocks where block.alive {
-            scene.solids.append(SolidInstance(
-                model: .translation(block.position) * .scale(block.scale * SIMD3(0.62, 0.14, 0.62)),
-                color: SIMD4(block.color, 1)
-            ))
-        }
-
-        for drifter in drifters {
-            let placed = float4x4.translation(drifter.position) * .rotationXYZ(drifter.rotation)
-            switch drifter.look {
-            case .stairs(let hex):
-                let opacity: Float = 0.85
-                let color = SIMD4(NoteMapping.linear(fromHex: hex) * opacity, opacity)
-                for step in 0..<4 {
-                    let s = Float(step)
-                    scene.solids.append(SolidInstance(
-                        model: placed * .translation([s * 0.12, s * 0.3, 0]) * .scale([1.4 - s * 0.25, 0.28, 0.9]),
-                        color: color
-                    ))
-                }
-            case .dot:
-                scene.rings.append(RingInstance(model: placed, color: [1, 1, 1, 1], radii: [0, 0.06, 0, 0]))
-                scene.rings.append(RingInstance(model: placed, color: [0.7, 0.7, 0.7, 0.7], radii: [0.32, 0.345, 0, 0]))
-            }
-        }
-
-        for spark in sparks where spark.alive {
-            scene.sparks.append(SparkInstance(position: SIMD4(spark.position, 0.05)))
-        }
+    /// A ring's opacity at `depth`: bright near the camera, fading into the distance, and faded in again right at
+    /// the far end so wrapping rings don't pop.
+    func ringOpacity(depth: Float) -> Float {
+        let fadeIn = depth < 0.04 ? depth / 0.04 : 1
+        return (1 - depth) * (0.35 + kick * 0.5) * fadeIn
     }
 
     // MARK: - Private
@@ -213,8 +154,7 @@ struct TunnelSimulation {
             let side: Float = random.unit() < 0.5 ? -1 : 1
             sparks[nextSpark] = Spark(
                 position: [side * (2.4 + random.unit() * 1.5), -0.5 + random.unit() * 2.5, -6 - random.unit() * 4],
-                velocity: [side * random.unit() * 0.6, 0.5 + random.unit() * velocity, -6 - random.unit() * 6],
-                alive: true
+                velocity: [side * random.unit() * 0.6, 0.5 + random.unit() * velocity, -6 - random.unit() * 6]
             )
             nextSpark = (nextSpark + 1) % sparks.count
         }
@@ -224,5 +164,25 @@ struct TunnelSimulation {
         let angle = random.unit() * .pi * 2
         let radius = 3 + random.unit() * 2.2
         return [cos(angle) * radius, 0.6 + sin(angle) * radius * 0.8, z]
+    }
+}
+
+/// How the tunnel eases, as rates per second so every frame rate looks the same. tunnel.ts eased some things by a
+/// fixed fraction per frame, which assumed 60 Hz; those are converted here.
+enum Easing {
+    /// The kick's glow dies away at e^-6 per second.
+    static let kickDecayPerSecond: Double = 6
+    /// Energy eased 15% of the way per 60 Hz frame: -ln(0.85) × 60 per second.
+    static let energyFollowPerSecond: Double = -log(0.85) * 60
+    /// Blocks far down the lane shrank 3% per 60 Hz frame: -ln(0.97) × 60 per second.
+    static let farBlockShrinkPerSecond: Double = -log(0.97) * 60
+
+    static func decay(_ value: Float, dt: Double, ratePerSecond: Double) -> Float {
+        value * Float(exp(-dt * ratePerSecond))
+    }
+
+    /// Move `value` toward `target`, covering the same share of the gap per second whatever the frame rate.
+    static func follow(_ value: Float, toward target: Float, dt: Double, ratePerSecond: Double) -> Float {
+        value + (target - value) * Float(1 - exp(-dt * ratePerSecond))
     }
 }

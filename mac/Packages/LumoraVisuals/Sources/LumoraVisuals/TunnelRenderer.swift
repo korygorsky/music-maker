@@ -1,4 +1,5 @@
 import Metal
+import Synchronization
 
 public enum TunnelRendererError: Error {
     case noMetalDevice
@@ -10,8 +11,8 @@ public enum TunnelRendererError: Error {
 /// and both composited into the output texture (an sRGB drawable, or an offscreen texture for captures).
 ///
 /// One renderer serves one view. It keeps `maxFramesInFlight` sets of per-frame buffers, so the CPU writes frame
-/// N+1 while the GPU still reads frame N; the caller picks the slot and must not reuse it until that frame's
-/// command buffer completes.
+/// N+1 while the GPU still reads frame N. It hands them out itself and takes each back when its frame's command
+/// buffer completes; when all are out, `encodeFrame` declines instead of waiting.
 final class TunnelRenderer {
     static let maxFramesInFlight = 3
     static let outputFormat: MTLPixelFormat = .bgra8Unorm_srgb
@@ -19,13 +20,15 @@ final class TunnelRenderer {
     private static let bloomFormat: MTLPixelFormat = .rg11b10Float
     private static let depthFormat: MTLPixelFormat = .depth32Float
     private static let sampleCount = 4
-    private static let ringVertexCount = 2 * (160 + 1)
 
     let device: MTLDevice
     let queue: MTLCommandQueue
     private let pipelines: Pipelines
     private let kernels = Bloom.kernelRadii.map(BloomKernel.init(radius:))
     private let slots: [FrameSlot]
+    private var nextSlot = 0
+    private let slotsInFlight = SlotCounter()
+    private let gpuTime = GPUTimeTally()
     private var targets: Targets?
     private var instances = SceneInstances()
 
@@ -37,27 +40,51 @@ final class TunnelRenderer {
         queue.label = "Tunnel"
         pipelines = try Pipelines(device: device)
         slots = try (0..<Self.maxFramesInFlight).map { try FrameSlot(device: device, index: $0) }
-        instances.rings.reserveCapacity(FrameSlot.ringCapacity)
-        instances.solids.reserveCapacity(FrameSlot.solidCapacity)
-        instances.sparks.reserveCapacity(FrameSlot.sparkCapacity)
     }
 
-    /// Encodes one frame of `simulation` into `output` (`outputFormat`, any size).
-    func encode(_ simulation: TunnelSimulation, slot: Int, output: MTLTexture, into commandBuffer: MTLCommandBuffer) throws {
-        let size = RenderScale.sceneSize(width: output.width, height: output.height)
-        let targets = try targets(width: size.width, height: size.height)
-        let frame = slots[slot % slots.count]
+    /// Whether `encodeFrame` would take a frame now. Only the caller takes slots, so a true here holds until it
+    /// encodes. Ask before acquiring a drawable, so a skipped frame doesn't hold one.
+    var hasFreeSlot: Bool {
+        slotsInFlight.count < slots.count
+    }
 
-        simulation.instances(
-            into: &instances,
-            aspect: Float(output.width) / Float(max(output.height, 1)),
-            sceneSize: [Float(size.width), Float(size.height)]
-        )
-        frame.write(instances)
+    /// Encodes one frame of `simulation` into `output` (`outputFormat`, any size), and frees its slot when
+    /// `commandBuffer` completes. Returns false, encoding nothing, if every slot is still in flight.
+    func encodeFrame(
+        _ simulation: TunnelSimulation, output: MTLTexture, into commandBuffer: MTLCommandBuffer
+    ) throws -> Bool {
+        guard slotsInFlight.take(limit: slots.count) else { return false }
+        do {
+            let size = RenderScale.sceneSize(width: output.width, height: output.height)
+            let targets = try targets(width: size.width, height: size.height)
+            let frame = slots[nextSlot]
 
-        try encodeScene(frame: frame, targets: targets, into: commandBuffer)
-        try encodeBloom(targets: targets, into: commandBuffer)
-        try encodeComposite(frame: frame, targets: targets, output: output, into: commandBuffer)
+            simulation.instances(
+                into: &instances,
+                aspect: Float(output.width) / Float(max(output.height, 1)),
+                sceneSize: [Float(size.width), Float(size.height)]
+            )
+            frame.write(instances)
+
+            try encodeScene(frame: frame, targets: targets, into: commandBuffer)
+            try encodeBloom(targets: targets, into: commandBuffer)
+            try encodeComposite(frame: frame, targets: targets, output: output, into: commandBuffer)
+        } catch {
+            slotsInFlight.release()
+            throw error
+        }
+        nextSlot = (nextSlot + 1) % slots.count
+        let slotsInFlight = slotsInFlight, gpuTime = gpuTime
+        commandBuffer.addCompletedHandler { buffer in
+            gpuTime.add(buffer.gpuEndTime - buffer.gpuStartTime)
+            slotsInFlight.release()
+        }
+        return true
+    }
+
+    /// Average GPU seconds per frame since the last call.
+    func takeAverageGPUSeconds() -> Double {
+        gpuTime.takeAverage()
     }
 
     // MARK: - Passes
@@ -96,7 +123,7 @@ final class TunnelRenderer {
             encoder.setRenderPipelineState(pipelines.ring)
             encoder.setVertexBuffer(frame.rings, offset: 0, index: 1)
             encoder.drawPrimitives(
-                type: .triangleStrip, vertexStart: 0, vertexCount: Self.ringVertexCount, instanceCount: frame.ringCount
+                type: .triangleStrip, vertexStart: 0, vertexCount: Shaders.ringVertexCount, instanceCount: frame.ringCount
             )
         }
 
@@ -148,9 +175,7 @@ final class TunnelRenderer {
         encoder.setRenderPipelineState(pipelines.composite)
         encoder.setFragmentBuffer(frame.uniforms, offset: 0, index: 0)
         encoder.setFragmentTexture(targets.scene, index: 0)
-        for (level, mip) in targets.vertical.enumerated() {
-            encoder.setFragmentTexture(mip, index: 1 + level)
-        }
+        encoder.setFragmentTextures(targets.vertical, range: 1..<(1 + targets.vertical.count))
         encoder.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 3)
         encoder.endEncoding()
     }
@@ -208,10 +233,6 @@ final class TunnelRenderer {
 
     /// One frame's worth of uniforms and instances, written by the CPU and read by the GPU.
     private final class FrameSlot {
-        static let ringCapacity = Layout.ringCount + 1 + Layout.drifterCount * 2
-        static let solidCapacity = Layout.blockCapacity + Layout.drifterCount * 4
-        static let sparkCapacity = Layout.sparkCapacity
-
         let uniforms: MTLBuffer
         let rings: MTLBuffer
         let solids: MTLBuffer
@@ -222,24 +243,26 @@ final class TunnelRenderer {
 
         init(device: MTLDevice, index: Int) throws {
             uniforms = try device.buffer(MemoryLayout<FrameUniforms>.stride, label: "Uniforms \(index)")
-            rings = try device.buffer(MemoryLayout<RingInstance>.stride * Self.ringCapacity, label: "Rings \(index)")
-            solids = try device.buffer(MemoryLayout<SolidInstance>.stride * Self.solidCapacity, label: "Solids \(index)")
-            sparks = try device.buffer(MemoryLayout<SparkInstance>.stride * Self.sparkCapacity, label: "Sparks \(index)")
+            rings = try device.buffer(MemoryLayout<RingInstance>.stride * SceneInstances.maxRings, label: "Rings \(index)")
+            solids = try device.buffer(MemoryLayout<SolidInstance>.stride * SceneInstances.maxSolids, label: "Solids \(index)")
+            sparks = try device.buffer(MemoryLayout<SparkInstance>.stride * SceneInstances.maxSparks, label: "Sparks \(index)")
         }
 
         func write(_ scene: SceneInstances) {
             uniforms.contents().storeBytes(of: scene.uniforms, as: FrameUniforms.self)
-            ringCount = Self.copy(scene.rings, into: rings, capacity: Self.ringCapacity)
-            solidCount = Self.copy(scene.solids, into: solids, capacity: Self.solidCapacity)
-            sparkCount = Self.copy(scene.sparks, into: sparks, capacity: Self.sparkCapacity)
+            ringCount = Self.copy(scene.rings, into: rings)
+            solidCount = Self.copy(scene.solids, into: solids)
+            sparkCount = Self.copy(scene.sparks, into: sparks)
         }
 
-        private static func copy<T>(_ items: [T], into buffer: MTLBuffer, capacity: Int) -> Int {
-            let count = min(items.count, capacity)
-            items.withUnsafeBytes { bytes in
-                buffer.contents().copyMemory(from: bytes.baseAddress!, byteCount: count * MemoryLayout<T>.stride)
+        private static func copy<T>(_ items: [T], into buffer: MTLBuffer) -> Int {
+            let bytes = items.count * MemoryLayout<T>.stride
+            // The buffers are sized by SceneInstances' maximums; more would be a bug there, not something to trim.
+            precondition(bytes <= buffer.length, "\(items.count) \(T.self)s overflow their buffer")
+            items.withUnsafeBytes { source in
+                if let base = source.baseAddress { buffer.contents().copyMemory(from: base, byteCount: bytes) }
             }
-            return count
+            return items.count
         }
     }
 
@@ -360,5 +383,62 @@ private extension MTLCommandBuffer {
         }
         encoder.label = label
         return encoder
+    }
+}
+
+// MARK: - Shared with completion handlers
+
+/// Frames handed out but not yet completed by the GPU. Taken on the caller's thread, released from command-buffer
+/// completion handlers (any thread).
+private final class SlotCounter: Sendable {
+    private let inFlight = Mutex(0)
+
+    var count: Int {
+        inFlight.withLock { $0 }
+    }
+
+    func take(limit: Int) -> Bool {
+        inFlight.withLock { count in
+            guard count < limit else { return false }
+            count += 1
+            return true
+        }
+    }
+
+    func release() {
+        inFlight.withLock { $0 -= 1 }
+    }
+}
+
+/// GPU seconds per frame, added from completion handlers and read about once a second.
+private final class GPUTimeTally: Sendable {
+    private let tally = Mutex<(total: Double, count: Int)>((0, 0))
+
+    func add(_ seconds: Double) {
+        guard seconds > 0 else { return }
+        tally.withLock { $0.total += seconds; $0.count += 1 }
+    }
+
+    /// The average since the last call, and starts over.
+    func takeAverage() -> Double {
+        tally.withLock { value in
+            defer { value = (0, 0) }
+            return value.count > 0 ? value.total / Double(value.count) : 0
+        }
+    }
+}
+
+/// The scene's render size.
+enum RenderScale {
+    /// The scene is drawn at no more than this many pixels and scaled up; the tunnel is soft and bloomed, so a
+    /// 6K window doesn't need 20 million shaded pixels a frame. (A 4K frame's worth.)
+    static let scenePixelBudget = 3840 * 2160
+
+    /// The scene's size for a drawable of `width` × `height` pixels: the same aspect, within the budget.
+    static func sceneSize(width: Int, height: Int, budget: Int = scenePixelBudget) -> (width: Int, height: Int) {
+        let pixels = width * height
+        guard pixels > budget, pixels > 0 else { return (max(width, 1), max(height, 1)) }
+        let scale = (Double(budget) / Double(pixels)).squareRoot()
+        return (max(1, Int((Double(width) * scale).rounded(.down))), max(1, Int((Double(height) * scale).rounded(.down))))
     }
 }

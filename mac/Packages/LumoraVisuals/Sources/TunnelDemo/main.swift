@@ -8,9 +8,8 @@
 //                                              render stills (and an 8 s clip) offscreen into DIR, then exit
 import Foundation
 
-let arguments = Array(CommandLine.arguments.dropFirst())
 func value(after flag: String) -> String? {
-    let arguments = Array(CommandLine.arguments.dropFirst())
+    let arguments = CommandLine.arguments
     guard let i = arguments.firstIndex(of: flag), arguments.index(after: i) < arguments.endIndex else { return nil }
     return arguments[arguments.index(after: i)]
 }
@@ -41,10 +40,10 @@ if let directory = value(after: "--capture") {
     dispatchMain()
 }
 
-DemoApp.options = DemoOptions(
-    printStats: arguments.contains("--stats"),
+let flags = Set(CommandLine.arguments.dropFirst())
+DemoApp.run(DemoOptions(
+    printStats: flags.contains("--stats"),
     quitAfter: value(after: "--quit-after").flatMap(Double.init),
-    fillScreen: arguments.contains("--fill"),
-    pauseTest: arguments.contains("--pause-test")
-)
-DemoApp.main()
+    fillScreen: flags.contains("--fill"),
+    pauseTest: flags.contains("--pause-test")
+))

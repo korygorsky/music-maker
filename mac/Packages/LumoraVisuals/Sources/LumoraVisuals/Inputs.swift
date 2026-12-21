@@ -3,11 +3,11 @@
 // onto these (a few lines), so the visuals never depend on the audio engine.
 
 /// A part's role in the song. Mirrors `ROLES` in `src/song/schema.ts`.
-public enum Role: String, CaseIterable, Sendable {
+public enum TunnelRole: String, CaseIterable, Sendable {
     case chords, keys, pad, bass, arp, lead, vocal, drums, perc
 
     /// What kind of part a role is (`ROLE_FAMILY` in `src/song/schema.ts`).
-    public var family: Family {
+    var family: Family {
         switch self {
         case .chords, .keys, .pad: .harmony
         case .bass: .bass
@@ -19,26 +19,26 @@ public enum Role: String, CaseIterable, Sendable {
     }
 }
 
-public enum Family: Sendable {
+enum Family: Sendable {
     case harmony, bass, arp, melody, drums, perc
 }
 
 /// A drum sound (`DrumHit` in `src/song/patterns.ts`).
-public enum DrumHit: String, CaseIterable, Sendable {
+public enum TunnelHit: String, CaseIterable, Sendable {
     case kick, snare, clap, chh, ohh
     case tomLow = "tom_low", tomMid = "tom_mid", tomHigh = "tom_high"
     case perc
 }
 
 /// One note or hit, at the moment it sounds.
-public struct PlayedNote: Sendable, Equatable {
+public struct TunnelNote: Sendable, Equatable {
     public enum Sound: Sendable, Equatable {
         /// MIDI note numbers, lowest first (a chord is one event with several).
         case pitched([Int])
-        case hit(DrumHit)
+        case hit(TunnelHit)
     }
 
-    public var role: Role
+    public var role: TunnelRole
     public var sound: Sound
     /// 0–1.
     public var velocity: Float
@@ -48,7 +48,7 @@ public struct PlayedNote: Sendable, Equatable {
     /// an audio timestamp). The tunnel holds an early note until its frame, so the engine may post ahead.
     public var time: Double
 
-    public init(role: Role, sound: Sound, velocity: Float, duration: Double, time: Double) {
+    public init(role: TunnelRole, sound: Sound, velocity: Float, duration: Double, time: Double) {
         self.role = role
         self.sound = sound
         self.velocity = velocity

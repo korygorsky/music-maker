@@ -20,7 +20,8 @@ enum Bloom {
 
 /// One mip's blur: a Gaussian with sigma = radius / 3, its taps merged in pairs so each pair is one bilinear fetch.
 struct BloomKernel: Equatable {
-    static let maxPairs = 12
+    /// The most merged pairs one blur can take (`BlurParameters.Pairs`; the shader's array is this long).
+    static let maxPairs = BlurParameters.Pairs.count
 
     let centerWeight: Float
     /// Distance of each merged pair from the center, in texels.
@@ -53,19 +54,16 @@ struct BloomKernel: Equatable {
 
     /// The shader's parameters for blurring along `direction` into a mip of `size` texels.
     func parameters(direction: SIMD2<Float>, size: (width: Int, height: Int)) -> BlurParameters {
-        var pairs = InlineArray<12, SIMD4<Float>>(repeating: .zero)
-        for i in offsets.indices.prefix(Self.maxPairs) {
-            pairs[i] = [offsets[i], weights[i], 0, 0]
+        var pairs = BlurParameters.Pairs(repeating: .zero)
+        let count = min(offsets.count, pairs.count)
+        for i in 0..<count {
+            pairs[i] = [offsets[i], weights[i]]
         }
-        let texel = direction / SIMD2(Float(size.width), Float(size.height))
         return BlurParameters(
-            setup: [texel.x, texel.y, centerWeight, Float(min(offsets.count, Self.maxPairs))], pairs: pairs
+            texelStep: direction / SIMD2(Float(size.width), Float(size.height)),
+            centerWeight: centerWeight,
+            pairCount: Int32(count),
+            pairs: pairs
         )
     }
-}
-
-/// `BlurParams` in the shaders.
-struct BlurParameters {
-    var setup: SIMD4<Float>
-    var pairs: InlineArray<12, SIMD4<Float>>
 }

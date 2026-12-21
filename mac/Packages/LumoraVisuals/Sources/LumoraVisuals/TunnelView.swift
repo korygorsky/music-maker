@@ -1,7 +1,7 @@
 import AppKit
 import MetalKit
+import OSLog
 import QuartzCore
-import Synchronization
 import SwiftUI
 
 /// The tunnel, for SwiftUI. Feed it through `input`.
@@ -9,8 +9,8 @@ import SwiftUI
 /// ```swift
 /// let input = TunnelInput()
 /// TunnelView(input: input).ignoresSafeArea()
-/// // from the audio engine, on any thread:
-/// input.play(PlayedNote(role: .bass, sound: .pitched([45]), velocity: 0.8, duration: 0.2, time: hostTime))
+/// // from the audio engine's scheduler thread (not its render callback):
+/// input.play(TunnelNote(role: .bass, sound: .pitched([45]), velocity: 0.8, duration: 0.2, time: hostTime))
 /// ```
 public struct TunnelView: NSViewRepresentable {
     public let input: TunnelInput
@@ -33,49 +33,31 @@ public struct TunnelView: NSViewRepresentable {
     }
 }
 
-/// How the last second of frames went.
-public struct TunnelStats: Sendable, CustomStringConvertible {
-    public var framesPerSecond: Double
-    /// Main-thread time per frame spent stepping and encoding, in milliseconds (average).
-    public var cpuMilliseconds: Double
-    /// Main-thread time per frame spent waiting for a drawable, in milliseconds (average).
-    public var drawableWaitMilliseconds: Double
-    /// GPU time per frame, in milliseconds (average).
-    public var gpuMilliseconds: Double
-    /// Frames skipped because the GPU still held every buffer (the main thread never waits for it).
-    public var skippedFrames: Int
-    public var drawableSize: CGSize
-
-    public var description: String {
-        String(
-            format: "%.1f fps, cpu %.2f ms, drawable wait %.2f ms, gpu %.2f ms, skipped %d, %d×%d",
-            framesPerSecond, cpuMilliseconds, drawableWaitMilliseconds, gpuMilliseconds, skippedFrames,
-            Int(drawableSize.width), Int(drawableSize.height)
-        )
-    }
-}
-
 /// The AppKit view behind `TunnelView`: an `MTKView` driven by its own display link on the main thread.
 ///
 /// It never blocks the main thread on the GPU: if every frame slot is still in flight it skips the frame rather
 /// than wait. It stops drawing entirely while its window is minimized, hidden or fully covered.
 public final class TunnelMTKView: MTKView {
+    private static let log = Logger(subsystem: "Lumora", category: "Visuals")
+
     var onStats: (@MainActor (TunnelStats) -> Void)?
 
     private let input: TunnelInput
-    private var renderer: TunnelRenderer?
+    /// Nil only if Metal couldn't start (logged); the view then stays empty.
+    private let renderer: TunnelRenderer?
     private var simulation = TunnelSimulation(seed: UInt64(Date().timeIntervalSince1970))
     private var clock = FrameClock()
-    private var frameIndex = 0
-    private let inFlight = DispatchSemaphore(value: TunnelRenderer.maxFramesInFlight)
-    private let gpuTime = GPUTimeTally()
-    private var occlusionObserver: NSObjectProtocol?
+    private var windowObservers: [NSObjectProtocol] = []
     private var statsWindow = StatsWindow()
 
     init(input: TunnelInput) {
         self.input = input
-        let renderer = try? TunnelRenderer()
-        self.renderer = renderer
+        do {
+            renderer = try TunnelRenderer()
+        } catch {
+            Self.log.error("The tunnel can't draw: Metal didn't start (\(String(describing: error), privacy: .public)).")
+            renderer = nil
+        }
         super.init(frame: .zero, device: renderer?.device)
         colorPixelFormat = TunnelRenderer.outputFormat
         depthStencilPixelFormat = .invalid
@@ -84,7 +66,6 @@ public final class TunnelMTKView: MTKView {
         autoResizeDrawable = true
         enableSetNeedsDisplay = false
         isPaused = true // until it's in a visible window
-        delegate = nil
         if let layer = layer as? CAMetalLayer {
             // three.js wrote sRGB for the browser to show; ask for the same color space.
             layer.colorspace = CGColorSpace(name: CGColorSpace.sRGB)
@@ -98,28 +79,35 @@ public final class TunnelMTKView: MTKView {
     }
 
     isolated deinit {
-        if let occlusionObserver { NotificationCenter.default.removeObserver(occlusionObserver) }
+        windowObservers.forEach(NotificationCenter.default.removeObserver)
     }
 
     public override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
-        if let occlusionObserver { NotificationCenter.default.removeObserver(occlusionObserver) }
-        occlusionObserver = nil
+        windowObservers.forEach(NotificationCenter.default.removeObserver)
+        windowObservers = []
         guard let window else {
             setRunning(false)
             return
         }
-        preferredFramesPerSecond = window.screen?.maximumFramesPerSecond ?? 60
-        occlusionObserver = NotificationCenter.default.addObserver(
-            forName: NSWindow.didChangeOcclusionStateNotification, object: window, queue: .main
-        ) { [weak self] _ in
-            MainActor.assumeIsolated { self?.updateRunning() }
-        }
+        observe(NSWindow.didChangeOcclusionStateNotification, of: window) { $0.updateRunning() }
+        observe(NSWindow.didChangeScreenNotification, of: window) { $0.matchScreenRefreshRate() }
+        matchScreenRefreshRate()
         updateRunning()
     }
 
-    public override func viewDidChangeBackingProperties() {
-        super.viewDidChangeBackingProperties()
+    private func observe(
+        _ name: Notification.Name, of window: NSWindow, _ action: @escaping @MainActor @Sendable (TunnelMTKView) -> Void
+    ) {
+        windowObservers.append(NotificationCenter.default.addObserver(forName: name, object: window, queue: .main) {
+            [weak self] _ in
+            MainActor.assumeIsolated {
+                if let self { action(self) }
+            }
+        })
+    }
+
+    private func matchScreenRefreshRate() {
         preferredFramesPerSecond = window?.screen?.maximumFramesPerSecond ?? 60
     }
 
@@ -129,107 +117,51 @@ public final class TunnelMTKView: MTKView {
 
     private func setRunning(_ running: Bool) {
         guard running == isPaused else { return }
-        if running { clock.restart() }
+        if running {
+            // Neither the animation nor the stats count the time away.
+            clock.restart()
+            statsWindow = StatsWindow()
+        }
         isPaused = !running
     }
 
     public override func draw(_ dirtyRect: NSRect) {
         guard let renderer else { return }
-        // Never wait for the GPU here: if all slots are busy, skip this frame.
-        guard inFlight.wait(timeout: .now()) == .success else {
-            statsWindow.skipped += 1
+        let started = CACurrentMediaTime()
+        defer { reportStatsIfDue(at: started, renderer: renderer) }
+        // Never wait for the GPU here: if all frame slots are busy, skip this frame.
+        guard renderer.hasFreeSlot else {
+            statsWindow.recordSkip(at: started)
             return
         }
-        let started = CACurrentMediaTime()
-        let dt = clock.advance(to: started)
+
         // Notes due by the time this frame reaches the screen, about one refresh from now.
         let frameInterval = 1 / Double(max(preferredFramesPerSecond, 30))
-        simulation.take(input.take(dueBy: started + frameInterval))
-        simulation.step(dt: dt)
+        simulation.advance(taking: input.take(dueBy: started + frameInterval), dt: clock.advance(to: started))
 
         let beforeDrawable = CACurrentMediaTime()
         let drawable = currentDrawable
         let drawableWait = CACurrentMediaTime() - beforeDrawable
-        guard let drawable, let commandBuffer = renderer.queue.makeCommandBuffer() else {
-            inFlight.signal()
-            return
-        }
+        guard let drawable, let commandBuffer = renderer.queue.makeCommandBuffer() else { return }
         commandBuffer.label = "Tunnel frame"
         do {
-            try renderer.encode(
-                simulation, slot: frameIndex % TunnelRenderer.maxFramesInFlight, output: drawable.texture,
-                into: commandBuffer
-            )
+            // hasFreeSlot held, and only this view takes slots, so this encodes.
+            guard try renderer.encodeFrame(simulation, output: drawable.texture, into: commandBuffer) else { return }
         } catch {
-            inFlight.signal()
+            Self.log.error("A tunnel frame failed to encode: \(String(describing: error), privacy: .public)")
             return
-        }
-        frameIndex += 1
-        let semaphore = inFlight
-        let gpuTime = gpuTime
-        commandBuffer.addCompletedHandler { buffer in
-            gpuTime.add(buffer.gpuEndTime - buffer.gpuStartTime)
-            semaphore.signal()
         }
         commandBuffer.present(drawable)
         commandBuffer.commit()
-
-        statsWindow.record(cpu: CACurrentMediaTime() - started - drawableWait, drawableWait: drawableWait, at: started)
-        if statsWindow.elapsed(at: started) >= 1 { reportStats(at: started) }
+        statsWindow.recordFrame(
+            cpu: CACurrentMediaTime() - started - drawableWait, drawableWait: drawableWait, at: started
+        )
     }
 
-    private func reportStats(at now: Double) {
-        let stats = statsWindow.stats(at: now, gpuSeconds: gpuTime.takeAverage(), drawableSize: drawableSize)
-        statsWindow = StatsWindow(start: now)
-        onStats?(stats)
-    }
-
-    private struct StatsWindow {
-        var start: Double?
-        var frames = 0
-        var cpu: Double = 0
-        var drawableWait: Double = 0
-        var skipped = 0
-
-        mutating func record(cpu seconds: Double, drawableWait wait: Double, at now: Double) {
-            if start == nil { start = now }
-            frames += 1
-            cpu += seconds
-            drawableWait += wait
-        }
-
-        func elapsed(at now: Double) -> Double {
-            now - (start ?? now)
-        }
-
-        func stats(at now: Double, gpuSeconds: Double, drawableSize: CGSize) -> TunnelStats {
-            let span = max(elapsed(at: now), 0.001)
-            return TunnelStats(
-                framesPerSecond: Double(frames) / span,
-                cpuMilliseconds: frames > 0 ? cpu / Double(frames) * 1000 : 0,
-                drawableWaitMilliseconds: frames > 0 ? drawableWait / Double(frames) * 1000 : 0,
-                gpuMilliseconds: gpuSeconds * 1000,
-                skippedFrames: skipped,
-                drawableSize: drawableSize
-            )
-        }
-    }
-}
-
-/// GPU seconds per frame, added from command buffers' completion handlers (any thread) and read once a second.
-private final class GPUTimeTally: Sendable {
-    private let tally = Mutex<(total: Double, count: Int)>((0, 0))
-
-    func add(_ seconds: Double) {
-        guard seconds > 0 else { return }
-        tally.withLock { $0.total += seconds; $0.count += 1 }
-    }
-
-    /// The average since the last call, and starts over.
-    func takeAverage() -> Double {
-        tally.withLock { value in
-            defer { value = (0, 0) }
-            return value.count > 0 ? value.total / Double(value.count) : 0
+    private func reportStatsIfDue(at now: Double, renderer: TunnelRenderer) {
+        guard let onStats else { return }
+        if let stats = statsWindow.report(at: now, gpuSeconds: renderer.takeAverageGPUSeconds, drawableSize: drawableSize) {
+            onStats(stats)
         }
     }
 }

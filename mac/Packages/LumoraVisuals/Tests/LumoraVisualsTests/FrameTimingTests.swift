@@ -46,7 +46,7 @@ struct EasingTests {
         for _ in 0..<Int(fps / 2) {
             energy = Easing.follow(energy, toward: 1, dt: 1 / fps, ratePerSecond: Easing.energyFollowPerSecond)
             kick = Easing.decay(kick, dt: 1 / fps, ratePerSecond: Easing.kickDecayPerSecond)
-            scale *= Easing.shrink(dt: 1 / fps)
+            scale = Easing.decay(scale, dt: 1 / fps, ratePerSecond: Easing.farBlockShrinkPerSecond)
         }
         // Half a second, however it's sliced.
         #expect(abs(energy - Float(1 - pow(0.85, 30))) < 1e-4)
@@ -56,8 +56,8 @@ struct EasingTests {
 }
 
 struct NoteReleaseTests {
-    private func note(at time: Double, _ midi: Int = 60) -> PlayedNote {
-        PlayedNote(role: .keys, sound: .pitched([midi]), velocity: 1, duration: 0.1, time: time)
+    private func note(at time: Double, _ midi: Int = 60) -> TunnelNote {
+        TunnelNote(role: .keys, sound: .pitched([midi]), velocity: 1, duration: 0.1, time: time)
     }
 
     @Test func dueNotesComeOutInTimeOrderAndFutureOnesWait() {
@@ -80,15 +80,34 @@ struct NoteReleaseTests {
         #expect(pending.isEmpty)
     }
 
-    @Test func theInputPassesTempoAndClampedEnergy() {
+    @Test func theInputPassesTempoAndEnergy() {
         let input = TunnelInput()
         input.setTempo(128)
-        input.setEnergy(3)
+        input.setEnergy(0.4)
         input.play(note(at: 1))
         let frame = input.take(dueBy: 1.01)
         #expect(frame.bpm == 128)
-        #expect(frame.energy == 1)
+        #expect(frame.energy == 0.4)
         #expect(frame.notes.count == 1)
+    }
+
+    @Test func theInputClampsEverythingAtTheBoundary() {
+        let input = TunnelInput()
+        input.setTempo(5000)
+        input.setEnergy(3)
+        input.play(TunnelNote(role: .keys, sound: .pitched([60]), velocity: 7, duration: -1, time: 1))
+        input.play(TunnelNote(role: .keys, sound: .pitched([61]), velocity: -2, duration: 0.1, time: 1))
+        var frame = input.take(dueBy: 1)
+        #expect(frame.bpm == 400)
+        #expect(frame.energy == 1)
+        #expect(frame.notes.map(\.velocity) == [1, 0])
+        #expect(frame.notes.map(\.duration) == [0, 0.1])
+
+        input.setTempo(0)
+        input.setEnergy(-1)
+        frame = input.take(dueBy: 1)
+        #expect(frame.bpm == 20)
+        #expect(frame.energy == 0)
     }
 
     @Test func theInputDropsTheOldestBeyondCapacity() {
@@ -142,10 +161,27 @@ struct BloomTests {
     }
 
     @Test func parametersPointOneTexelAlongTheDirection() {
-        let p = BloomKernel(radius: 10).parameters(direction: [0, 1], size: (200, 100))
-        #expect(p.setup.x == 0)
-        #expect(p.setup.y == 0.01)
-        #expect(p.setup.w == 5)
-        #expect(MemoryLayout<BlurParameters>.stride == 16 * 13)
+        let kernel = BloomKernel(radius: 10)
+        let p = kernel.parameters(direction: [0, 1], size: (200, 100))
+        #expect(p.texelStep == [0, 0.01])
+        #expect(p.centerWeight == kernel.centerWeight)
+        #expect(p.pairCount == 5)
+        #expect(p.pairs[0] == [kernel.offsets[0], kernel.weights[0]])
+        #expect(p.pairs[5] == .zero)
+    }
+
+    @Test func theShaderHoldsAsManyPairsAsTheBiggestKernelNeeds() {
+        #expect(Bloom.kernelRadii.max()! / 2 <= BloomKernel.maxPairs)
+    }
+}
+
+/// The Swift structs the GPU reads must match the layouts of their MSL twins in `Shaders.swift`.
+struct ShaderLayoutTests {
+    @Test func stridesMatchTheShaderStructs() {
+        #expect(MemoryLayout<FrameUniforms>.stride == 96)
+        #expect(MemoryLayout<RingInstance>.stride == 96)
+        #expect(MemoryLayout<SolidInstance>.stride == 80)
+        #expect(MemoryLayout<SparkInstance>.stride == 32)
+        #expect(MemoryLayout<BlurParameters>.stride == 112)
     }
 }

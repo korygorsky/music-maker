@@ -24,8 +24,7 @@ public final class TunnelOffscreen {
 
     /// Moves the tunnel on by `dt` seconds, taking in the notes due by then.
     public func step(dt: Double) {
-        simulation.take(input.take(dueBy: simulation.time + dt))
-        simulation.step(dt: dt)
+        simulation.advance(taking: input.take(dueBy: simulation.time + dt), dt: dt)
     }
 
     /// Renders the current frame as tightly packed 8-bit BGRA, sRGB-encoded rows (`width * 4` bytes each).
@@ -34,7 +33,10 @@ public final class TunnelOffscreen {
         guard let commandBuffer = renderer.queue.makeCommandBuffer() else {
             throw TunnelRendererError.cannotAllocate("command buffer")
         }
-        try renderer.encode(simulation, slot: 0, output: texture, into: commandBuffer)
+        // Each render waits for the GPU, so a slot is always free.
+        guard try renderer.encodeFrame(simulation, output: texture, into: commandBuffer) else {
+            throw TunnelRendererError.cannotAllocate("frame slot")
+        }
         commandBuffer.commit()
         commandBuffer.waitUntilCompleted()
         if let error = commandBuffer.error { throw error }

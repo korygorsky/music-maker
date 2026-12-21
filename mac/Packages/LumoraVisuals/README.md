@@ -17,14 +17,14 @@ let input = TunnelInput()
 // In SwiftUI:
 TunnelView(input: input).ignoresSafeArea()
 
-// From the audio engine, on any thread:
+// From the audio engine's scheduler thread:
 input.setTempo(122)
 input.setEnergy(0.4) // 0–1, how loud the music is right now
-input.play(PlayedNote(role: .chords, sound: .pitched([57, 60, 64]), velocity: 0.8, duration: 0.3, time: hostTime))
-input.play(PlayedNote(role: .drums, sound: .hit(.kick), velocity: 1, duration: 0.1, time: hostTime))
+input.play(TunnelNote(role: .chords, sound: .pitched([57, 60, 64]), velocity: 0.8, duration: 0.3, time: hostTime))
+input.play(TunnelNote(role: .drums, sound: .hit(.kick), velocity: 1, duration: 0.1, time: hostTime))
 ```
 
-The inputs are this package's own small types (`PlayedNote`, `Role`, `DrumHit`), mirroring `src/song/schema.ts` and
+The inputs are this package's own small types (`TunnelNote`, `TunnelRole`, `TunnelHit`), mirroring `src/song/schema.ts` and
 `src/song/patterns.ts`. Once LumoraCore and LumoraAudio land, the app maps their played-note feed onto these.
 
 `time` is host-clock seconds (`CACurrentMediaTime()`; `AVAudioTime.seconds(forHostTime:)` converts an audio
@@ -32,18 +32,27 @@ timestamp). The engine can post notes early, as it schedules about 100 ms ahead:
 the frame that reaches the screen when it sounds. A note more than 250 ms late is dropped, not drawn, so notes
 queued while the window was hidden don't all launch at once when it comes back.
 
+Every value is clamped where it comes in: velocity and energy to 0–1, duration to 0 or more, tempo to 20–400 bpm.
+The inbox holds at most 1024 notes and drops the oldest past that.
+
+**Which thread.** Post from any thread, but not from inside an audio render callback: posting takes a lock and can
+allocate. The engine's scheduler thread, which already works ahead of the audio, is the place.
+
 ## How it's built
 
 | File | What it does |
 |---|---|
 | `Inputs.swift` | The public input types. |
-| `TunnelInput.swift` | The thread-safe inbox (a `Mutex`). Posting never waits on drawing. |
+| `TunnelInput.swift` | The thread-safe inbox (a `Mutex`), where every value is clamped, and when notes are released. |
+| `Layout.swift` | The tunnel's dimensions and pool sizes, shared by the simulation, the scene and the shaders. |
 | `NoteMapping.swift` | A played note → a kick, sparks, or blocks: position by pitch, color by role, size by duration. Pure. |
-| `TunnelSimulation.swift` | Rings, blocks, sparks and drifters, stepped on the CPU. No Metal. |
-| `FrameTiming.swift` | The frame clock, frame-rate-independent easing, when notes are released, the scene's render size. |
-| `TunnelRenderer.swift`, `Shaders.swift` | Metal: the scene in 4× MSAA HDR, bloom, composite to an sRGB drawable. |
+| `TunnelSimulation.swift` | Rings, blocks, sparks and drifters, stepped on the CPU, with frame-rate-independent easing. No Metal. |
+| `TunnelScene.swift` | The simulation → the instances the GPU draws, within fixed maximums. |
+| `FrameClock.swift` | Display-link times → capped steps, restarted after a pause. |
+| `ShaderTypes.swift` | The structs the GPU reads, field for field with their MSL twins (tests pin their strides). |
+| `TunnelRenderer.swift`, `Shaders.swift` | Metal: the scene in 4× MSAA HDR, bloom, composite to an sRGB drawable. The shader source takes its constants from Swift. |
 | `BloomKernel.swift` | UnrealBloomPass's mip sizes and Gaussian kernels. |
-| `TunnelView.swift` | `TunnelView` (SwiftUI) over `TunnelMTKView` (the `MTKView`). |
+| `TunnelView.swift`, `TunnelStats.swift` | `TunnelView` (SwiftUI) over `TunnelMTKView` (the `MTKView`), and its once-a-second stats. |
 | `TunnelOffscreen.swift` | The tunnel without a window, stepped at a fixed rate, for captures and tests. |
 
 **Rendering.** One pass draws the background cloud, the boxes (instanced), the lane, the rings (instanced annuli)
@@ -57,13 +66,17 @@ linear, everything is lit in linear, and the drawable's `bgra8Unorm_srgb` format
 the tunnel is soft and bloomed, so a 6K window doesn't need 20 million shaded pixels a frame.
 
 **The main thread.** `MTKView` draws on the main thread. Each frame steps the simulation and encodes about a dozen
-small passes: around 0.2 ms. It keeps three frames of buffers; if the GPU still holds all three, it skips the frame
-instead of waiting.
+small passes: around 0.2 ms. The renderer keeps three frames of buffers, hands them out itself and takes each back
+when the GPU finishes with it; if the GPU still holds all three, the view skips the frame instead of waiting. If
+Metal can't start, the view logs why and stays empty.
+
+**Frame rate.** The view runs at its screen's highest refresh rate and updates it when the window moves to another
+screen.
 
 **Pausing.** The view stops its display link whenever its window isn't visible (minimized, hidden, or fully covered,
 from `NSWindow.occlusionState`), and restarts its clock on the way back so nothing jumps.
 
-**Frame rate.** Every effect scales with real elapsed time. tunnel.ts shrank far blocks and eased the energy by a fixed
+**Easing.** Every effect scales with real elapsed time. tunnel.ts shrank far blocks and eased the energy by a fixed
 fraction per frame, which assumed 60 Hz; here the same curves come out at 60, 120 or 144 Hz.
 
 ### Measured on this Mac (M1 Max, 2026-12-20)
@@ -121,8 +134,8 @@ swift test
 
 The tests cover the note-to-instance mapping against tunnel.ts's numbers (positions, colors, sizes, speeds, which hits
 do what), the simulation (block lifetimes, ring wrapping, kick decay, determinism), the frame timing (clock, capped
-steps, restart after a pause, easing at 30–144 Hz, note release and staleness, the input's capacity), the scene's
-render size, and the bloom kernels. Two smoke tests compile the shaders and render real frames on the GPU.
+steps, restart after a pause, easing at 30–144 Hz, note release and staleness, the input's capacity and clamping), the
+scene's render size, the bloom kernels, and the strides of the structs the GPU reads. Two smoke tests compile the shaders and render real frames on the GPU.
 
 ## Left for later
 

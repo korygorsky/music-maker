@@ -7,7 +7,7 @@ import Testing
 struct RenderSmokeTests {
     @Test func aFrameIsTheTunnelsPinkWithBrighterRings() throws {
         let tunnel = try TunnelOffscreen(seed: 1)
-        tunnel.input.play(PlayedNote(role: .drums, sound: .hit(.kick), velocity: 1, duration: 0.1, time: 0))
+        tunnel.input.play(TunnelNote(role: .drums, sound: .hit(.kick), velocity: 1, duration: 0.1, time: 0))
         tunnel.step(dt: 1.0 / 60)
         let width = 160, height = 90
         let pixels = [UInt8](try tunnel.renderBGRA(width: width, height: height))
@@ -28,7 +28,7 @@ struct RenderSmokeTests {
     @Test func theSameNotesGiveTheSameFrame() throws {
         func frame() throws -> Data {
             let tunnel = try TunnelOffscreen(seed: 4)
-            tunnel.input.play(PlayedNote(role: .chords, sound: .pitched([57, 60]), velocity: 0.8, duration: 0.3, time: 0))
+            tunnel.input.play(TunnelNote(role: .chords, sound: .pitched([57, 60]), velocity: 0.8, duration: 0.3, time: 0))
             for _ in 0..<30 { tunnel.step(dt: 1.0 / 60) }
             return try tunnel.renderBGRA(width: 64, height: 36)
         }

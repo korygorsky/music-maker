@@ -1,4 +1,22 @@
+import Foundation
 import simd
+
+/// sRGB hex to linear RGB, the way three.js reads a material's hex color.
+func linearRGB(hex: UInt32) -> SIMD3<Float> {
+    func decode(_ byte: UInt32) -> Float {
+        let c = Float(byte & 0xFF) / 255
+        return c <= 0.04045 ? c / 12.92 : pow((c + 0.055) / 1.055, 2.4)
+    }
+    return SIMD3(decode(hex >> 16), decode(hex >> 8), decode(hex))
+}
+
+extension Int {
+    /// `self mod n`, never negative (Swift's `%`, like JavaScript's, keeps the sign).
+    func positiveModulo(_ n: Int) -> Int {
+        let r = self % n
+        return r < 0 ? r + n : r
+    }
+}
 
 extension float4x4 {
     static func translation(_ t: SIMD3<Float>) -> float4x4 {

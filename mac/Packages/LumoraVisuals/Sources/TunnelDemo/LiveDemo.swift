@@ -14,17 +14,11 @@ final class LiveFeeder: Sendable {
     init(input: TunnelInput) {
         let queue = DispatchQueue(label: "disco-loop", qos: .userInteractive)
         timer = DispatchSource.makeTimerSource(queue: queue)
-        let start = CACurrentMediaTime() + 0.2
-        nonisolated(unsafe) var nextStep = 0
+        // Only ever touched from the timer's handler, which runs on its one serial queue.
+        nonisolated(unsafe) var player = DiscoLoop.Player(start: CACurrentMediaTime() + 0.2)
         input.setTempo(DiscoLoop.bpm)
         timer.setEventHandler {
-            let horizon = CACurrentMediaTime() + Self.lookAhead
-            while start + Double(nextStep) * DiscoLoop.stepSeconds <= horizon {
-                let time = start + Double(nextStep) * DiscoLoop.stepSeconds
-                for note in DiscoLoop.notes(atStep: nextStep, time: time) { input.play(note) }
-                input.setEnergy(DiscoLoop.energy(atStep: nextStep))
-                nextStep += 1
-            }
+            player.post(through: CACurrentMediaTime() + Self.lookAhead, into: input)
         }
         timer.schedule(deadline: .now(), repeating: .milliseconds(20), leeway: .milliseconds(5))
         timer.resume()
@@ -50,21 +44,24 @@ struct DemoOptions {
 /// is still the SwiftUI `TunnelView`, hosted.
 @MainActor
 final class DemoApp: NSObject, NSApplicationDelegate {
-    nonisolated(unsafe) static var options = DemoOptions()
+    private let options: DemoOptions
     private let input = TunnelInput()
     private var feeder: LiveFeeder?
     private var window: NSWindow?
 
-    static func main() {
+    init(options: DemoOptions) {
+        self.options = options
+    }
+
+    static func run(_ options: DemoOptions) {
         let app = NSApplication.shared
-        let delegate = DemoApp()
+        let delegate = DemoApp(options: options)
         app.delegate = delegate
         app.setActivationPolicy(.regular)
         withExtendedLifetime(delegate) { app.run() }
     }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
-        let options = Self.options
         let screen = NSScreen.main ?? NSScreen.screens[0]
         let frame = options.fillScreen
             ? screen.visibleFrame

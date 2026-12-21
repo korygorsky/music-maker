@@ -1,18 +1,35 @@
 // The tunnel's Metal shaders, compiled when the renderer starts (a few milliseconds, once). They live in a Swift
 // string rather than a .metal file so the package builds the same way under `swift build` and inside the app's
-// Xcode project, with no metallib to bundle.
+// Xcode project, with no metallib to bundle, and so every number Swift and Metal share comes from one place:
+// the `\#(...)` interpolations below.
 enum Shaders {
+    /// Segments around each ring.
+    static let ringSegments = 160
+    static var ringVertexCount: Int { 2 * (ringSegments + 1) }
+
     static let source = #"""
     #include <metal_stdlib>
     using namespace metal;
 
     // Mirrors ShaderTypes.swift.
-    struct FrameUniforms { float4x4 viewProjection; float4 params; float4 viewport; };
-    struct RingInstance { float4x4 model; float4 color; float4 radii; };
+    struct FrameUniforms {
+        float4x4 viewProjection;
+        float time, energy, kick, aspect;
+        float2 sceneSize;
+        float bloomStrength, padding;
+    };
+    struct RingInstance { float4x4 model; float4 color; float innerRadius, outerRadius; float2 padding; };
     struct SolidInstance { float4x4 model; float4 color; };
-    struct SparkInstance { float4 position; };
+    struct SparkInstance { float3 position; float size; };
 
-    constant uint RING_SEGMENTS = 160;
+    constant uint RING_SEGMENTS = \#(ringSegments);
+    constant float LANE_Y = \#(Layout.laneY);
+    constant float LANE_WIDTH = \#(Layout.laneWidth);
+    constant float LANE_LENGTH = \#(Layout.laneLength);
+    constant float LANE_CENTER_Z = \#(Layout.laneCenterZ);
+    constant int BLOOM_MIPS = \#(Bloom.mipCount);
+    constant int BLUR_MAX_PAIRS = \#(BloomKernel.maxPairs);
+    // UnrealBloomPass (three r187) adds 3 × strength × 0.6 of each mip at radius 0.5.
     constant float BLOOM_GAIN = 1.8;
 
     // ---- Background: the pink-violet cloud the tunnel flies through (tunnel.ts's background shader). ----------
@@ -39,7 +56,7 @@ enum Shaders {
     }
 
     fragment float4 backgroundFragment(FullscreenOut in [[stage_in]], constant FrameUniforms &u [[buffer(0)]]) {
-        float t = u.params.x, energy = u.params.y, kick = u.params.z, aspect = u.params.w;
+        float t = u.time, energy = u.energy, kick = u.kick, aspect = u.aspect;
         float2 p = (in.uv - float2(0.5, 0.56)) * float2(aspect, 1.0);
         float r = length(p);
         float clouds = noise(p * 2.5 + float2(t * 0.05, -t * 0.03)) * 0.6 + noise(p * 6.0 - t * 0.08) * 0.4;
@@ -62,8 +79,8 @@ enum Shaders {
 
     vertex LaneOut laneVertex(uint vid [[vertex_id]], constant FrameUniforms &u [[buffer(0)]]) {
         float2 corner = float2(vid & 1, vid >> 1);
-        // A 6 × 140 plane on the floor centered at z = -68 (tunnel.ts), so z runs from 2 down to -138.
-        float3 world = float3((corner.x - 0.5) * 6.0, -1.55, 2.0 - corner.y * 140.0);
+        float nearZ = LANE_CENTER_Z + LANE_LENGTH * 0.5;
+        float3 world = float3((corner.x - 0.5) * LANE_WIDTH, LANE_Y, nearZ - corner.y * LANE_LENGTH);
         LaneOut out;
         out.position = u.viewProjection * float4(world, 1.0);
         out.uv = corner;
@@ -92,7 +109,7 @@ enum Shaders {
                                constant FrameUniforms &u [[buffer(0)]]) {
         RingInstance ring = rings[iid];
         float angle = float(vid >> 1) / float(RING_SEGMENTS) * 2.0 * M_PI_F;
-        float radius = (vid & 1) ? ring.radii.y : ring.radii.x;
+        float radius = (vid & 1) ? ring.outerRadius : ring.innerRadius;
         float4 local = float4(cos(angle) * radius, sin(angle) * radius, 0.0, 1.0);
         ColorOut out;
         out.position = u.viewProjection * (ring.model * local);
@@ -135,8 +152,8 @@ enum Shaders {
                                 constant FrameUniforms &u [[buffer(0)]]) {
         SparkInstance spark = sparks[vid];
         SparkOut out;
-        out.position = u.viewProjection * float4(spark.position.xyz, 1.0);
-        out.size = max(1.0, spark.position.w * (u.viewport.y * 0.5) / max(out.position.w, 0.001));
+        out.position = u.viewProjection * float4(spark.position, 1.0);
+        out.size = max(1.0, spark.size * (u.sceneSize.y * 0.5) / max(out.position.w, 0.001));
         return out;
     }
 
@@ -160,17 +177,18 @@ enum Shaders {
     }
 
     struct BlurParams {
-        float4 setup;     // xy: one texel of the destination along the blur direction; z: center weight; w: pairs
-        float4 pairs[12]; // x: offset in texels, y: weight (two Gaussian taps merged into one bilinear fetch)
+        float2 texelStep; // one texel of the destination, along the blur's direction
+        float centerWeight;
+        int pairCount;
+        float2 pairs[BLUR_MAX_PAIRS]; // x: offset in texels, y: weight (two Gaussian taps in one bilinear fetch)
     };
 
     fragment float4 bloomBlur(FullscreenOut in [[stage_in]], texture2d<float> source [[texture(0)]],
                               constant BlurParams &p [[buffer(0)]]) {
         float2 uv = texUV(in);
-        float3 sum = source.sample(linearClamp, uv).rgb * p.setup.z;
-        int pairs = int(p.setup.w);
-        for (int i = 0; i < pairs; i++) {
-            float2 offset = p.setup.xy * p.pairs[i].x;
+        float3 sum = source.sample(linearClamp, uv).rgb * p.centerWeight;
+        for (int i = 0; i < p.pairCount; i++) {
+            float2 offset = p.texelStep * p.pairs[i].x;
             sum += (source.sample(linearClamp, uv + offset).rgb + source.sample(linearClamp, uv - offset).rgb) * p.pairs[i].y;
         }
         return float4(sum, 1.0);
@@ -179,14 +197,12 @@ enum Shaders {
     // ---- Composite: the scene, scaled to the window, plus its bloom. The sRGB target encodes the result. -------
 
     fragment float4 compositeFragment(FullscreenOut in [[stage_in]], texture2d<float> scene [[texture(0)]],
-                                      texture2d<float> mip0 [[texture(1)]], texture2d<float> mip1 [[texture(2)]],
-                                      texture2d<float> mip2 [[texture(3)]], texture2d<float> mip3 [[texture(4)]],
-                                      texture2d<float> mip4 [[texture(5)]], constant FrameUniforms &u [[buffer(0)]]) {
+                                      array<texture2d<float>, BLOOM_MIPS> mips [[texture(1)]],
+                                      constant FrameUniforms &u [[buffer(0)]]) {
         float2 uv = texUV(in);
-        float3 bloom = mip0.sample(linearClamp, uv).rgb + mip1.sample(linearClamp, uv).rgb
-            + mip2.sample(linearClamp, uv).rgb + mip3.sample(linearClamp, uv).rgb + mip4.sample(linearClamp, uv).rgb;
-        // three adds 3 × strength × each mip's factor; at radius 0.5 every factor is 0.6.
-        float3 c = scene.sample(linearClamp, uv).rgb + bloom * u.viewport.z * BLOOM_GAIN;
+        float3 bloom = 0.0;
+        for (int i = 0; i < BLOOM_MIPS; i++) bloom += mips[i].sample(linearClamp, uv).rgb;
+        float3 c = scene.sample(linearClamp, uv).rgb + bloom * u.bloomStrength * BLOOM_GAIN;
         return float4(saturate(c), 1.0);
     }
     """#

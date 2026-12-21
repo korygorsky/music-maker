@@ -24,13 +24,13 @@ struct DiscoLoop {
     private static let leadPhrase = [76, 74, 72, 69, 72, 74, 76, 79]
 
     /// The notes on absolute sixteenth `step`, which sounds at `time`.
-    static func notes(atStep step: Int, time: Double) -> [PlayedNote] {
+    static func notes(atStep step: Int, time: Double) -> [TunnelNote] {
         let inBar = step % stepsPerBar
         let bar = (step / stepsPerBar) % bars
         let chord = progression[bar % progression.count]
-        var out: [PlayedNote] = []
-        func add(_ role: Role, _ sound: PlayedNote.Sound, _ velocity: Float, _ steps: Double) {
-            out.append(PlayedNote(role: role, sound: sound, velocity: velocity, duration: steps * stepSeconds, time: time))
+        var out: [TunnelNote] = []
+        func add(_ role: TunnelRole, _ sound: TunnelNote.Sound, _ velocity: Float, _ steps: Double) {
+            out.append(TunnelNote(role: role, sound: sound, velocity: velocity, duration: steps * stepSeconds, time: time))
         }
 
         if inBar % 4 == 0 { add(.drums, .hit(.kick), 0.95, 1) }
@@ -57,5 +57,29 @@ struct DiscoLoop {
         let phrase = bar.truncatingRemainder(dividingBy: Double(bars))
         let parts: Double = phrase < 4 ? 0.3 : (phrase < 8 ? 0.45 : 0.6)
         return Float(parts + 0.15 * sin(bar / Double(bars) * 2 * .pi))
+    }
+}
+
+extension DiscoLoop {
+    /// Posts the loop into a `TunnelInput` ahead of time, step by step, the way the audio engine will: each
+    /// step's notes carry the time they sound, and arrive before it.
+    struct Player {
+        /// When step 0 sounds, on the input's clock.
+        let start: Double
+        private var nextStep = 0
+
+        init(start: Double) {
+            self.start = start
+        }
+
+        /// Posts every step that sounds by `horizon`, and the loop's energy at each.
+        mutating func post(through horizon: Double, into input: TunnelInput) {
+            while start + Double(nextStep) * DiscoLoop.stepSeconds <= horizon {
+                let time = start + Double(nextStep) * DiscoLoop.stepSeconds
+                for note in DiscoLoop.notes(atStep: nextStep, time: time) { input.play(note) }
+                input.setEnergy(DiscoLoop.energy(atStep: nextStep))
+                nextStep += 1
+            }
+        }
     }
 }

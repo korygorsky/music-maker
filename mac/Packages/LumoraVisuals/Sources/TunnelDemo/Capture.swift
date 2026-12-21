@@ -23,17 +23,12 @@ struct Capture {
 
         let lastFrame = Int((max(stills.max() ?? 0, clipSeconds) * Double(Self.fps)).rounded(.up))
         var pendingStills = stills.sorted()
-        var nextStep = 0
+        var player = DiscoLoop.Player(start: 0)
         let dt = 1 / Double(Self.fps)
         for frame in 0...lastFrame {
             let frameTime = Double(frame) * dt
             // Post the loop's notes a little ahead of their time, as the live feeder does.
-            while Double(nextStep) * DiscoLoop.stepSeconds <= frameTime + 0.1 {
-                let time = Double(nextStep) * DiscoLoop.stepSeconds
-                for note in DiscoLoop.notes(atStep: nextStep, time: time) { tunnel.input.play(note) }
-                tunnel.input.setEnergy(DiscoLoop.energy(atStep: nextStep))
-                nextStep += 1
-            }
+            player.post(through: frameTime + 0.1, into: tunnel.input)
             if frame > 0 { tunnel.step(dt: dt) }
 
             if let clip, frameTime <= clipSeconds {
