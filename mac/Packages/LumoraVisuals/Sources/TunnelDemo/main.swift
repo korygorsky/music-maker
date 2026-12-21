@@ -1,0 +1,49 @@
+// The tunnel with a synthetic disco loop, no audio engine needed.
+//
+//   swift run TunnelDemo                       a window with the loop playing (stats in the corner)
+//   swift run TunnelDemo --stats --fill        fill the screen and print frame stats and CPU use each second
+//   swift run TunnelDemo --quit-after 20       quit after 20 seconds
+//   swift run TunnelDemo --stats --pause-test  minimize the window from 8 s to 14 s; drawing should stop
+//   swift run TunnelDemo --capture DIR [--size 1920x1080] [--stills 2.5,5.25] [--clip 8]
+//                                              render stills (and an 8 s clip) offscreen into DIR, then exit
+import Foundation
+
+func value(after flag: String) -> String? {
+    let arguments = CommandLine.arguments
+    guard let i = arguments.firstIndex(of: flag), arguments.index(after: i) < arguments.endIndex else { return nil }
+    return arguments[arguments.index(after: i)]
+}
+
+if let directory = value(after: "--capture") {
+    var capture = Capture(directory: URL(filePath: directory))
+    if let size = value(after: "--size")?.split(separator: "x").compactMap({ Int($0) }), size.count == 2 {
+        capture.width = size[0]
+        capture.height = size[1]
+    }
+    if let stills = value(after: "--stills") {
+        capture.stills = stills.split(separator: ",").compactMap { Double($0) }
+    }
+    if let clip = value(after: "--clip").flatMap(Double.init) {
+        capture.clipSeconds = clip
+    }
+    // Not a top-level `await`: that would make this whole file async and leave the app below unable to run
+    // its main queue.
+    Task {
+        do {
+            try await capture.run()
+            exit(0)
+        } catch {
+            FileHandle.standardError.write(Data("capture failed: \(error)\n".utf8))
+            exit(1)
+        }
+    }
+    dispatchMain()
+}
+
+let flags = Set(CommandLine.arguments.dropFirst())
+DemoApp.run(DemoOptions(
+    printStats: flags.contains("--stats"),
+    quitAfter: value(after: "--quit-after").flatMap(Double.init),
+    fillScreen: flags.contains("--fill"),
+    pauseTest: flags.contains("--pause-test")
+))
