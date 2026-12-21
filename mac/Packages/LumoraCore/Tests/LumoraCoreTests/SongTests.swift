@@ -29,9 +29,9 @@ struct TheoryTests {
     }
 
     @Test func readsKeys() {
-        #expect(parseKey("D minor").tonic == 2 && parseKey("D minor").mode == "minor")
-        #expect(parseKey("Eb major").tonic == 3 && parseKey("Eb major").mode == "major")
-        #expect(parseKey("Am").tonic == 9 && parseKey("Am").mode == "minor")
+        #expect(parseKey("D minor").tonic == 2 && parseKey("D minor").mode == .minor)
+        #expect(parseKey("Eb major").tonic == 3 && parseKey("Eb major").mode == .major)
+        #expect(parseKey("Am").tonic == 9 && parseKey("Am").mode == .minor)
     }
 
     @Test func convertsBetweenHzMidiAndNames() {

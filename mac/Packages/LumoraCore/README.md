@@ -12,11 +12,11 @@ cd mac/Packages/LumoraCore && swift test
 
 | File | Ported from | What it gives you |
 | --- | --- | --- |
-| `Schema.swift` | `song/schema.ts` | `Song`, `Track`, `Fx`, `ChordSlot`, `Op`, `Intent`, `SongCommand`, `MelodyTake`, `TakeSummary`, `IntentRequest`, `IntentResponse` and the enums (`Role`, `Instrument`, `Pattern`, `Rate`, `Action`). Their JSON matches the web app's field for field, so saved songs and Claude's structured output decode unchanged. Decoding checks what zod checks (see below). |
+| `Schema.swift` | `song/schema.ts` | `Song`, `Track`, `Fx`, `ChordSlot`, `Op`, `Intent`, `SongCommand`, `MelodyTake`, `TakeSummary`, `IntentRequest`, `IntentResponse` and the enums (`Role`, `Instrument`, `Pattern`, `Rate`, `Action`). Their JSON matches the web app's field for field, so saved songs and Claude's structured output decode unchanged. Decoding checks what zod checks (see below), through two property wrappers on the synthesized Codable: `@Nullable` (the key must be there, null is fine, nil encodes as null: zod's `.nullable()`) and `@WholeNumber` (an `Int` read from any JSON number with no fraction and \|x\| ≤ 2^53−1: zod's `.int()`), with `@NullableWholeNumber` for an `Int?` that is both. |
 | `Model.swift` | `song/model.ts` | `Song.empty()`, `song.loopBars`, `track.sungLyrics(takes:)`, `styles` and `style(named:)` |
-| `Theory.swift` | `song/theory.ts` | `parseChord`, `parseKey`, `keyName`, `chordNotes`, `voiceChord`, `chordMover(from:to:)`, `spellPitchClass`, `midiName`, `midiToHz`, `hzToMidi` |
+| `Theory.swift` | `song/theory.ts` | `Key`, whose `mode` is a `Mode` enum (its raw value is the web app's word, so the JSON is the same), with `Mode.scale`; `parseChord`, `parseKey`, `keyName`, `chordNotes`, `voiceChord`, `chordMover(from:to:)`, `spellPitchClass`, `midiName`, `midiToHz`, `hzToMidi` |
 | `Ops.swift` | `song/ops.ts` | `applyOps(song, ops, takes:)` → `ApplyResult` (song, record request, warnings); `Track(role, id:)` (makeTrack) and `track.with { … }`; `attachTake`, `toggleMuted`, `togglePlaying`, `findTrack`, `uniqueId` |
-| `Patterns.swift` | `song/patterns.ts` | `Arrangement(song:takes:)`, whose `events(for:at:)` gives a track's `StepEvent`s (notes and drum hits) for one 16th step, and `chord(at:)`. The free functions `eventsAt` and `chordAt` do the same in one call. Build an `Arrangement` once per song change: it voices every chord up front. |
+| `Patterns.swift` | `song/patterns.ts` | `Arrangement(song:takes:)`, whose `events(for:at:)` gives a track's `StepEvent`s (notes and drum hits) for one 16th step, and `chord(at:)`. The free functions `eventsAt` and `chordAt` do the same in one call. Build an `Arrangement` once per song change: it voices every chord up front, and works out each of the song's tracks once (its compiled rhythm, its take and how far that take moves, its humanize salt) instead of on every step. A track that isn't in the song, or differs from the song's copy, still plays right: its part is worked out on the spot. |
 | `LocalParser.swift` | `intent/localParser.ts` | `parseLocally(transcript, song:, context:)` → `Intent`, the offline rules; `extractProgression`, `parseSongCommand` |
 | `Describe.swift` | `ui/describe.ts` | `describeOp(op, before:, after:)` → `JSONValue`, for the JSON panel |
 | `JSONValue.swift` | (none) | `JSONValue`: JSON whose objects keep their key order, as JavaScript's do. `.text` prints it and `JSONValue(parsing:)` reads it. JSONEncoder and JSONSerialization don't keep key order. |
@@ -67,6 +67,19 @@ node scripts/core-golden.ts
 
 Files only change when the TypeScript's output does: the random cases use fixed seeds. Apple silicon matters
 because of `Math.sin` (next section).
+
+To check that the TypeScript still produces the committed goldens (that a change to it was meant to change
+nothing, say), run this from the repository root. It regenerates the goldens and fails if any differ from what's
+committed, or if a golden file appears that isn't committed:
+
+```bash
+npm run golden:check
+```
+
+Both commands need **Node 22 or 23**, which reproduce the committed goldens exactly, and the script refuses
+to run on any other version. Node 24.7 rounds 30 of theory.json's `midiToHz` values differently in the last
+bit, which would look like a change that isn't one (the Swift tests compare those values with a tolerance and
+pass either way). With nvm, `nvm use 22` first. `npm run typecheck` covers `scripts/` too.
 
 ### Floating point
 

@@ -52,7 +52,7 @@ const busy = ops.applyOps(
     schema.makeOp({ action: "add_track", track: ops.makeTrack("drums") }),
     schema.makeOp({ action: "play" }),
   ],
-  [],
+  { takes: [] },
 ).song;
 const take = {
   id: "take1",

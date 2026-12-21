@@ -192,21 +192,27 @@ struct PatternsGoldenTests {
         let songs = songs
         let cases = g.at("playback").array
         #expect(cases.count > 300)
-        var arrangements: [String: Arrangement] = [:]
         for c in cases {
             let name = c.at("song").string
             let song = songs[name]!
             let track: Track = c.at("track").decoded()
-            let arrangement = arrangements[name] ?? Arrangement(song: song, takes: takes)
-            arrangements[name] = arrangement
+            // The track plays in its song, as in the app, so the arrangement works it out up front.
+            var withTrack = song
+            withTrack.tracks = [track]
+            let arrangement = Arrangement(song: withTrack, takes: takes)
             let events = steps(song).compactMap { step -> JSONValue? in
                 let events = arrangement.events(for: track, at: step)
                 return events.isEmpty ? nil : .array([.number(Double(step)), json(events)])
             }
             expectSame(.array(events), c.at("events"), "\(track.id) (\(track.pattern.rawValue)) on \(name)")
-            // The free function the web app calls says the same.
-            let some = steps(song).prefix(20)
-            #expect(some.allSatisfy { eventsAt(track, song: song, absStep: $0, takes: takes) == arrangement.events(for: track, at: $0) })
+            // A track from outside the song (it has none, so that's certain), worked out step by step, plays the
+            // same at every step. The free function the web app calls is that path in one call; it builds an
+            // Arrangement each time, so two steps are enough to show it's wired up.
+            var bare = song
+            bare.tracks = []
+            let outside = Arrangement(song: bare, takes: takes)
+            #expect(steps(song).allSatisfy { outside.events(for: track, at: $0) == arrangement.events(for: track, at: $0) })
+            #expect(steps(song).prefix(2).allSatisfy { eventsAt(track, song: song, absStep: $0, takes: takes) == arrangement.events(for: track, at: $0) })
         }
     }
 
@@ -328,7 +334,7 @@ struct ValidationGoldenTests {
     let g = Golden.validation
 
     private func decode(_ schema: String, _ input: JSONValue) -> JSONValue? {
-        func attempt<T: Codable>(_ type: T.Type) -> JSONValue? { (try? input.decode(T.self)).map(json) }
+        func attempt<T: Codable>(_ type: T.Type) -> JSONValue? { (try? input.decode(T.self)).map(orderedJSON) }
         switch schema {
         case "Fx": return attempt(Fx.self)
         case "ChordSlot": return attempt(ChordSlot.self)
@@ -357,7 +363,7 @@ struct ValidationGoldenTests {
             let decoded = decode(schema, input)
             let label = "\(schema) \(input.text.prefix(400))"
             #expect((decoded != nil) == c.at("ok").bool, "\(label): zod says ok=\(c.at("ok").bool)")
-            if let decoded, c.at("ok").bool { expectSame(decoded, c.at("output"), label) }
+            if let decoded, c.at("ok").bool { expectSame(decoded, c.at("output"), ordered: true, label) }
         }
     }
 
@@ -368,7 +374,7 @@ struct ValidationGoldenTests {
             let kept = SongLibrary(store: store).list()
             let label = input.text.prefix(400)
             #expect(kept.count == (c.at("kept").bool ? 1 : 0), "\(label)")
-            if let first = kept.first { expectSame(json(first), c.at("output"), String(label)) }
+            if let first = kept.first { expectSame(orderedJSON(first), c.at("output"), ordered: true, String(label)) }
         }
     }
 }
