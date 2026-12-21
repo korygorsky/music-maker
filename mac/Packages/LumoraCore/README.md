@@ -1,0 +1,115 @@
+# LumoraCore
+
+Layer 1 of the native Mac app (see `mac/NATIVE-PLAN.md`): the song, the music theory, the patterns, the offline
+rules and the saved songs, ported from the web app's TypeScript. It uses Foundation only, targets macOS 27 and
+Swift 6, and is tested with Swift Testing.
+
+```bash
+cd mac/Packages/LumoraCore && swift test
+```
+
+## What's in it
+
+| File | Ported from | What it gives you |
+| --- | --- | --- |
+| `Schema.swift` | `song/schema.ts` | `Song`, `Track`, `Fx`, `ChordSlot`, `Op`, `Intent`, `SongCommand`, `MelodyTake`, `TakeSummary`, `IntentRequest`, `IntentResponse` and the enums (`Role`, `Instrument`, `Pattern`, `Rate`, `Action`). Their JSON matches the web app's field for field, so saved songs and Claude's structured output decode unchanged. Decoding checks what zod checks (see below). |
+| `Model.swift` | `song/model.ts` | `Song.empty()`, `song.loopBars`, `track.sungLyrics(takes:)`, `styles` and `style(named:)` |
+| `Theory.swift` | `song/theory.ts` | `parseChord`, `parseKey`, `keyName`, `chordNotes`, `voiceChord`, `chordMover(from:to:)`, `spellPitchClass`, `midiName`, `midiToHz`, `hzToMidi` |
+| `Ops.swift` | `song/ops.ts` | `applyOps(song, ops, takes:)` → `ApplyResult` (song, record request, warnings); `Track(role, id:)` (makeTrack) and `track.with { … }`; `attachTake`, `toggleMuted`, `togglePlaying`, `findTrack`, `uniqueId` |
+| `Patterns.swift` | `song/patterns.ts` | `Arrangement(song:takes:)`, whose `events(for:at:)` gives a track's `StepEvent`s (notes and drum hits) for one 16th step, and `chord(at:)`. The free functions `eventsAt` and `chordAt` do the same in one call. Build an `Arrangement` once per song change: it voices every chord up front. |
+| `LocalParser.swift` | `intent/localParser.ts` | `parseLocally(transcript, song:, context:)` → `Intent`, the offline rules; `extractProgression`, `parseSongCommand` |
+| `Describe.swift` | `ui/describe.ts` | `describeOp(op, before:, after:)` → `JSONValue`, for the JSON panel |
+| `JSONValue.swift` | (none) | `JSONValue`: JSON whose objects keep their key order, as JavaScript's do. `.text` prints it and `JSONValue(parsing:)` reads it. JSONEncoder and JSONSerialization don't keep key order. |
+| `TapTempo.swift` | `input/tapTempo.ts` | `TapTempo`, a value type: `tap(at: ms)`, `reset()` |
+| `Library.swift` | `app/library.ts` | `SongLibrary(store:)`; the `KeyValueStore` protocol with `JSONFileStore` (one JSON file per key in Application Support: `JSONFileStore.applicationSupport()`) and `MemoryStore` for tests; `importWebSongs(json)` to bring over the web app's songs |
+| `Session.swift` | `app/session.ts` | `@MainActor Session`: the song, the takes and the conversation; `subscribe` to hear every change |
+| `SongDocument.swift` | `app/songDocument.ts` | `@MainActor SongDocument`: which kept song is open, its name, autosave 400 ms after an edit. Takes a `Scheduler` (`MainActorScheduler` by default) and a clock, so tests drive time by hand. |
+| `JSMath.swift`, `JSText.swift` | (none) | JavaScript's `Math.sin`, string and regex behaviour, so the port computes exactly what the web app computes. That includes `toLowerCase`, whose final sigma Swift's `lowercased()` gets wrong. |
+
+The saved-song keys are the web app's (`music-maker.songs`, `music-maker.open`), stored as
+`music-maker.songs.json` and `music-maker.open.json`. A web app's localStorage value for `music-maker.songs`
+can be passed to `importWebSongs` as is.
+
+## Parity with the web app
+
+The bar is that LumoraCore computes what the TypeScript computes. `scripts/core-golden.ts` runs the web app's
+own code over a broad set of cases and writes the results as JSON into `Tests/LumoraCoreTests/Golden/`. The
+golden tests (`GoldenTests.swift`) run the same cases through Swift and compare the JSON exactly. The cases cover:
+
+- **theory**: 843 chord symbols, 152 key spellings, key changes between 18 keys for 42 chords, voice
+  leading at 14 registers, names and frequencies
+- **ops**: 411 op lists applied to four songs with and without takes, with how each op is described; the
+  helpers; makeTrack
+- **patterns**: 401 tracks covering every role and pattern (plus rates, octaves, rhythm overrides and sung takes on every part that
+  can play one), with the events at every step of two loops, far into the song and before it
+- **parser**: 400 sentences (every string quoted in `localParser.test.ts`, the video's session, the spike's
+  voice commands and more), each said in five song contexts; eight conversations replayed sentence by sentence
+- **validation**: 1,028 cases: every schema fed its sample and mutations of it (missing, null, wrong-type,
+  out-of-range and over-long fields), checked against what zod accepts and outputs; stored songs read back
+- **misc**: tap tempo runs, song names
+
+The web app's tests for the Core modules are ported too: `SongTests`, `LocalParserTests`,
+`LibrarySessionTests` (library, session, tap tempo, describe) and `SongDocumentTests`. The tests for
+`microphone.ts`, `pitch.ts` and `speech.ts` belong to the Input layer.
+
+### Regenerating the goldens
+
+When the TypeScript changes on purpose, regenerate the goldens from the repository root, **on Apple silicon**,
+and commit them with the change:
+
+```bash
+npm ci
+```
+
+```bash
+node scripts/core-golden.ts
+```
+
+Files only change when the TypeScript's output does: the random cases use fixed seeds. Apple silicon matters
+because of `Math.sin` (next section).
+
+### Floating point
+
+- **`Math.sin`**: the humanize and arpeggio "random" values come from `sin`. V8 doesn't use the system's
+  `sin`. It uses its own port of fdlibm, which clang compiles with fused multiply-adds on arm64. Darwin's
+  `sin` differs from it in the last bit on about 3.5% of inputs, enough to change a velocity in the goldens.
+  `JSMath.sin` is that fdlibm port with the same fused multiply-adds, and it matched node on all 1.78 million
+  inputs tried. On an Intel Mac, node wouldn't fuse, so goldens made there would differ.
+- **`pow` and `log2`**: `midiToHz` and `hzToMidi` can differ from node's in the last bit, so the goldens
+  compare them to within a millionth of a cent. Nothing downstream depends on those bits.
+
+## Deliberate differences from the web app
+
+- **Whole numbers in takes.** zod accepts any number for a note's `step`, `len` and `midi`, a take's `bars` and
+  `startBar`, and a take summary's `bars` and `notes`. Swift keeps them as `Int` and refuses fractions. The
+  recorder only ever writes whole numbers, so no real take is refused.
+- **Length limits count code points.** zod 4.6's `max()` counts code points, not JavaScript's UTF-16 length
+  (1,001 🎹 pass `max(2000)`). LumoraCore counts the same way. Song names are still cut in UTF-16 units, as
+  `songName` cuts them.
+- **Words for a take** arrive through a `TakeHandle` (from `addTake`) rather than the take object, since Swift
+  takes are values. As in the web app, words that come after another song was loaded are dropped, and so are
+  second words for the same take.
+- **Mac wording.** A full disk reads "The disk is full" (web: "Browser storage is full"), any other write
+  failure "Can't save songs on this Mac" (web: "Can't save in this browser"), and the storage warning ends
+  "songs won't be kept after Lumora quits" (web: "after a reload").
+- **`importWebSongs`** is new: it adds the web app's songs, keeping the Mac's own copy when an id is in both.
+- **Half an emoji.** A song name is cut to 60 UTF-16 units. When the cut falls inside an emoji, JavaScript keeps
+  the lone half, but a Swift `String` can't hold one, so it becomes U+FFFD. The goldens can't see this
+  difference: their reader makes the same replacement.
+
+## TypeScript bugs found while porting (not fixed: the web app's behaviour is unchanged)
+
+The Swift code matches the TypeScript on all of these, unless the entry says otherwise.
+
+- `parseKey("D Minor")` gives D **major**: the mode word is only recognised in lower case
+  (`parseKey("D minor")` is right).
+- `strike()` in `patterns.ts` throws on an empty `steps` string. It can't be reached today, because
+  `sanitizeTrack` turns an empty string into `null`.
+- `word in SCALES` (`theory.ts`) and `isStyle` (`localParser.ts`, `s in STYLES`) use JavaScript's `in`, so
+  names inherited from `Object.prototype` count. `parseKey("C constructor")` returns a key whose mode is
+  "constructor" and which has no scale, and `isStyle("toString")` is true. Swift treats those words as
+  unknown. The goldens have no such inputs.
+- `Session.setLyrics` drops a second lyrics update for the same take, because the take object it holds has
+  been replaced by then. This could matter if speech recognition ever sends a correction.
+- The warning for an op on a missing track prints `no track 'null'` when the op names the track only through
+  `track.id`.
