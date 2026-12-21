@@ -1,0 +1,46 @@
+# The Lumora Mac app: a SwiftUI window around the web app, with native speech.
+# Generate the Xcode project with `xcodegen` (from this folder); the .xcodeproj is not checked in.
+name: Lumora
+options:
+  bundleIdPrefix: ca.gorsky
+  deploymentTarget:
+    macOS: "27.0"
+settings:
+  base:
+    SWIFT_VERSION: "6.0"
+    DEVELOPMENT_TEAM: 2PWADVMHU3
+    CODE_SIGN_STYLE: Manual
+    CODE_SIGN_IDENTITY: Apple Development
+    ENABLE_HARDENED_RUNTIME: YES
+    ENABLE_USER_SCRIPT_SANDBOXING: NO
+targets:
+  Lumora:
+    type: application
+    platform: macOS
+    sources:
+      - path: Lumora
+    info:
+      path: Lumora/Info.plist
+      properties:
+        CFBundleDisplayName: Lumora
+        LSApplicationCategoryType: public.app-category.music
+        NSMicrophoneUsageDescription: Lumora listens for what you ask it to play, and to the melodies you sing.
+        NSSpeechRecognitionUsageDescription: Lumora turns what you say into music on this Mac; your voice isn't sent anywhere.
+    entitlements:
+      path: Lumora/Lumora.entitlements
+      properties:
+        com.apple.security.device.audio-input: true
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: ca.gorsky.lumora
+        GENERATE_INFOPLIST_FILE: NO
+    postBuildScripts:
+      # The built web app (npm run build) goes into the bundle, for running without the dev server.
+      - name: Copy the web app
+        script: |
+          if [ -d "$SRCROOT/../dist" ]; then
+            rsync -a --delete "$SRCROOT/../dist/" "$TARGET_BUILD_DIR/$UNLOCALIZED_RESOURCES_FOLDER_PATH/web/"
+          else
+            echo "warning: no ../dist; run npm run build to bundle the web app"
+          fi
+        basedOnDependencyAnalysis: false
