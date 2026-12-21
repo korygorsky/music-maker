@@ -1,1 +1,107 @@
-print("todo")
+// A silent live check of the pitch tracker: sing into the mic and see the notes it heard. Plays nothing.
+//
+//   swift run lumora-input-check                    listen to the default input for 6 seconds
+//   swift run lumora-input-check --seconds 10 --bpm 100
+//   swift run lumora-input-check --list             the inputs it can open
+//   swift run lumora-input-check --device <id>      listen to one of them
+//   swift run lumora-input-check --file take.wav    read a recording instead of the mic
+import Foundation
+import LumoraCore
+import LumoraInput
+import Synchronization
+
+struct Options {
+    var seconds = 6.0
+    var bpm = 120.0
+    var device = defaultInputID
+    var file: String?
+    var list = false
+
+    init(_ args: [String]) {
+        var it = args.makeIterator()
+        while let arg = it.next() {
+            switch arg {
+            case "--seconds": seconds = Double(it.next() ?? "") ?? seconds
+            case "--bpm": bpm = Double(it.next() ?? "") ?? bpm
+            case "--device": device = it.next() ?? device
+            case "--file": file = it.next()
+            case "--list": list = true
+            default:
+                print("Unknown option \(arg)")
+                exit(2)
+            }
+        }
+    }
+}
+
+/// Collects the frames heard, from the mic's audio thread.
+final class Frames: Sendable {
+    private let state = Mutex<(PitchTracker?, [PitchFrame])>((nil, []))
+
+    func push(_ samples: MicSamples) {
+        state.withLock { s in
+            if s.0 == nil { s.0 = PitchTracker(sampleRate: samples.sampleRate) }
+            s.1 += s.0!.push(samples.samples)
+        }
+    }
+
+    var all: [PitchFrame] { state.withLock { $0.1 } }
+}
+
+func report(_ frames: [PitchFrame], bpm: Double) {
+    var seg = NoteSegmenter()
+    for f in frames { _ = seg.push(f) }
+    seg.flush(at: frames.last?.time ?? 0)
+    let voiced = frames.filter { $0.hz != nil }.count
+    let loudest = frames.map(\.level).max() ?? 0
+    print(String(format: "%d frames, %d with a pitch; loudest %.1f dBFS (singing counts from -48)", frames.count, voiced, 20 * log10(max(loudest, 1e-6))))
+    if seg.notes.isEmpty { return print("No notes heard.") }
+    print("Notes heard:")
+    for n in seg.notes {
+        let cents = Int(((n.midi - n.midi.rounded()) * 100).rounded())
+        print(String(format: "  %6.2fs  %-4@ %+3d cents  %.2fs  level %.3f", n.start, midiName(Int(n.midi.rounded())) as NSString, cents, n.end - n.start, n.level))
+    }
+    let start = seg.notes[0].start
+    let steps = Int(((frames.last!.time - start) / (60 / bpm / 4)).rounded(.up))
+    let melody = quantize(seg.notes, start: start, bpm: bpm, totalSteps: max(1, steps))
+    print("On a 16th grid at \(Int(bpm)) BPM, from the first note:")
+    print("  " + melody.map { "\(midiName($0.midi))@\($0.step)+\($0.len)" }.joined(separator: "  "))
+}
+
+@MainActor
+func main() async {
+    let options = Options(Array(CommandLine.arguments.dropFirst()))
+    if let file = options.file {
+        do {
+            let audio = try AudioFileSamples(contentsOf: URL(fileURLWithPath: file))
+            var tracker = PitchTracker(sampleRate: audio.sampleRate)
+            report(tracker.push(audio.samples), bpm: options.bpm)
+        } catch {
+            print("Can't read \(file): \(error)")
+            exit(1)
+        }
+        return
+    }
+    let mic = Microphone(store: MemoryStore(), driver: SystemMicDriver())
+    let frames = Frames()
+    let listening = mic.listen { frames.push($0) }
+    do {
+        if options.device == defaultInputID { try await mic.open() } else { try await mic.use(options.device) }
+    } catch {
+        print("The mic won't open: \(error)")
+        exit(1)
+    }
+    if case let .open(device, inputs, rate) = mic.status.state {
+        if options.list {
+            for input in inputs { print("\(input.id == device ? "*" : " ") \(input.label)  [--device \(input.id)]") }
+            return
+        }
+        print("Listening to \(inputs.first { $0.id == device }?.label ?? device) at \(Int(rate)) Hz for \(Int(options.seconds)) s. Sing!")
+    }
+    try? await Task.sleep(for: .seconds(options.seconds))
+    listening.cancel()
+    mic.close()
+    report(frames.all, bpm: options.bpm)
+}
+
+await main()
