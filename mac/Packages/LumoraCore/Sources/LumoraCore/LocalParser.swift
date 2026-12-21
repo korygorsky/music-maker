@@ -1,0 +1,551 @@
+// Offline rules for when Claude isn't reachable (src/intent/localParser.ts): keyword rules that cover the
+// common requests (chords, styles, adding and swapping instruments, effects, tempo, recording). Claude handles
+// everything else, and handles these better, but the app should never go deaf because the network did.
+// The regular expressions are the web app's, in JavaScript syntax (see JSRegex).
+
+import Foundation
+
+private let roleWords: [(JSRegex, Role)] = [
+    (JSRegex("\\bbass(?: ?line)?\\b"), .bass),
+    (JSRegex("\\b(piano|keys|rhodes)\\b"), .keys),
+    (JSRegex("\\barp\\w*"), .arp),
+    (JSRegex("\\b(pad|strings?)\\b"), .pad),
+    (JSRegex("\\b(?:drum\\w*|beat|kit)\\b"), .drums), // drums, drumbeat, drumkit, drumline
+    (JSRegex("\\b(tambourine|shaker|cowbell|conga|clap|rimshot|percussion|perc)\\b"), .perc),
+    (JSRegex("\\b(lead|melody|top ?line)\\b"), .lead),
+    (JSRegex("\\b(vocal|vocals|voice|singer)\\b"), .vocal),
+    (JSRegex("\\b(chord|chords|harmony|synth|organ)\\b"), .chords),
+]
+
+/// Grooves asked for by name ("four on the floor", which speech recognition sometimes hears as "flour").
+private let drumWords: [(JSRegex, Pattern)] = [
+    (JSRegex("\\b(four|4) (on|to) the (floor|flour)\\b"), .fourOnFloor),
+    (JSRegex("\\bbreak ?beat"), .breakbeat),
+    (JSRegex("\\bhalf ?time\\b"), .halftime),
+    (JSRegex("\\bhouse (beat|drums|groove)\\b"), .house),
+    (JSRegex("\\bdisco (beat|drums|groove)\\b"), .disco),
+    (JSRegex("\\blive groove\\b"), .liveGroove),
+]
+
+private let numberWords: [(String, String)] = [("one", "1"), ("two", "2"), ("three", "3"), ("four", "4"), ("five", "5"), ("six", "6"), ("eight", "8")]
+private let numberWordPatterns = numberWords.map { (JSRegex("\\b\($0.0)\\b", "i"), $0.1) }
+private let stylePatterns = styles.map { ($0, JSRegex("\\b\($0.name)")) }
+private let percPatterns = Role.perc.instruments.map { ($0, JSRegex("\\b" + JS.replaceFirst($0.rawValue, "_", " "))) }
+
+/// What the rules need to know besides the song.
+public struct LocalContext: Sendable {
+    public var takes: [MelodyTake]
+    public var lastTrackId: String?
+    public var library: LibraryView
+
+    public init(takes: [MelodyTake], lastTrackId: String?, library: LibraryView) {
+        self.takes = takes
+        self.lastTrackId = lastTrackId
+        self.library = library
+    }
+}
+
+/// The tracks being edited, in the order they were first added (a JavaScript Map's order).
+private struct Scratch {
+    var order: [String] = []
+    var byId: [String: Track] = [:]
+
+    var all: [Track] { order.compactMap { byId[$0] } }
+    func byRole(_ role: Role) -> Track? { all.first { $0.role == role } }
+    subscript(id: String) -> Track? { byId[id] }
+
+    mutating func set(_ track: Track) {
+        if byId[track.id] == nil { order.append(track.id) }
+        byId[track.id] = track
+    }
+
+    mutating func delete(_ id: String) {
+        byId[id] = nil
+        order.removeAll { $0 == id }
+    }
+}
+
+/// An insertion-ordered set of track ids, like a JavaScript Set.
+private struct OrderedIds {
+    private(set) var ids: [String] = []
+    mutating func insert(_ id: String) { if !ids.contains(id) { ids.append(id) } }
+    mutating func remove(_ id: String) { ids.removeAll { $0 == id } }
+    func contains(_ id: String) -> Bool { ids.contains(id) }
+}
+
+private let tempoWords = JSRegex("(\\d{2,3})\\s*(bpm|beats per minute)")
+private let fasterWords = JSRegex("\\b(faster|speed (it )?up)\\b")
+private let slowerWords = JSRegex("\\b(slower|slow (it )?down)\\b")
+private let lofiWord = JSRegex("lo-?fi")
+private let hiphopWord = JSRegex("hip[ -]hop")
+private let housePianoWords = JSRegex("\\bhouse?y? (kind of )?piano")
+private let keyInWords = JSRegex("\\b(?:in|key(?: of| to| in)?) ([a-g])( sharp| flat|#|b)? ?(major|minor)\\b")
+private let keyToWords = JSRegex("\\bto ([a-g])( sharp| flat|#|b)? ?(major|minor)\\b")
+private let keyOfWords = JSRegex("\\bkey(?: of| to| in)? ([a-g])( sharp| flat|#|b)?\\b(?! ?(?:major|minor))")
+private let majorWord = JSRegex("\\bmajor\\b")
+private let chordsWord = JSRegex("\\bchords?\\b|\\bharmony\\b")
+private let instrumentSwaps: [(JSRegex, Instrument)] = [
+    (JSRegex("\\borgan\\b"), .organ),
+    (JSRegex("\\bhouse piano|\\bpiano\\b"), .housePiano),
+    (JSRegex("\\belectric piano|rhodes\\b"), .electricPiano),
+    (JSRegex("\\bstrings\\b"), .strings),
+    (JSRegex("\\bbrass|horns?\\b"), .brass),
+    (JSRegex("\\bpluck"), .pluck),
+    (JSRegex("\\bsynth\\b"), .synth),
+]
+private let bassWord = JSRegex("\\bbass")
+private let liveBassWords = JSRegex("\\b(live|funky|groov\\w*|real|played)\\b")
+private let acidWord = JSRegex("\\bacid\\b")
+private let subWord = JSRegex("\\bsub\\b")
+private let slapWord = JSRegex("\\bslap\\b")
+private let pianoWords = JSRegex("\\bpiano|keys|rhodes\\b")
+private let organWord = JSRegex("\\borgan\\b")
+private let electricPianoWords = JSRegex("electric piano|rhodes")
+private let arpWords = JSRegex("\\barp|arpeggi|sparkl")
+private let bellWord = JSRegex("\\bbell")
+private let padWords = JSRegex("\\b(pad|strings)\\b")
+private let stringsWord = JSRegex("strings")
+private let drumsWords = JSRegex("\\bdrums?\\b|\\bbeat\\b|\\bkick\\b")
+private let liveDrumWords = JSRegex("\\blive\\b|\\breal\\b|\\bacoustic\\b")
+private let word808 = JSRegex("808")
+private let word909 = JSRegex("909")
+private let femaleWords = JSRegex("\\b(female|woman|girl|soprano|diva)\\b")
+private let maleWords = JSRegex("\\b(male|man|guy|baritone)\\b")
+private let choirWord = JSRegex("\\bchoir\\b")
+private let lessOrNoOrDry = JSRegex("\\b(less|no|dry)\\b")
+private let lessOrNo = JSRegex("\\b(less|no)\\b")
+private let removeWords = JSRegex("\\b(remove|drop|kill|lose|get rid of|cut|mute)\\b")
+private let stopWords = JSRegex("^\\s*(stop|pause)\\b|\\bstop the (music|track|beat)\\b")
+private let playWords = JSRegex("^\\s*(play|start)\\b|\\bplay it\\b")
+private let apostrophes = JSRegex("[’']")
+
+/// Effects and mix changes, said about one track: what's said, the change, and the reply's word for it.
+private let fxRules: [(JSRegex, @Sendable (inout Track, String) -> Void, String)] = [
+    (JSRegex("\\bleslie|rotary\\b"), { t, _ in t.fx.leslie = 0.75 }, "Leslie"),
+    (JSRegex("\\bphas"), { t, _ in t.fx.phaser = 0.6 }, "phaser"),
+    (JSRegex("\\bchorus\\b"), { t, _ in t.fx.chorus = more(t.fx.chorus) }, "chorus"),
+    (JSRegex("\\b(reverb|space|wet|roomy|hall)\\b"), { t, text in t.fx.reverb = lessOrNoOrDry.test(text) ? 0.05 : more(t.fx.reverb) }, "reverb"),
+    (JSRegex("\\b(delay|echo)\\b"), { t, text in t.fx.delay = lessOrNo.test(text) ? 0 : more(t.fx.delay) }, "delay"),
+    (JSRegex("\\b(distort|dirty|crunch|gritty|overdriv)\\w*"), { t, _ in t.fx.distortion = more(t.fx.distortion) }, "drive"),
+    (JSRegex("\\b(dark|darker|muffled|filter)\\w*"), { t, _ in t.fx.filter = 0.35 }, "filter down"),
+    (JSRegex("\\b(bright|brighter|open it up)\\b"), { t, _ in t.fx.filter = 1 }, "filter open"),
+    (JSRegex("\\b(louder|turn (it )?up|more of)\\b"), { t, _ in t.volume = min(1, t.volume + 0.15) }, "louder"),
+    (JSRegex("\\b(quieter|softer|turn (it )?down|less of)\\b"), { t, _ in t.volume = max(0.05, t.volume - 0.15) }, "quieter"),
+    (JSRegex("\\bswing"), { t, _ in t.swing = 0.5 }, "swing"),
+]
+
+private func more(_ v: Double) -> Double { min(1, max(v + 0.35, 0.5)) }
+
+/// Reads a sentence with the offline rules: the edits it asks for, a reply, and maybe a song command.
+public func parseLocally(_ transcript: String, song: Song, context ctx: LocalContext) -> Intent {
+    // Saving and loading come first and alone: "save this as disco jam" isn't a request for disco.
+    if let command = parseSongCommand(transcript, library: ctx.library) {
+        return Intent(reply: songReply(command), ops: [], songCommand: command)
+    }
+    // A request to sing claims the part it names, so the rules below don't also read "hum a line for the
+    // strings" as asking for strings. The rest of the request ("faster, and let me sing") still applies.
+    let (sing, text) = claimSinging(apostrophes.replace(transcript.lowercased(), with: "'", all: true))
+    var ops: [Op] = []
+    var said: [String] = []
+    // Work on a scratch copy so later rules see tracks added by earlier ones.
+    var tracks = Scratch()
+    for t in song.tracks { tracks.set(t) }
+    var touched = OrderedIds()
+    var added = OrderedIds()
+
+    func add(_ role: Role, id: String? = nil, _ change: (inout Track) -> Void = { _ in }) -> Track {
+        var scratchSong = song
+        scratchSong.tracks = tracks.all
+        var track = Track(role, id: id ?? uniqueId(in: scratchSong, base: role.rawValue))
+        change(&track)
+        tracks.set(track)
+        added.insert(track.id)
+        touched.insert(track.id)
+        return track
+    }
+    func edit(_ id: String, _ change: (inout Track) -> Void) {
+        guard var track = tracks[id] else { return }
+        change(&track)
+        tracks.set(track)
+        touched.insert(id)
+    }
+
+    // --- tempo, key, style ---
+    var newBpm: Double? = tempoWords.exec(text).flatMap { $0[1] }.map { Double($0)! }
+    if newBpm == nil || newBpm == 0, fasterWords.test(text) { newBpm = song.bpm + 6 }
+    if newBpm == nil || newBpm == 0, slowerWords.test(text) { newBpm = song.bpm - 6 }
+
+    // "house piano" is an instrument, not a request to switch the style to house.
+    let styleText = housePianoWords.replace(hiphopWord.replace(lofiWord.replace(text, with: "lofi", all: false), with: "hiphop", all: false), with: "piano", all: true)
+    let style = stylePatterns.first { $0.1.test(styleText) }?.0
+    if let style {
+        ops.append(Op(.setStyle, style: style.name))
+        if newBpm == nil || newBpm == 0, song.style != style.name { newBpm = style.bpm }
+        said.append("\(style.name) it is")
+    }
+    if let bpm = newBpm, bpm != 0 {
+        ops.append(Op(.setTempo, bpm: bpm))
+        said.append("\(JS.numberString(JS.round(bpm))) BPM")
+    }
+
+    // "in E minor", "change the key to E minor", "switch to A minor", "key of G" (keeping the mode it's in).
+    // "C major to A minor to F" is chords, so a bare "to E minor" is a key only when no chords were named.
+    let progression = extractProgression(transcript)
+    let key = keyInWords.exec(text) ?? (progression == nil ? keyToWords.exec(text) : nil) ?? keyOfWords.exec(text)
+    if let key, let letter = key[1] {
+        let mode = key[3] ?? (majorWord.test(song.key.lowercased()) ? "major" : "minor")
+        let name = "\(letter.uppercased())\(accidental(key[2])) \(mode)"
+        ops.append(Op(.setKey, key: name))
+        said.append("now in \(name)")
+    }
+
+    if let progression {
+        ops.append(Op(.setProgression, progression: progression))
+        // The key of the first chord, named the way it was said: "Eb major 7 into..." is in Eb, not D#.
+        if key == nil, let first = parseChord(progression[0].chord) {
+            ops.append(Op(.setKey, key: "\(first.rootName) \(first.intervals.contains(3) ? "minor" : "major")"))
+        }
+        said.append(progression.map(\.chord).joined(separator: " → "))
+    }
+
+    // --- tracks ---
+    let mentioned = roleWords.first { $0.0.test(text) }?.1
+    func fallbackTarget() -> Track? {
+        (ctx.lastTrackId.flatMap { $0.isEmpty ? nil : tracks[$0] }) ?? tracks.byRole(.chords) ?? tracks.byRole(.keys) ?? tracks.all.last
+    }
+
+    if chordsWord.test(text) || progression != nil {
+        if tracks.byRole(.chords) == nil { _ = add(.chords) { $0.pattern = style?.name == "disco" ? .pulse : .sustained } }
+    }
+
+    let swap = instrumentSwaps.first { $0.0.test(text) }?.1
+
+    if bassWord.test(text) {
+        let live = liveBassWords.test(text)
+        let kind: Instrument? = acidWord.test(text) ? .acidBass : subWord.test(text) ? .subBass : slapWord.test(text) ? .slapBass : nil
+        let bass = tracks.byRole(.bass) ?? add(.bass) { $0.pattern = (style?.name ?? song.style) == "disco" ? .discoOctaves : .root }
+        edit(bass.id) { t in
+            if live {
+                t.instrument = .liveBass
+                t.pattern = .live
+                t.humanize = 0.55
+            }
+            if let kind { t.instrument = kind }
+        }
+        said.append(live ? "bass loosened up" : added.contains(bass.id) ? "bass in" : "bass updated")
+    }
+
+    if pianoWords.test(text), !organWord.test(text) {
+        let instrument: Instrument = electricPianoWords.test(text) ? .electricPiano : .housePiano
+        if let keys = tracks.byRole(.keys) {
+            edit(keys.id) { $0.instrument = instrument }
+        } else {
+            _ = add(.keys) {
+                $0.instrument = instrument
+                $0.pattern = .houseStabs
+            }
+        }
+        said.append(instrument == .housePiano ? "house piano" : "electric piano")
+    } else if let swap, !bassWord.test(text) {
+        let target = if let mentioned, mentioned != .chords { tracks.byRole(mentioned) } else { tracks.byRole(.chords) ?? fallbackTarget() }
+        if let target, !target.role.isRhythmic, target.role != .bass {
+            edit(target.id) { $0.instrument = swap }
+            said.append("\(target.id) → \(JS.replaceFirst(swap.rawValue, "_", " "))")
+        } else if target == nil {
+            _ = add(.chords) { $0.instrument = swap }
+        }
+    }
+
+    if arpWords.test(text) {
+        let arp = tracks.byRole(.arp) ?? add(.arp) {
+            $0.instrument = .sparkle
+            $0.octave = 5
+            $0.rate = .sixteenth
+        }
+        if bellWord.test(text) { edit(arp.id) { $0.instrument = .bell } }
+        said.append("arp on top")
+    }
+
+    if padWords.test(text), tracks.byRole(.pad) == nil, swap == nil {
+        _ = add(.pad) { $0.instrument = stringsWord.test(text) ? .strings : .pad }
+    }
+
+    let groove = drumWords.first { $0.0.test(text) }?.1
+    if drumsWords.test(text) || groove != nil {
+        let live = liveDrumWords.test(text)
+        let kit: Instrument? = live ? .kitLive : word808.test(text) ? .kit808 : word909.test(text) ? .kit909 : nil
+        let s = style?.name ?? song.style
+        let pattern = groove ?? LumoraCore.style(named: s)?.drums ?? .fourOnFloor
+        let existing = tracks.byRole(.drums)
+        let drums = existing ?? add(.drums) {
+            $0.instrument = kit ?? (s == "disco" ? .kitDisco : .kit909)
+            $0.pattern = pattern
+        }
+        edit(drums.id) { t in
+            if let kit { t.instrument = kit }
+            if live, groove == nil {
+                t.pattern = .liveGroove
+                t.humanize = 0.45
+            }
+            if let groove { t.pattern = groove }
+        }
+        let grooveName = groove.map { $0.rawValue.replacingOccurrences(of: "_", with: " ") }
+        said.append(grooveName.map { "drums on \($0)" } ?? (live ? "live drums" : existing == nil ? "drums in" : "drums updated"))
+    }
+
+    for (perc, pattern) in percPatterns {
+        guard pattern.test(text) else { continue }
+        if !tracks.all.contains(where: { $0.role == .perc && $0.instrument == perc }) {
+            _ = add(.perc, id: perc.rawValue) {
+                $0.instrument = perc
+                $0.pattern = perc == .tambourine ? .sixteenths : perc == .clap ? .backbeat : .eighths
+            }
+        }
+        said.append("\(perc.rawValue) in")
+    }
+
+    // --- singing ---
+    var record: Op?
+    var sungPart: Track?
+    if vocalWords.test(text) {
+        let register: Instrument = femaleWords.test(text) ? .femaleVocal : maleWords.test(text) ? .maleVocal : choirWord.test(text) ? .choir : .femaleVocal
+        let take = ctx.takes.last
+        let lift = take != nil && register != .maleVocal && averageMidi(take!) < 60 ? 12 : 0
+        let vocal: Track
+        if let existing = tracks.byRole(.vocal) {
+            vocal = existing
+            edit(existing.id) {
+                $0.instrument = register
+                $0.transpose = lift
+            }
+        } else {
+            vocal = add(.vocal) {
+                $0.instrument = register
+                $0.melodyId = take?.id
+                $0.lyrics = nil // nil: sing the take's words
+                $0.transpose = lift
+            }
+        }
+        if let lead = tracks.byRole(.lead), let take, lead.melodyId == take.id { edit(lead.id) { $0.muted = true } }
+        if take == nil { record = Op(.recordMelody, trackId: vocal.id, bars: song.loopBars) }
+        said.append(take != nil ? "\(JS.replaceFirst(register.rawValue, "_", " ")) on your line" : "sing it to me")
+    } else if let sing {
+        // The part that can play what's sung: the one named, or a lead for drums (the rule applyOps uses too).
+        let role = sing.role.takeRole
+        let part = tracks.byRole(role) ?? add(role)
+        sungPart = part
+        record = Op(.recordMelody, trackId: part.id, bars: song.loopBars)
+        if role != sing.role {
+            said.append("\(sing.word ?? sing.role.rawValue) can't play a sung line, so sing it on the \(part.id)")
+        } else {
+            said.append(sing.word.map { "sing the \($0) on the next bar" } ?? "recording on the next bar, sing it")
+        }
+    }
+
+    // --- effects and mix on one track ---
+    // "Let me sing the bass and make it louder": the bass.
+    let fxTarget = mentioned.flatMap { tracks.byRole($0) }
+        ?? sungPart.flatMap { tracks[$0.id] }
+        ?? touched.ids.compactMap { tracks[$0] }.first { $0.role != .perc }
+        ?? fallbackTarget()
+    if let fxTarget {
+        for (pattern, apply, label) in fxRules where pattern.test(text) {
+            edit(fxTarget.id) { apply(&$0, text) }
+            said.append(label)
+        }
+    }
+
+    let removeRole = removeWords.test(text) ? mentioned : nil
+    if let removeRole, let removed = tracks.byRole(removeRole) {
+        tracks.delete(removed.id)
+        touched.remove(removed.id)
+        ops.append(Op(.removeTrack, trackId: removed.id))
+        said.append("\(removed.id) out")
+    }
+
+    if stopWords.test(text) { ops.append(Op(.stop)) }
+    if playWords.test(text) { ops.append(Op(.play)) }
+
+    for id in touched.ids {
+        guard let track = tracks[id] else { continue }
+        ops.append(Op(added.contains(id) ? .addTrack : .updateTrack, track: track))
+    }
+    if let record { ops.append(record) }
+
+    return Intent(reply: said.isEmpty ? "" : JS.capitalize(said.joined(separator: ", ")), ops: ops, songCommand: nil)
+}
+
+// Asking for a singer ("add a female vocal"): a vocal part, not a request to sing a line yourself.
+private let vocalWords = JSRegex("\\b(vocal|vocals|singer)\\b|(?<!own )\\bvoice\\b")
+// "Record" only where it's a command ("record", "hit record", "let me record the bass"), so "like a broken
+// record" or "an old vinyl record" never starts a take.
+private let singWords = JSRegex(
+    "\\b(?:sing(?:ing)?|hum(?:ming)?)\\b|(?:^|[,.]\\s*|\\b(?:and|then|let me|let's|lets|i'll|i will|can i|could i|can you|you can|wanna|gonna|hit|press|start|to|i'm|i am|please|now|ok|okay)\\s+)record(?:ing)?\\b(?! (?:scratch|player|label|store|button))"
+)
+private let stopOrDont = JSRegex("\\b(stop|don't)\\b")
+private let clauseEnd = JSRegex("\\b(?:and|then|but)\\b|,")
+// A part named after these isn't the one sung for: the backing or the opposite.
+private let notSungFor = JSRegex("\\b(?:over|along|with|to|under|against|top|without|instead|than|except|after|before)\\b")
+// Words that name the line itself rather than a part to play it: "a melody", "a harmony", "my own voice".
+private let namesTheLine = JSRegex("^(?:melod(?:y|ies)|harmon(?:y|ies)|chords?|top ?line|lead|voice|vocals?|singer)$")
+
+private struct SingRequest {
+    var role: Role // the part named, as named; drums' lines go to a lead (takeRole)
+    var word: String? // how it was named ("strings"), for the reply
+}
+
+/// "Let me sing the bassline", "I'll hum a line for the strings", "hit record". The singing clause runs from the
+/// verb to the next "and", "then", "but" or comma. Every part named in it is taken out of the text, so the other
+/// rules don't read "for the strings" as asking for strings; the part sung for is the first one named that
+/// isn't the line itself and isn't behind a backing or opposite word. None: the lead.
+private func claimSinging(_ text: String) -> (SingRequest?, String) {
+    guard let verb = singWords.exec(text), !stopOrDont.test(text), !vocalWords.test(text) else { return (nil, text) }
+    let start = verb.end
+    let rest = JS.slice(text, start)
+    let clause = JS.slice(rest, 0, clauseEnd.exec(rest)?.index ?? JS.length(rest))
+    let named = roleWordsIn(clause)
+
+    var target: (role: Role, at: Int, word: String)?
+    for (i, m) in named.enumerated() {
+        let since = i > 0 ? named[i - 1].at + JS.length(named[i - 1].word) : 0
+        if !namesTheLine.test(m.word), !notSungFor.test(JS.slice(clause, since, m.at)) {
+            target = m
+            break
+        }
+    }
+    var stripped = rest
+    for m in named.reversed() { stripped = JS.slice(stripped, 0, m.at) + JS.slice(stripped, m.at + JS.length(m.word)) }
+    let sing = target.map { SingRequest(role: $0.role, word: $0.word) } ?? SingRequest(role: .lead, word: nil)
+    return (sing, JS.slice(text, 0, start) + stripped)
+}
+
+/// The role words in a stretch of text, in the order they're said.
+private func roleWordsIn(_ text: String) -> [(role: Role, at: Int, word: String)] {
+    var found: [(role: Role, at: Int, word: String)] = []
+    for (re, role) in roleWords {
+        for m in re.matchAll(text) {
+            let word = m.text
+            if !found.contains(where: { m.index < $0.at + JS.length($0.word) && $0.at < m.index + JS.length(word) }) {
+                found.append((role, m.index, word))
+            }
+        }
+    }
+    return stableSorted(found) { Double($0.at) }
+}
+
+private let chordTalk = JSRegex("\\b(chord|progression|into|then|minor|major|maj|min|seventh|bars?)\\b|[A-G][#b]?m?(aj)?[79]\\b", "i")
+private let chordName = JSRegex(
+    "(^|[\\s,.;:])([A-G])(\\s*(?:sharp|flat|#|b(?![a-z])))?\\s*(major|minor|maj|min|m(?![a-z]))?\\s*(seventh|seven|7|ninth|nine|9|sixth|6|sus\\s*[24]|diminished|dim|augmented|aug|add\\s*9)?(?![a-z])"
+)
+private let articleBefore = JSRegex("(into|then|to|,)\\s*$")
+private let articleAfter = JSRegex("^\\s*(,|into|then|for|\\d+ bars?)", "i")
+private let barsAfter = JSRegex("^\\s*,?\\s*(?:for\\s+)?(\\d)\\s*bars?", "i")
+private let chordWord = JSRegex("\\bchord\\b", "i")
+private let seventhWords = JSRegex("^(seventh|seven|7)$")
+private let ninthWords = JSRegex("^(ninth|nine|9)$")
+private let sixthWords = JSRegex("^(sixth|6)$")
+private let susWord = JSRegex("^sus")
+private let dimWord = JSRegex("^dim")
+private let augWord = JSRegex("^aug")
+private let addWord = JSRegex("^add")
+private let spaces = JSRegex("\\s+")
+
+/// "D minor 7, 2 bars, into F major 7, into G" -> Dm7 x2, Fmaj7, G. Nil when the sentence isn't about chords.
+public func extractProgression(_ transcript: String) -> [ChordSlot]? {
+    var text = " \(transcript) "
+    for (pattern, digit) in numberWordPatterns { text = pattern.replace(text, with: digit, all: true) }
+    guard chordTalk.test(text) else { return nil }
+
+    var slots: [ChordSlot] = []
+    for m in chordName.matchAll(text) {
+        let letter = m[2]!
+        let acc = m[3]
+        let quality = m[4]
+        let ext = m[5]
+        let after = JS.slice(text, m.end, m.end + 18)
+        let before = JS.slice(text, max(0, m.index - 8), m.index + JS.length(m[1] ?? "")).lowercased()
+        // "A" is usually the article: only a chord with a quality, or right after "into"/"then"/a comma.
+        if letter == "A", quality == nil, ext == nil, acc == nil, !articleBefore.test(before), !articleAfter.test(after) { continue }
+        let q = (quality ?? "").lowercased()
+        let e = spaces.replace((ext ?? "").lowercased(), with: "", all: true)
+        let minor = q == "minor" || q == "min" || q == "m"
+        let major = q == "major" || q == "maj"
+        var suffix = minor ? "m" : ""
+        if seventhWords.test(e) { suffix = minor ? "m7" : major ? "maj7" : "7" }
+        else if ninthWords.test(e) { suffix = minor ? "m9" : major ? "maj9" : "9" }
+        else if sixthWords.test(e) { suffix = minor ? "m6" : "6" }
+        else if susWord.test(e) { suffix = e }
+        else if dimWord.test(e) { suffix = "dim" }
+        else if augWord.test(e) { suffix = "aug" }
+        else if addWord.test(e) { suffix = minor ? "madd9" : "add9" }
+        let bars = barsAfter.exec(after).flatMap { $0[1] }.flatMap { Int($0) }
+        slots.append(ChordSlot(chord: "\(letter)\(accidental(acc))\(suffix)", bars: bars ?? 1))
+    }
+    return slots.count >= 2 || (slots.count == 1 && chordWord.test(text)) ? slots : nil
+}
+
+private let sharpWords = JSRegex("sharp|#")
+
+private func accidental(_ acc: String?) -> String {
+    guard let acc, !acc.isEmpty else { return "" }
+    return sharpWords.test(acc) ? "#" : "b"
+}
+
+private func averageMidi(_ take: MelodyTake) -> Double {
+    take.notes.isEmpty ? 60 : Double(take.notes.reduce(0) { $0 + $1.midi }) / Double(take.notes.count)
+}
+
+private func songReply(_ command: SongCommand) -> String {
+    switch command.action {
+    case .new: "New song"
+    case .load: "Opening “\(command.name ?? "null")”"
+    case .save: command.name.map { "Saved as “\($0)”" } ?? "Saved"
+    }
+}
+
+// Only whole requests count, said from the start: "open up the filter" or "start over with the drums" must
+// never switch songs mid-performance.
+private let newSong = JSRegex("^(?:(?:ok(?:ay)?|let's|can we|please),? )*(?:(?:start )?a new song|new song|start (?:over|fresh|from scratch)|clear everything|blank slate)(?: please)?$", "i")
+private let save = JSRegex("^(?:(?:ok(?:ay)?|please),? )*save(?: (?:this|it|the song|this song))?(?: (?:as|called|under) (.+))?$", "i")
+// No "open up": that's the filter idiom ("open up the bass").
+private let load = JSRegex("^(?:(?:ok(?:ay)?|please|let's),? )*(?:load|open(?! up\\b)|go back to)(?: the)?(?: song)? (.+?)( song| one)?$", "i")
+// Words that don't tell names apart. "song" and "one" aren't here: "Bass song" is not just "the bass".
+private let filler: Set<String> = ["the", "a", "an", "my", "that", "this", "it", "on", "of", "to", "and"]
+private let trailingPunctuation = JSRegex("[.!?]+$")
+private let quotes = JSRegex("^[\"“']|[\"”']$")
+private let calledOrNamed = JSRegex("^(called|named) ", "i")
+private let nameSeparators = JSRegex("[^a-z0-9]+")
+
+/// "save this as Sunset Disco", "save it", "load disco jam", "open the lofi one", "new song", "start over".
+public func parseSongCommand(_ transcript: String, library: LibraryView) -> SongCommand? {
+    let text = trailingPunctuation.replace(apostrophes.replace(JS.trim(transcript), with: "'", all: true), with: "", all: false)
+    if newSong.test(text) { return SongCommand(.new) }
+    if let m = save.exec(text) {
+        let name = cleanName(m[1] ?? "")
+        return SongCommand(.save, name: name.isEmpty ? nil : name)
+    }
+    // "the lofi one" / "the disco song" say it's a song, so part of its name is enough; otherwise the whole name.
+    guard let m = load.exec(text), let said = m[1] else { return nil }
+    return matchingName(cleanName(said), library.saved, partial: m[2] != nil).map { SongCommand(.load, name: $0) }
+}
+
+private func cleanName(_ raw: String) -> String {
+    songName(calledOrNamed.replace(quotes.replace(raw, with: "", all: true), with: "", all: false)) ?? ""
+}
+
+/// The kept name that was meant, newest first: one with the same meaningful words as what was said, or, when
+/// `partial` ("the lofi one"), one containing them all ("Lofi sketch"). "Open the bass" finds "Bass" only.
+private func matchingName(_ said: String, _ names: [String], partial: Bool) -> String? {
+    func words(_ s: String) -> [String] {
+        var out: [String] = []
+        for w in nameSeparators.replace(s.lowercased(), with: " ", all: true).split(separator: " ").map(String.init)
+        where !w.isEmpty && !filler.contains(w) && !out.contains(w) { out.append(w) }
+        return out
+    }
+    let want = words(said)
+    guard !want.isEmpty else { return nil }
+    return names.first { name in
+        let have = words(name)
+        return want.allSatisfy(have.contains) && (partial || have.count == want.count)
+    }
+}
