@@ -334,7 +334,7 @@ struct ValidationGoldenTests {
     let g = Golden.validation
 
     private func decode(_ schema: String, _ input: JSONValue) -> JSONValue? {
-        func attempt<T: Codable>(_ type: T.Type) -> JSONValue? { (try? input.decode(T.self)).map(json) }
+        func attempt<T: Codable>(_ type: T.Type) -> JSONValue? { (try? input.decode(T.self)).map(orderedJSON) }
         switch schema {
         case "Fx": return attempt(Fx.self)
         case "ChordSlot": return attempt(ChordSlot.self)
@@ -363,7 +363,7 @@ struct ValidationGoldenTests {
             let decoded = decode(schema, input)
             let label = "\(schema) \(input.text.prefix(400))"
             #expect((decoded != nil) == c.at("ok").bool, "\(label): zod says ok=\(c.at("ok").bool)")
-            if let decoded, c.at("ok").bool { expectSame(decoded, c.at("output"), label) }
+            if let decoded, c.at("ok").bool { expectSame(decoded, c.at("output"), ordered: true, label) }
         }
     }
 
@@ -374,7 +374,7 @@ struct ValidationGoldenTests {
             let kept = SongLibrary(store: store).list()
             let label = input.text.prefix(400)
             #expect(kept.count == (c.at("kept").bool ? 1 : 0), "\(label)")
-            if let first = kept.first { expectSame(json(first), c.at("output"), String(label)) }
+            if let first = kept.first { expectSame(orderedJSON(first), c.at("output"), ordered: true, String(label)) }
         }
     }
 }

@@ -4,7 +4,9 @@
 // is an error, while a nullable field must be present (null is fine). Unknown fields are ignored, as zod
 // strips them. Encoding writes every field, nulls included. Property wrappers carry those rules into the
 // synthesized Codable (@Nullable, @WholeNumber and @NullableWholeNumber, near the end of this file); only the
-// types with checks of their own (lengths, counts, an empty transcript) decode by hand.
+// types with checks of their own (lengths, counts, an empty transcript) decode by hand. Synthesized encoding
+// writes keys in the order of the CodingKeys cases, so those follow zod's field order: LumoraIntent sends songs
+// to Claude in that order, as the web app's JSON.stringify does, and the validation goldens check it.
 
 import Foundation
 
@@ -186,8 +188,9 @@ public struct Track: Codable, Equatable, Hashable, Sendable {
     }
 
     enum CodingKeys: String, CodingKey {
-        case id, role, instrument, pattern, steps, octave, transpose, volume, muted, rate, humanize, swing, fx, lyrics
+        case id, role, instrument, pattern, steps, octave, transpose, volume, muted, rate, humanize, swing, fx
         case melodyId = "melody_id"
+        case lyrics
     }
 
     /// Whether the track plays a sung take rather than its own pattern.
@@ -280,8 +283,9 @@ public struct Op: Codable, Equatable, Sendable {
     }
 
     enum CodingKeys: String, CodingKey {
-        case action, bpm, key, style, progression, track, bars
+        case action, bpm, key, style, progression, track
         case trackId = "track_id"
+        case bars
     }
 }
 
