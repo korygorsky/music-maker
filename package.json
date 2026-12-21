@@ -7,7 +7,8 @@
     "build": "vite build",
     "start": "vite build && vite preview --port 5173",
     "test": "vitest run",
-    "typecheck": "tsc -p ."
+    "typecheck": "tsc -p .",
+    "golden:check": "node scripts/core-golden.ts && git diff --exit-code -- mac/Packages/LumoraCore/Tests/LumoraCoreTests/Golden"
   },
   "type": "module",
   "dependencies": {

@@ -68,6 +68,19 @@ node scripts/core-golden.ts
 Files only change when the TypeScript's output does: the random cases use fixed seeds. Apple silicon matters
 because of `Math.sin` (next section).
 
+To check that the TypeScript still produces the committed goldens (that a change to it was meant to change
+nothing, say), run this from the repository root. It regenerates the goldens and fails if any differ from what's
+committed:
+
+```bash
+npm run golden:check
+```
+
+Use **Node 22 or 23** for both commands: they reproduce the committed goldens exactly. Node 24.7 rounds 30 of
+theory.json's `midiToHz` values differently in the last bit, so `golden:check` fails there even though nothing
+changed (the Swift tests compare those values with a tolerance and pass either way). `npm run typecheck`
+covers `scripts/` too.
+
 ### Floating point
 
 - **`Math.sin`**: the humanize and arpeggio "random" values come from `sin`. V8 doesn't use the system's
