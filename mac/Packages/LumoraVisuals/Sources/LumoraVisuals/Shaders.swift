@@ -1,0 +1,193 @@
+// The tunnel's Metal shaders, compiled when the renderer starts (a few milliseconds, once). They live in a Swift
+// string rather than a .metal file so the package builds the same way under `swift build` and inside the app's
+// Xcode project, with no metallib to bundle.
+enum Shaders {
+    static let source = #"""
+    #include <metal_stdlib>
+    using namespace metal;
+
+    // Mirrors ShaderTypes.swift.
+    struct FrameUniforms { float4x4 viewProjection; float4 params; float4 viewport; };
+    struct RingInstance { float4x4 model; float4 color; float4 radii; };
+    struct SolidInstance { float4x4 model; float4 color; };
+    struct SparkInstance { float4 position; };
+
+    constant uint RING_SEGMENTS = 160;
+    constant float BLOOM_GAIN = 1.8;
+
+    // ---- Background: the pink-violet cloud the tunnel flies through (tunnel.ts's background shader). ----------
+
+    struct FullscreenOut {
+        float4 position [[position]];
+        float2 uv; // 0 at the bottom left, as in GLSL
+    };
+
+    vertex FullscreenOut fullscreenVertex(uint vid [[vertex_id]]) {
+        float2 p = float2((vid << 1) & 2, vid & 2);
+        FullscreenOut out;
+        out.position = float4(p * 2.0 - 1.0, 0.0, 1.0);
+        out.uv = p;
+        return out;
+    }
+
+    static float hash(float2 p) { return fract(precise::sin(dot(p, float2(127.1, 311.7))) * 43758.5453); }
+
+    static float noise(float2 p) {
+        float2 i = floor(p), f = fract(p);
+        f = f * f * (3.0 - 2.0 * f);
+        return mix(mix(hash(i), hash(i + float2(1, 0)), f.x), mix(hash(i + float2(0, 1)), hash(i + float2(1, 1)), f.x), f.y);
+    }
+
+    fragment float4 backgroundFragment(FullscreenOut in [[stage_in]], constant FrameUniforms &u [[buffer(0)]]) {
+        float t = u.params.x, energy = u.params.y, kick = u.params.z, aspect = u.params.w;
+        float2 p = (in.uv - float2(0.5, 0.56)) * float2(aspect, 1.0);
+        float r = length(p);
+        float clouds = noise(p * 2.5 + float2(t * 0.05, -t * 0.03)) * 0.6 + noise(p * 6.0 - t * 0.08) * 0.4;
+        float3 hot = float3(1.0, 0.22, 0.48);
+        float3 magenta = float3(0.82, 0.14, 0.74);
+        float3 violet = float3(0.33, 0.09, 0.66);
+        float shift = 0.5 + 0.5 * sin(t * 0.07) + energy * 0.3;
+        float3 col = mix(mix(hot, magenta, saturate(shift)), violet, smoothstep(0.1, 1.1, r + clouds * 0.25));
+        col += float3(1.0, 0.8, 0.95) * (0.16 + kick * 0.2) * exp(-r * 8.0);
+        col *= 0.42 + 0.3 * clouds + energy * 0.2;
+        return float4(col, 1.0);
+    }
+
+    // ---- The lane: a glowing strip on the floor, bright near the camera. -----------------------------------------
+
+    struct LaneOut {
+        float4 position [[position]];
+        float2 uv; // x across the lane, y from near (0) to far (1)
+    };
+
+    vertex LaneOut laneVertex(uint vid [[vertex_id]], constant FrameUniforms &u [[buffer(0)]]) {
+        float2 corner = float2(vid & 1, vid >> 1);
+        // A 6 × 140 plane on the floor centered at z = -68 (tunnel.ts), so z runs from 2 down to -138.
+        float3 world = float3((corner.x - 0.5) * 6.0, -1.55, 2.0 - corner.y * 140.0);
+        LaneOut out;
+        out.position = u.viewProjection * float4(world, 1.0);
+        out.uv = corner;
+        return out;
+    }
+
+    fragment float4 laneFragment(LaneOut in [[stage_in]]) {
+        float across = abs(in.uv.x - 0.5) * 2.0;
+        float body = smoothstep(1.0, 0.55, across);
+        float edge = smoothstep(0.08, 0.0, abs(across - 0.92)) * 0.8;
+        float center = smoothstep(0.05, 0.0, across) * 0.5;
+        float fade = pow(1.0 - in.uv.y, 2.2) * smoothstep(0.0, 0.04, in.uv.y);
+        float alpha = (body * 0.22 + edge * 0.7 + center * 0.35) * fade;
+        return float4(float3(1.0, 0.93, 0.97) * alpha, 0.0); // additive
+    }
+
+    // ---- Rings, the halo, and the drifting dots: flat annuli. -------------------------------------------------------
+
+    struct ColorOut {
+        float4 position [[position]];
+        float4 color;
+    };
+
+    vertex ColorOut ringVertex(uint vid [[vertex_id]], uint iid [[instance_id]],
+                               const device RingInstance *rings [[buffer(1)]],
+                               constant FrameUniforms &u [[buffer(0)]]) {
+        RingInstance ring = rings[iid];
+        float angle = float(vid >> 1) / float(RING_SEGMENTS) * 2.0 * M_PI_F;
+        float radius = (vid & 1) ? ring.radii.y : ring.radii.x;
+        float4 local = float4(cos(angle) * radius, sin(angle) * radius, 0.0, 1.0);
+        ColorOut out;
+        out.position = u.viewProjection * (ring.model * local);
+        out.color = ring.color;
+        return out;
+    }
+
+    fragment float4 colorFragment(ColorOut in [[stage_in]]) { return in.color; }
+
+    // ---- Boxes: note blocks and the drifting staircases. ------------------------------------------------------------
+
+    constant float3 CUBE[8] = {
+        float3(-0.5, -0.5, -0.5), float3(0.5, -0.5, -0.5), float3(0.5, 0.5, -0.5), float3(-0.5, 0.5, -0.5),
+        float3(-0.5, -0.5, 0.5), float3(0.5, -0.5, 0.5), float3(0.5, 0.5, 0.5), float3(-0.5, 0.5, 0.5),
+    };
+    constant ushort CUBE_INDEX[36] = {
+        4, 5, 6, 4, 6, 7,  1, 0, 3, 1, 3, 2,  5, 1, 2, 5, 2, 6,
+        0, 4, 7, 0, 7, 3,  3, 7, 6, 3, 6, 2,  0, 1, 5, 0, 5, 4,
+    };
+
+    vertex ColorOut solidVertex(uint vid [[vertex_id]], uint iid [[instance_id]],
+                                const device SolidInstance *solids [[buffer(1)]],
+                                constant FrameUniforms &u [[buffer(0)]]) {
+        SolidInstance solid = solids[iid];
+        ColorOut out;
+        out.position = u.viewProjection * (solid.model * float4(CUBE[CUBE_INDEX[vid]], 1.0));
+        out.color = solid.color;
+        return out;
+    }
+
+    // ---- Sparks: square points sized by distance, like three.js PointsMaterial. --------------------------------
+
+    struct SparkOut {
+        float4 position [[position]];
+        float size [[point_size]];
+    };
+
+    vertex SparkOut sparkVertex(uint vid [[vertex_id]],
+                                const device SparkInstance *sparks [[buffer(1)]],
+                                constant FrameUniforms &u [[buffer(0)]]) {
+        SparkInstance spark = sparks[vid];
+        SparkOut out;
+        out.position = u.viewProjection * float4(spark.position.xyz, 1.0);
+        out.size = max(1.0, spark.position.w * (u.viewport.y * 0.5) / max(out.position.w, 0.001));
+        return out;
+    }
+
+    fragment float4 sparkFragment() {
+        return float4(float3(1.0, 0.905, 0.965) * 0.8, 0.0); // 0xfff4fb at 0.8, additive
+    }
+
+    // ---- Bloom: UnrealBloomPass (three r187), ported. ----------------------------------------------------------
+    // A luminosity high pass at half size, then five mips, each a separable Gaussian of the one above it, with
+    // kernels growing from 6 to 22 texels. The composite adds them all back over the scene.
+
+    constexpr sampler linearClamp(filter::linear, address::clamp_to_edge);
+
+    static float2 texUV(FullscreenOut in) { return float2(in.uv.x, 1.0 - in.uv.y); }
+
+    fragment float4 bloomHighPass(FullscreenOut in [[stage_in]], texture2d<float> scene [[texture(0)]],
+                                  constant float &threshold [[buffer(0)]]) {
+        float3 c = scene.sample(linearClamp, texUV(in)).rgb;
+        float luminance = dot(c, float3(0.2126729, 0.7151522, 0.0721750)); // three.js luminance()
+        return float4(c * smoothstep(threshold, threshold + 0.01, luminance), 1.0);
+    }
+
+    struct BlurParams {
+        float4 setup;     // xy: one texel of the destination along the blur direction; z: center weight; w: pairs
+        float4 pairs[12]; // x: offset in texels, y: weight (two Gaussian taps merged into one bilinear fetch)
+    };
+
+    fragment float4 bloomBlur(FullscreenOut in [[stage_in]], texture2d<float> source [[texture(0)]],
+                              constant BlurParams &p [[buffer(0)]]) {
+        float2 uv = texUV(in);
+        float3 sum = source.sample(linearClamp, uv).rgb * p.setup.z;
+        int pairs = int(p.setup.w);
+        for (int i = 0; i < pairs; i++) {
+            float2 offset = p.setup.xy * p.pairs[i].x;
+            sum += (source.sample(linearClamp, uv + offset).rgb + source.sample(linearClamp, uv - offset).rgb) * p.pairs[i].y;
+        }
+        return float4(sum, 1.0);
+    }
+
+    // ---- Composite: the scene, scaled to the window, plus its bloom. The sRGB target encodes the result. -------
+
+    fragment float4 compositeFragment(FullscreenOut in [[stage_in]], texture2d<float> scene [[texture(0)]],
+                                      texture2d<float> mip0 [[texture(1)]], texture2d<float> mip1 [[texture(2)]],
+                                      texture2d<float> mip2 [[texture(3)]], texture2d<float> mip3 [[texture(4)]],
+                                      texture2d<float> mip4 [[texture(5)]], constant FrameUniforms &u [[buffer(0)]]) {
+        float2 uv = texUV(in);
+        float3 bloom = mip0.sample(linearClamp, uv).rgb + mip1.sample(linearClamp, uv).rgb
+            + mip2.sample(linearClamp, uv).rgb + mip3.sample(linearClamp, uv).rgb + mip4.sample(linearClamp, uv).rgb;
+        // three adds 3 × strength × each mip's factor; at radius 0.5 every factor is 0.6.
+        float3 c = scene.sample(linearClamp, uv).rgb + bloom * u.viewport.z * BLOOM_GAIN;
+        return float4(saturate(c), 1.0);
+    }
+    """#
+}

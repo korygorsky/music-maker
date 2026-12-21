@@ -1,0 +1,132 @@
+# LumoraVisuals
+
+Layer 5 of [`mac/NATIVE-PLAN.md`](../../NATIVE-PLAN.md): the pink tunnel from `src/visuals/tunnel.ts` (Three.js with
+UnrealBloom), rebuilt in Metal. Swift 6, macOS 27.
+
+It flies down a glowing pink tunnel. Rings rush past and pulse on the kick, every played note launches a block down
+the lane in its part's color, snares and claps throw sparks, the colors shift with the music's energy, and it all
+blooms.
+
+## Using it
+
+```swift
+import LumoraVisuals
+
+let input = TunnelInput()
+
+// In SwiftUI:
+TunnelView(input: input).ignoresSafeArea()
+
+// From the audio engine, on any thread:
+input.setTempo(122)
+input.setEnergy(0.4) // 0–1, how loud the music is right now
+input.play(PlayedNote(role: .chords, sound: .pitched([57, 60, 64]), velocity: 0.8, duration: 0.3, time: hostTime))
+input.play(PlayedNote(role: .drums, sound: .hit(.kick), velocity: 1, duration: 0.1, time: hostTime))
+```
+
+The inputs are this package's own small types (`PlayedNote`, `Role`, `DrumHit`), mirroring `src/song/schema.ts` and
+`src/song/patterns.ts`. Once LumoraCore and LumoraAudio land, the app maps their played-note feed onto these.
+
+`time` is host-clock seconds (`CACurrentMediaTime()`; `AVAudioTime.seconds(forHostTime:)` converts an audio
+timestamp). The engine can post notes early, as it schedules about 100 ms ahead: the tunnel holds each one until
+the frame that reaches the screen when it sounds. A note more than 250 ms late is dropped, not drawn, so notes
+queued while the window was hidden don't all launch at once when it comes back.
+
+## How it's built
+
+| File | What it does |
+|---|---|
+| `Inputs.swift` | The public input types. |
+| `TunnelInput.swift` | The thread-safe inbox (a `Mutex`). Posting never waits on drawing. |
+| `NoteMapping.swift` | A played note → a kick, sparks, or blocks: position by pitch, color by role, size by duration. Pure. |
+| `TunnelSimulation.swift` | Rings, blocks, sparks and drifters, stepped on the CPU. No Metal. |
+| `FrameTiming.swift` | The frame clock, frame-rate-independent easing, when notes are released, the scene's render size. |
+| `TunnelRenderer.swift`, `Shaders.swift` | Metal: the scene in 4× MSAA HDR, bloom, composite to an sRGB drawable. |
+| `BloomKernel.swift` | UnrealBloomPass's mip sizes and Gaussian kernels. |
+| `TunnelView.swift` | `TunnelView` (SwiftUI) over `TunnelMTKView` (the `MTKView`). |
+| `TunnelOffscreen.swift` | The tunnel without a window, stepped at a fixed rate, for captures and tests. |
+
+**Rendering.** One pass draws the background cloud, the boxes (instanced), the lane, the rings (instanced annuli)
+and the sparks (points) into a 4× multisampled `rgba16Float` target. The multisample color and depth are
+`memoryless`, so they live only in tile memory and are resolved, never stored. Bloom is a port of three r187's
+UnrealBloomPass: a luminance high pass at half size, five mips of separable Gaussians (kernels 6–22 texels), and a
+composite that adds them back at 3 × strength × 0.6. Colors follow three's pipeline: hex colors decode from sRGB to
+linear, everything is lit in linear, and the drawable's `bgra8Unorm_srgb` format encodes the result.
+
+**Big windows.** The scene renders at no more than a 4K frame's worth of pixels and is scaled up in the composite;
+the tunnel is soft and bloomed, so a 6K window doesn't need 20 million shaded pixels a frame.
+
+**The main thread.** `MTKView` draws on the main thread. Each frame steps the simulation and encodes about a dozen
+small passes: around 0.2 ms. It keeps three frames of buffers; if the GPU still holds all three, it skips the frame
+instead of waiting.
+
+**Pausing.** The view stops its display link whenever its window isn't visible (minimized, hidden, or fully covered,
+from `NSWindow.occlusionState`), and restarts its clock on the way back so nothing jumps.
+
+**Frame rate.** Every effect scales with real elapsed time. tunnel.ts shrank far blocks and eased the energy by a fixed
+fraction per frame, which assumed 60 Hz; here the same curves come out at 60, 120 or 144 Hz.
+
+### Measured on this Mac (M1 Max, 2026-12-20)
+
+`TunnelDemo --stats --fill` on an LG 4K display at 2× (a 6016 × 3260 drawable, 60 Hz):
+
+| | |
+|---|---|
+| Frame rate | 60.0 fps, no skipped frames |
+| GPU per frame | 5.5 ms (of the 16.7 ms budget) |
+| Main thread per frame | 0.2 ms stepping and encoding, 0.05 ms waiting for a drawable |
+| Process CPU | about 5% of one core (including the demo's loop feeder and SwiftUI) |
+| Minimized | 0.2% of a core: no frames drawn; resumes at 60 fps when restored |
+
+One early run, while the machine's load average was over 200 (other builds), showed about 8 ms per frame on the
+main thread; it didn't come back in later runs.
+
+## Differences from tunnel.ts
+
+- **No camera roll.** tunnel.ts set `camera.rotation.z` and then called `lookAt`, which overwrote it, so the web
+  tunnel never rolled. This one doesn't either.
+- **Frame-rate independent** easing (above).
+- **Seeded randomness** for sparks and drifters, so captures and tests repeat exactly. The live view seeds from the
+  clock.
+- **4× MSAA.** The web version's `antialias: true` did nothing once EffectComposer drew into its own targets.
+- Chords show their two *lowest* notes; the notes are sorted first instead of trusting the order they came in.
+
+## The demo, and captures for review
+
+`TunnelDemo` plays a synthetic 16-bar disco loop at 122 bpm into the tunnel (kick on every beat, claps on 2 and 4,
+offbeat hats, chord stabs, octave bass, a sixteenth-note arp from bar 5, a lead from bar 9), posting each step
+100 ms early from a background queue, as the audio engine will.
+
+```bash
+cd mac/Packages/LumoraVisuals
+swift run -c release TunnelDemo                       # a window; stats in the corner
+swift run -c release TunnelDemo --stats --fill        # fill the screen; print stats and CPU use each second
+swift run -c release TunnelDemo --stats --pause-test  # minimize from 8 s to 14 s; drawing stops
+swift run -c release TunnelDemo --capture captures --size 1920x1080 --stills 2.5,9.84,16.5 --clip 10
+```
+
+`--capture` renders offscreen at a fixed 60 fps of simulated time and needs no window: PNG stills at the given
+seconds, and with `--clip`, an H.264 `tunnel.mp4`. The same options always give the same frames. `captures/` is
+git-ignored.
+
+The demo opens its window with AppKit, not a SwiftUI `WindowGroup`: launched from a terminal behind another app,
+SwiftUI never created the window (the launch bug the shell spike found). `--fill` also floats the window, since a
+terminal-launched app can't take focus and a covered window rightly stays paused.
+
+## Tests
+
+```bash
+swift test
+```
+
+The tests cover the note-to-instance mapping against tunnel.ts's numbers (positions, colors, sizes, speeds, which hits
+do what), the simulation (block lifetimes, ring wrapping, kick decay, determinism), the frame timing (clock, capped
+steps, restart after a pause, easing at 30–144 Hz, note release and staleness, the input's capacity), the scene's
+render size, and the bloom kernels. Two smoke tests compile the shaders and render real frames on the GPU.
+
+## Left for later
+
+- Wire into `mac/project.yml` and the app at the end of the layer, as the plan says.
+- Map LumoraAudio's played-note feed and an energy meter onto `TunnelInput` once they exist.
+- The demo's clip writer uses `AVAssetWriterInputPixelBufferAdaptor`, deprecated in macOS 27 in favour of
+  `AVAssetWriter.inputPixelBufferReceiver(for:pixelBufferAttributes:)` (six warnings, demo only).
