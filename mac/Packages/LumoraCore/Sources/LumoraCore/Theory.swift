@@ -94,25 +94,51 @@ public func parseChord(_ symbol: String) -> Chord? {
     return Chord(symbol: s, root: root, rootName: rootName, quality: quality.suffix, intervals: quality.intervals, bass: bass, slash: m[3] != nil)
 }
 
-/// How far each mode's tonic sits above the major key that shares its notes.
-private let modeOffset: [String: Int] = ["major": 0, "minor": 9, "dorian": 2, "phrygian": 4, "lydian": 5, "mixolydian": 7]
 private let flatMajors: Set<Int> = [5, 10, 3, 8, 1, 6] // F Bb Eb Ab Db Gb
 
-public let scales: [String: [Int]] = [
-    "major": [0, 2, 4, 5, 7, 9, 11],
-    "minor": [0, 2, 3, 5, 7, 8, 10],
-    "dorian": [0, 2, 3, 5, 7, 9, 10],
-    "mixolydian": [0, 2, 4, 5, 7, 9, 10],
-    "phrygian": [0, 1, 3, 5, 7, 8, 10],
-    "lydian": [0, 2, 4, 6, 7, 9, 11],
-]
+/// A key's mode. Its raw value is the word the web app writes ("minor"), so a `Key`'s JSON is unchanged.
+public enum Mode: String, Codable, CaseIterable, Sendable {
+    case major, minor, dorian, mixolydian, phrygian, lydian
+
+    /// The scale, in semitones above the tonic.
+    public var scale: [Int] {
+        switch self {
+        case .major: [0, 2, 4, 5, 7, 9, 11]
+        case .minor: [0, 2, 3, 5, 7, 8, 10]
+        case .dorian: [0, 2, 3, 5, 7, 9, 10]
+        case .mixolydian: [0, 2, 4, 5, 7, 9, 10]
+        case .phrygian: [0, 1, 3, 5, 7, 8, 10]
+        case .lydian: [0, 2, 4, 6, 7, 9, 11]
+        }
+    }
+
+    /// How far the tonic sits above the major key that shares its notes.
+    var offsetFromRelativeMajor: Int {
+        switch self {
+        case .major: 0
+        case .minor: 9
+        case .dorian: 2
+        case .phrygian: 4
+        case .lydian: 5
+        case .mixolydian: 7
+        }
+    }
+}
 
 public struct Key: Codable, Equatable, Hashable, Sendable {
     public var tonic: Int
-    public var mode: String
+    public var mode: Mode
+    /// The mode's scale, kept on the key because the web app's Key carries it (and so does its JSON).
     public var scale: [Int]
     /// Spell notes with flats or sharps: as the tonic was written ("Eb", "F#"), else by the key signature.
     public var flats: Bool
+
+    public init(tonic: Int, mode: Mode, flats: Bool) {
+        self.tonic = tonic
+        self.mode = mode
+        self.scale = mode.scale
+        self.flats = flats
+    }
 }
 
 private let keyPattern = JSRegex("^\\s*([A-Ga-g][#b♯♭]?)\\s*(m(?![a-z])|[a-z]+)?")
@@ -121,13 +147,13 @@ private let keyPattern = JSRegex("^\\s*([A-Ga-g][#b♯♭]?)\\s*(m(?![a-z])|[a-z
 /// only, so "D Minor" is D major, as in the web app.
 public func parseKey(_ text: String) -> Key {
     guard let m = keyPattern.exec(text), let tonicName = m[1], let tonic = parsePitchClass(tonicName) else {
-        return Key(tonic: 0, mode: "minor", scale: scales["minor"]!, flats: true)
+        return Key(tonic: 0, mode: .minor, flats: true)
     }
     let word = JS.lowercase(m[2] ?? "major")
-    let mode = word == "m" || word == "min" ? "minor" : word == "maj" ? "major" : scales[word] != nil ? word : "major"
+    let mode: Mode = word == "m" || word == "min" ? .minor : word == "maj" ? .major : Mode(rawValue: word) ?? .major
     let acc = JS.replaceFirst(JS.replaceFirst(JS.slice(tonicName, 1), "♯", "#"), "♭", "b")
-    let flats = acc == "b" || (acc.isEmpty && flatMajors.contains(mod(tonic - (modeOffset[mode] ?? 0), 12)))
-    return Key(tonic: tonic, mode: mode, scale: scales[mode]!, flats: flats)
+    let flats = acc == "b" || (acc.isEmpty && flatMajors.contains(mod(tonic - mode.offsetFromRelativeMajor, 12)))
+    return Key(tonic: tonic, mode: mode, flats: flats)
 }
 
 /// Chord pitch classes as MIDI notes in root position, starting at the given octave.
@@ -195,7 +221,7 @@ public func spellPitchClass(_ pc: Int, in key: Key) -> String {
 }
 
 /// A key's name, spelled as it was written: "F# major" stays F#, "eb minor" becomes "Eb minor".
-public func keyName(_ key: Key) -> String { "\(spellPitchClass(key.tonic, in: key)) \(key.mode)" }
+public func keyName(_ key: Key) -> String { "\(spellPitchClass(key.tonic, in: key)) \(key.mode.rawValue)" }
 
 private func notes(of key: Key) -> Set<Int> { Set(key.scale.map { mod(key.tonic + $0, 12) }) }
 
@@ -205,7 +231,7 @@ private enum KeyChange { case sameNotes, modeChange, transpose }
 /// chords; major to minor or back gives the key's own chords the new key's quality; anything else transposes.
 private func keyChange(from: Key, to: Key) -> KeyChange {
     if notes(of: from) == notes(of: to) { return .sameNotes }
-    let majorMinor = [from.mode, to.mode].allSatisfy { $0 == "major" || $0 == "minor" }
+    let majorMinor = [from.mode, to.mode].allSatisfy { $0 == .major || $0 == .minor }
     return from.mode != to.mode && majorMinor ? .modeChange : .transpose
 }
 
@@ -233,7 +259,7 @@ public func chordMover(from: Key, to: Key) -> (String) -> String {
         let plain = sameAs[chord.quality] ?? chord.quality
         let seventh = chord.intervals.count > 3
         let degree = change == .modeChange ? (from.scale.firstIndex(of: mod(chord.root - from.tonic, 12)) ?? -1) : -1
-        let majorFive = to.mode == "minor" && degree == 4 && (plain == "" || plain == "7")
+        let majorFive = to.mode == .minor && degree == 4 && (plain == "" || plain == "7")
         let belongs = degree >= 0 && !majorFive && diatonicSuffix(from, degree: degree, seventh: seventh) == plain
         // A chord that doesn't move stays exactly as written (G/B, C major to C minor).
         if !belongs, mod(shift, 12) == 0 { return chord.symbol }
