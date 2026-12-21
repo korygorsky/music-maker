@@ -12,7 +12,7 @@ cd mac/Packages/LumoraCore && swift test
 
 | File | Ported from | What it gives you |
 | --- | --- | --- |
-| `Schema.swift` | `song/schema.ts` | `Song`, `Track`, `Fx`, `ChordSlot`, `Op`, `Intent`, `SongCommand`, `MelodyTake`, `TakeSummary`, `IntentRequest`, `IntentResponse` and the enums (`Role`, `Instrument`, `Pattern`, `Rate`, `Action`). Their JSON matches the web app's field for field, so saved songs and Claude's structured output decode unchanged. Decoding checks what zod checks (see below), through two property wrappers on the synthesized Codable: `@Nullable` (the key must be there, null is fine, nil encodes as null: zod's `.nullable()`) and `@WholeNumber` (an `Int` read from any JSON number with no fraction and \|x\| ≤ 2^53−1: zod's `.int()`; on an `Int?` it is nullable too). |
+| `Schema.swift` | `song/schema.ts` | `Song`, `Track`, `Fx`, `ChordSlot`, `Op`, `Intent`, `SongCommand`, `MelodyTake`, `TakeSummary`, `IntentRequest`, `IntentResponse` and the enums (`Role`, `Instrument`, `Pattern`, `Rate`, `Action`). Their JSON matches the web app's field for field, so saved songs and Claude's structured output decode unchanged. Decoding checks what zod checks (see below), through two property wrappers on the synthesized Codable: `@Nullable` (the key must be there, null is fine, nil encodes as null: zod's `.nullable()`) and `@WholeNumber` (an `Int` read from any JSON number with no fraction and \|x\| ≤ 2^53−1: zod's `.int()`), with `@NullableWholeNumber` for an `Int?` that is both. |
 | `Model.swift` | `song/model.ts` | `Song.empty()`, `song.loopBars`, `track.sungLyrics(takes:)`, `styles` and `style(named:)` |
 | `Theory.swift` | `song/theory.ts` | `Key`, whose `mode` is a `Mode` enum (its raw value is the web app's word, so the JSON is the same), with `Mode.scale`; `parseChord`, `parseKey`, `keyName`, `chordNotes`, `voiceChord`, `chordMover(from:to:)`, `spellPitchClass`, `midiName`, `midiToHz`, `hzToMidi` |
 | `Ops.swift` | `song/ops.ts` | `applyOps(song, ops, takes:)` → `ApplyResult` (song, record request, warnings); `Track(role, id:)` (makeTrack) and `track.with { … }`; `attachTake`, `toggleMuted`, `togglePlaying`, `findTrack`, `uniqueId` |
@@ -70,16 +70,16 @@ because of `Math.sin` (next section).
 
 To check that the TypeScript still produces the committed goldens (that a change to it was meant to change
 nothing, say), run this from the repository root. It regenerates the goldens and fails if any differ from what's
-committed:
+committed, or if a golden file appears that isn't committed:
 
 ```bash
 npm run golden:check
 ```
 
-Use **Node 22 or 23** for both commands: they reproduce the committed goldens exactly. Node 24.7 rounds 30 of
-theory.json's `midiToHz` values differently in the last bit, so `golden:check` fails there even though nothing
-changed (the Swift tests compare those values with a tolerance and pass either way). `npm run typecheck`
-covers `scripts/` too.
+Both commands need **Node 22 or 23**, which reproduce the committed goldens exactly, and the script refuses
+to run on any other version. Node 24.7 rounds 30 of theory.json's `midiToHz` values differently in the last
+bit, which would look like a change that isn't one (the Swift tests compare those values with a tolerance and
+pass either way). With nvm, `nvm use 22` first. `npm run typecheck` covers `scripts/` too.
 
 ### Floating point
 

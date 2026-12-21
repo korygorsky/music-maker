@@ -105,6 +105,14 @@ private func bassRhythm(_ pattern: Pattern) -> String {
     }
 }
 
+/// One drum's line in a pattern: the hit, and the line's characters, one per 16th step.
+private typealias DrumLine = (hit: DrumHit, steps: [UInt8])
+
+/// A drum pattern's lines, ready to read step by step.
+private func drumLines(_ pattern: Pattern) -> [DrumLine] {
+    drumPattern(pattern).map { ($0, Array($1.utf8)) }
+}
+
 /// Each drum pattern's lines, in the order the web app lists them (the order hits come out in).
 private func drumPattern(_ pattern: Pattern) -> [(DrumHit, String)] {
     switch pattern {
@@ -124,6 +132,8 @@ private let liveFill: [(DrumHit, String)] = [
     (.kick, "x...x...x......."), (.snare, "....x.......xxx."), (.tomHigh, "............x..."),
     (.tomMid, ".............x.."), (.tomLow, "..............xx"), (.chh, "xoooxoooxooo...."),
 ]
+
+private let liveFillLines: [DrumLine] = liveFill.map { ($0, Array($1.utf8)) }
 
 private func percRhythm(_ pattern: Pattern) -> String {
     switch pattern {
@@ -186,36 +196,45 @@ public struct Arrangement: Sendable {
     }
 
     /// What a track needs worked out before it plays, done once per track instead of on every step, as the
-    /// web app memoizes it: the rhythm compiled, the take it plays and how far that take moves, and the salt
-    /// that keeps two tracks' humanizing apart.
+    /// web app memoizes it: what it plays (below) and the salt that keeps two tracks' humanizing apart.
     private struct Part: Sendable {
         let track: Track
-        /// Harmony and bass: the rhythm (the track's own steps, else its pattern's), compiled. Empty otherwise.
-        let rhythm: [RhythmStep]
-        /// Percussion: the rhythm's characters. Empty otherwise.
-        let percSteps: [UInt8]
-        /// A track playing a take: the take, and the semitones it moves (transpose plus registerShift).
-        let take: (take: MelodyTake, shift: Int)?
+        let play: Play
         /// stringHash(track.id), so two tracks don't drift in lockstep.
         let salt: Int
 
         init(_ track: Track, takes: [String: MelodyTake], middleNotes: [String: Int]) {
             self.track = track
-            let family = track.role.family
-            rhythm = switch family {
-            case .harmony: compileRhythm(Array((track.steps ?? chordRhythm(track.pattern)).utf8))
-            case .bass: compileRhythm(Array((track.steps ?? bassRhythm(track.pattern)).utf8))
-            case .arp, .melody, .drums, .perc: []
-            }
-            percSteps = family == .perc ? Array((track.steps ?? percRhythm(track.pattern)).utf8) : []
-            take = track.melodyId.flatMap { id in
-                takes[id].map { take in
-                    let shift = middleNotes[id].map { registerShift(track, middle: $0) } ?? 0
-                    return (take, track.transpose + shift)
-                }
-            }
             salt = stringHash(track.id)
+            if track.playsTake {
+                // A take with no notes, or no bars (which never lines up with a step), plays nothing.
+                guard let id = track.melodyId, let take = takes[id], let middle = middleNotes[id], take.bars != 0 else {
+                    play = .silent
+                    return
+                }
+                play = .take(take, shift: track.transpose + registerShift(track, middle: middle))
+                return
+            }
+            play = switch track.role.family {
+            case .harmony: .chords(compileRhythm(Array((track.steps ?? chordRhythm(track.pattern)).utf8)))
+            case .bass: .bass(compileRhythm(Array((track.steps ?? bassRhythm(track.pattern)).utf8)))
+            case .arp: .arp
+            case .melody: .silent // lead and vocal always play a take (above)
+            case .drums: .drums(drumLines(track.pattern), fills: track.pattern == .liveGroove)
+            case .perc: .perc(Array((track.steps ?? percRhythm(track.pattern)).utf8))
+            }
         }
+    }
+
+    /// What a part plays, decided once: its kind, with the rhythm or take that kind needs.
+    private enum Play: Sendable {
+        case take(MelodyTake, shift: Int) // the take, and the semitones it moves: transpose plus registerShift
+        case chords([RhythmStep]) // the track's own steps, else its pattern's, compiled
+        case bass([RhythmStep])
+        case arp
+        case drums([DrumLine], fills: Bool) // fills: the live drummer's fill on the loop's last bar
+        case perc([UInt8]) // the rhythm's characters
+        case silent
     }
 
     /// The track made ready to play: the one worked out up front when it's the song's own, else a new one.
@@ -258,22 +277,20 @@ public struct Arrangement: Sendable {
     }
 
     private func rawEvents(_ part: Part, _ absStep: Int, _ step: Int) -> [StepEvent] {
-        let track = part.track
-        if track.playsTake { return melodyEvents(part, absStep) }
-        switch track.role.family {
-        case .harmony: return chordEvents(part, absStep, step)
-        case .bass: return bassEvents(part, absStep, step)
-        case .arp: return arpEvents(track, absStep, step)
-        case .melody: return [] // lead and vocal always play a take (above)
-        case .drums: return drumEvents(track, absStep, step)
-        case .perc: return percEvents(part, absStep)
+        switch part.play {
+        case .take(let take, let shift): melodyEvents(take, shift, absStep)
+        case .chords(let rhythm): chordEvents(part.track, rhythm, absStep, step)
+        case .bass(let rhythm): bassEvents(part.track, rhythm, absStep, step)
+        case .arp: arpEvents(part.track, absStep, step)
+        case .drums(let lines, let fills): drumEvents(lines, fills: fills, absStep, step)
+        case .perc(let rhythm): percEvents(rhythm, absStep)
+        case .silent: []
         }
     }
 
-    private func chordEvents(_ part: Part, _ absStep: Int, _ step: Int) -> [StepEvent] {
-        let track = part.track
+    private func chordEvents(_ track: Track, _ rhythm: [RhythmStep], _ absStep: Int, _ step: Int) -> [StepEvent] {
         guard let at = chord(at: absStep) else { return [] }
-        guard let note = strike(part.rhythm, absStep, at, step) else { return [] }
+        guard let note = strike(rhythm, absStep, at, step) else { return [] }
         let voiced = voicing(slotIndex: at.slotIndex, center: center(track))
         let sustained = (track.steps ?? "").isEmpty && track.pattern == .sustained
         // A sustained chord rings for its whole slot, except on a pad, which re-swells every bar.
@@ -282,10 +299,9 @@ public struct Arrangement: Sendable {
         return [.note(NoteEvent(midis: voiced, len: len, velocity: note.hit.velocity, offset: 0))]
     }
 
-    private func bassEvents(_ part: Part, _ absStep: Int, _ step: Int) -> [StepEvent] {
-        let track = part.track
+    private func bassEvents(_ track: Track, _ rhythm: [RhythmStep], _ absStep: Int, _ step: Int) -> [StepEvent] {
         guard let at = chord(at: absStep) else { return [] }
-        guard let note = strike(part.rhythm, absStep, at, step) else { return [] }
+        guard let note = strike(rhythm, absStep, at, step) else { return [] }
         let hit = note.hit
         let root = bassRoot(at.chord.bass, octave: track.octave)
         let lastBarOfSlot = at.barInSlot == at.slot.bars - 1
@@ -353,22 +369,20 @@ public struct Arrangement: Sendable {
         }
     }
 
-    private func melodyEvents(_ part: Part, _ absStep: Int) -> [StepEvent] {
-        guard let (take, shift) = part.take, !take.notes.isEmpty else { return [] }
+    private func melodyEvents(_ take: MelodyTake, _ shift: Int, _ absStep: Int) -> [StepEvent] {
         let loop = take.bars * stepsPerBar
-        guard loop != 0 else { return [] } // a zero-bar take never lines up with a step
         let pos = mod(absStep - take.startBar * stepsPerBar, loop)
         return take.notes.enumerated().compactMap { index, n in
             n.step == pos ? .note(NoteEvent(midis: [n.midi + shift], len: Double(n.len), velocity: n.velocity, offset: 0, index: index)) : nil
         }
     }
 
-    private func drumEvents(_ track: Track, _ absStep: Int, _ step: Int) -> [StepEvent] {
+    private func drumEvents(_ lines: [DrumLine], fills: Bool, _ absStep: Int, _ step: Int) -> [StepEvent] {
         let lastBar = mod(absStep, loopSteps) / stepsPerBar == loopBars - 1
-        let fill = track.pattern == .liveGroove && lastBar && loopBars >= 2
+        let fill = fills && lastBar && loopBars >= 2
         var out: [HitEvent] = []
-        for (hit, line) in fill ? liveFill : drumPattern(track.pattern) {
-            let ch = Array(line.utf8)[step]
+        for (hit, line) in fill ? liveFillLines : lines {
+            let ch = line[step]
             if isHit(ch) { out.append(HitEvent(hit: hit, velocity: velocities[ch] ?? 0.7, offset: 0)) }
         }
         // An open hat chokes the closed hat on the same step.
@@ -376,8 +390,7 @@ public struct Arrangement: Sendable {
         return out.map(StepEvent.hit)
     }
 
-    private func percEvents(_ part: Part, _ absStep: Int) -> [StepEvent] {
-        let rhythm = part.percSteps
+    private func percEvents(_ rhythm: [UInt8], _ absStep: Int) -> [StepEvent] {
         guard !rhythm.isEmpty else { return [] }
         let ch = rhythm[mod(absStep, rhythm.count)]
         return isHit(ch) ? [.hit(HitEvent(hit: .perc, velocity: velocities[ch] ?? 0.7, offset: 0))] : []

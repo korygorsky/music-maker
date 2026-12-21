@@ -2,9 +2,9 @@
 // field for field, so saved songs and Claude's structured output decode unchanged. Decoding checks what zod
 // checks: a missing field, a wrong type, a name outside an enum or a fraction where a whole number belongs
 // is an error, while a nullable field must be present (null is fine). Unknown fields are ignored, as zod
-// strips them. Encoding writes every field, nulls included. Two property wrappers carry those rules into the
-// synthesized Codable (@Nullable and @WholeNumber, at the end of this file); only the types with checks of
-// their own (lengths, counts, an empty transcript) decode by hand.
+// strips them. Encoding writes every field, nulls included. Property wrappers carry those rules into the
+// synthesized Codable (@Nullable, @WholeNumber and @NullableWholeNumber, near the end of this file); only the
+// types with checks of their own (lengths, counts, an empty transcript) decode by hand.
 
 import Foundation
 
@@ -144,7 +144,6 @@ public struct Fx: Codable, Equatable, Hashable, Sendable {
             ("chorus", \.chorus), ("distortion", \.distortion), ("filter", \.filter),
         ]
     }
-
 }
 
 public struct Track: Codable, Equatable, Hashable, Sendable {
@@ -205,7 +204,6 @@ public struct ChordSlot: Codable, Equatable, Hashable, Sendable {
         self.chord = chord
         self.bars = bars
     }
-
 }
 
 public struct Song: Codable, Equatable, Hashable, Sendable {
@@ -267,7 +265,7 @@ public struct Op: Codable, Equatable, Sendable {
     @Nullable public var progression: [ChordSlot]? // set_progression: the whole loop
     @Nullable public var track: Track? // add_track / update_track: the complete track after the change
     @Nullable public var trackId: String? // remove_track; record_melody: the part that gets the take
-    @WholeNumber public var bars: Int? // record_melody: bars to record (default: the loop)
+    @NullableWholeNumber public var bars: Int? // record_melody: bars to record (default: the loop)
 
     /// makeOp: every field not given is nil.
     public init(_ action: Action, bpm: Double? = nil, key: String? = nil, style: String? = nil, progression: [ChordSlot]? = nil, track: Track? = nil, trackId: String? = nil, bars: Int? = nil) {
@@ -285,7 +283,6 @@ public struct Op: Codable, Equatable, Sendable {
         case action, bpm, key, style, progression, track, bars
         case trackId = "track_id"
     }
-
 }
 
 /// Saving, opening and starting songs: not edits to the song, so not ops.
@@ -299,7 +296,6 @@ public struct SongCommand: Codable, Equatable, Sendable {
         self.action = action
         self.name = name
     }
-
 }
 
 /// What a sentence meant: a few words for the screen, the edits, and maybe a song command.
@@ -318,7 +314,6 @@ public struct Intent: Codable, Equatable, Sendable {
         case reply, ops
         case songCommand = "song_command"
     }
-
 }
 
 // MARK: - sung takes
@@ -337,7 +332,6 @@ public struct MelodyNote: Codable, Equatable, Hashable, Sendable {
         self.midi = midi
         self.velocity = velocity
     }
-
 }
 
 /// A sung melody and the words heard while it was sung.
@@ -356,7 +350,6 @@ public struct MelodyTake: Codable, Equatable, Hashable, Sendable {
         self.notes = notes
         self.lyrics = lyrics
     }
-
 }
 
 /// A take as the recorder hands it over, before it has an id or words.
@@ -393,7 +386,6 @@ public struct TakeSummary: Codable, Equatable, Sendable {
         let range = if let lo = midis.min(), let hi = midis.max() { "\(midiName(lo))-\(midiName(hi))" } else { "empty" }
         self.init(id: take.id, bars: take.bars, notes: take.notes.count, range: range, lyrics: take.lyrics)
     }
-
 }
 
 // MARK: - song names
@@ -500,7 +492,7 @@ public struct IntentResponse: Codable, Equatable, Sendable {
     }
 }
 
-// MARK: - decoding helpers
+// MARK: - zod's rules as property wrappers
 
 /// A nullable field, as zod's .nullable() has it: the key must be there, its value may be null, and nil encodes
 /// as an explicit null. A missing key fails, because synthesized decoding asks for the wrapper with `decode`,
@@ -526,48 +518,49 @@ extension Nullable: Equatable where Wrapped: Equatable {}
 extension Nullable: Hashable where Wrapped: Hashable {}
 
 /// A whole number, as zod's .int() has it: any JSON number with no fraction, within JavaScript's safe integers
-/// (|x| ≤ 2^53−1), kept as an `Int`. On an `Int?` it is also nullable, as with @Nullable.
+/// (|x| ≤ 2^53−1), kept as an `Int`.
 @propertyWrapper
-public struct WholeNumber<Value: WholeNumberValue>: Codable, Hashable, Sendable {
-    public var wrappedValue: Value
+public struct WholeNumber: Codable, Hashable, Sendable {
+    public var wrappedValue: Int
 
-    public init(wrappedValue: Value) { self.wrappedValue = wrappedValue }
+    public init(wrappedValue: Int) { self.wrappedValue = wrappedValue }
 
-    public init(from decoder: Decoder) throws { wrappedValue = try Value(wholeNumberIn: decoder.singleValueContainer()) }
+    public init(from decoder: Decoder) throws { wrappedValue = try decodeWholeNumber(decoder.singleValueContainer()) }
 
     public func encode(to encoder: Encoder) throws {
         var c = encoder.singleValueContainer()
-        try wrappedValue.encodeWholeNumber(into: &c)
+        try c.encode(wrappedValue)
     }
 }
 
-/// What @WholeNumber can hold: `Int`, or `Int?` for a nullable whole number.
-public protocol WholeNumberValue: Hashable, Sendable {
-    init(wholeNumberIn c: SingleValueDecodingContainer) throws
-    func encodeWholeNumber(into c: inout SingleValueEncodingContainer) throws
-}
+/// A nullable whole number: @Nullable's rules (key required, null allowed, nil encodes as null) for an `Int?`
+/// that @WholeNumber's rules check when it's there.
+@propertyWrapper
+public struct NullableWholeNumber: Codable, Hashable, Sendable {
+    public var wrappedValue: Int?
 
-extension Int: WholeNumberValue {
-    public init(wholeNumberIn c: SingleValueDecodingContainer) throws {
-        let value = try c.decode(Double.self)
-        guard value == value.rounded(), abs(value) <= 9_007_199_254_740_991 else {
-            throw DecodingError.dataCorruptedError(in: c, debugDescription: "\(value), not a whole number")
-        }
-        self = Int(value)
+    public init(wrappedValue: Int?) { self.wrappedValue = wrappedValue }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.singleValueContainer()
+        wrappedValue = c.decodeNil() ? nil : try decodeWholeNumber(c)
     }
 
-    public func encodeWholeNumber(into c: inout SingleValueEncodingContainer) throws { try c.encode(self) }
-}
-
-extension Optional: WholeNumberValue where Wrapped == Int {
-    public init(wholeNumberIn c: SingleValueDecodingContainer) throws {
-        self = c.decodeNil() ? nil : try Int(wholeNumberIn: c)
-    }
-
-    public func encodeWholeNumber(into c: inout SingleValueEncodingContainer) throws {
-        if let self { try c.encode(self) } else { try c.encodeNil() }
+    public func encode(to encoder: Encoder) throws {
+        var c = encoder.singleValueContainer()
+        if let wrappedValue { try c.encode(wrappedValue) } else { try c.encodeNil() }
     }
 }
+
+private func decodeWholeNumber(_ c: SingleValueDecodingContainer) throws -> Int {
+    let value = try c.decode(Double.self)
+    guard value == value.rounded(), abs(value) <= 9_007_199_254_740_991 else {
+        throw DecodingError.dataCorruptedError(in: c, debugDescription: "\(value), not a whole number")
+    }
+    return Int(value)
+}
+
+// MARK: - decoding helpers for the hand-written decoders
 
 extension KeyedDecodingContainer {
     /// A string no longer than maxLength, counted as zod counts (see zodLength).

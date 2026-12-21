@@ -125,13 +125,14 @@ public enum Mode: String, Codable, CaseIterable, Sendable {
     }
 }
 
-public struct Key: Codable, Equatable, Hashable, Sendable {
-    public var tonic: Int
-    public var mode: Mode
+/// A key, as parseKey reads it. Its fields are constants so the scale always is the mode's.
+public struct Key: Encodable, Equatable, Hashable, Sendable {
+    public let tonic: Int
+    public let mode: Mode
     /// The mode's scale, kept on the key because the web app's Key carries it (and so does its JSON).
-    public var scale: [Int]
+    public let scale: [Int]
     /// Spell notes with flats or sharps: as the tonic was written ("Eb", "F#"), else by the key signature.
-    public var flats: Bool
+    public let flats: Bool
 
     public init(tonic: Int, mode: Mode, flats: Bool) {
         self.tonic = tonic

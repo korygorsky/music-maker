@@ -11,6 +11,14 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { runnerImport } from "vite";
 
+// Node 22 and 23 reproduce the committed goldens; Node 24.7 rounds some Math.pow results differently in the
+// last bit (30 of theory.json's midiToHz values), which would show as a change that isn't one.
+const nodeMajor = Number(process.versions.node.split(".")[0]);
+if (nodeMajor !== 22 && nodeMajor !== 23) {
+  console.error(`core-golden: run this with Node 22 or 23 (this is ${process.version}): other versions round Math.pow differently.`);
+  process.exit(1);
+}
+
 const root = join(dirname(fileURLToPath(import.meta.url)), "..");
 const out = join(root, "mac/Packages/LumoraCore/Tests/LumoraCoreTests/Golden");
 
