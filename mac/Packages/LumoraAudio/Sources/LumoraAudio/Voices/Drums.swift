@@ -134,7 +134,11 @@ struct Metal {
 struct Clap {
     private var noise: NoiseHit
     private var filter: Biquad
-    private var bursts: ((Int, Float, Double), (Int, Float, Double), (Int, Float, Double)) = ((-1, 0, 0), (-1, 0, 0), (-1, 0, 0))
+    /// Frames until each burst starts (-1: done), and its velocity and hold. Fixed-size for the render thread.
+    private var countdown: (Int, Int, Int) = (-1, -1, -1)
+    private var velocity: Float = 0
+    private static let gains: (Float, Float, Float) = (0.7, 0.6, 1)
+    private static let holds: (Double, Double, Double) = (0.01, 0.01, 0.12)
 
     init(decay: Double, volumeDb: Double, sampleRate: Double) {
         noise = NoiseHit(env: Env(0.001, decay, 0, 1), volumeDb: volumeDb, seed: 0xC1A9, sampleRate: sampleRate)
@@ -142,14 +146,22 @@ struct Clap {
     }
 
     mutating func trigger(velocity v: Float, sampleRate: Double) {
-        bursts = ((0, v * 0.7, 0.01), (Int(0.011 * sampleRate), v * 0.6, 0.01), (Int(0.022 * sampleRate), v, 0.12))
+        velocity = v
+        countdown = (0, Int(0.011 * sampleRate), Int(0.022 * sampleRate))
     }
 
     @inline(__always) mutating func next(sampleRate: Double) -> Float {
-        if bursts.0.0 >= 0 { if bursts.0.0 == 0 { noise.trigger(velocity: bursts.0.1, hold: bursts.0.2, sampleRate: sampleRate) }; bursts.0.0 -= 1 }
-        if bursts.1.0 >= 0 { if bursts.1.0 == 0 { noise.trigger(velocity: bursts.1.1, hold: bursts.1.2, sampleRate: sampleRate) }; bursts.1.0 -= 1 }
-        if bursts.2.0 >= 0 { if bursts.2.0 == 0 { noise.trigger(velocity: bursts.2.1, hold: bursts.2.2, sampleRate: sampleRate) }; bursts.2.0 -= 1 }
+        countdown.0 = tick(countdown.0, gain: Self.gains.0, hold: Self.holds.0, sampleRate: sampleRate)
+        countdown.1 = tick(countdown.1, gain: Self.gains.1, hold: Self.holds.1, sampleRate: sampleRate)
+        countdown.2 = tick(countdown.2, gain: Self.gains.2, hold: Self.holds.2, sampleRate: sampleRate)
         return filter.process(noise.next())
+    }
+
+    /// Counts one burst down, and starts it when its time comes. Returns the new countdown.
+    @inline(__always) private mutating func tick(_ frames: Int, gain: Float, hold: Double, sampleRate: Double) -> Int {
+        guard frames >= 0 else { return frames }
+        if frames == 0 { noise.trigger(velocity: velocity * gain, hold: hold, sampleRate: sampleRate) }
+        return frames - 1
     }
 }
 

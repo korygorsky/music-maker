@@ -108,9 +108,9 @@ struct SampleMapTests {
         for instrument in sampled where instrument.playsHits {
             #expect(sampledPart(instrument)?.drums != nil, "\(instrument)")
         }
-        #expect(sampledPart(.kit_909)?.drums?(.tom_low, 1)?.detune == -500)
-        #expect(sampledPart(.kit_909)?.drums?(.perc, 1) == nil)
-        #expect(sampledPart(.conga)?.drums?(.perc, 0.9)?.detune == 500)
+        #expect(sampledPart(.kit_909)?.drums?(.tom_low)?.detune == -500)
+        #expect(sampledPart(.kit_909)?.drums?(.perc) == nil)
+        #expect(sampledPart(.conga)?.drums?(.perc)?.accentDetune == 500)
     }
 
     @Test("the sampler plays a region at the right pitch and loops held notes")
@@ -139,13 +139,13 @@ struct SampleLibraryTests {
         let bank = try await SampleLibrary().bank(part.source)
         #expect(!bank.regions.isEmpty)
         let dsp = SampledInstrument(synth: makeSynth(instrument, sampleRate: 48_000), part: part, sampleRate: 48_000)
-        dsp.incoming.bank.withLock { $0 = bank }
+        dsp.incoming.store(bank)
         let out = renderDSP(dsp, seconds: 1) { dsp in
             if instrument.playsHits {
                 // Each distinct sound once (a percussion part plays one sound for every hit).
                 var groups = Set<String>()
                 for hit in DrumHit.allCases {
-                    if let group = part.drums?(hit, 0.8)?.group, groups.insert(group).inserted { dsp.hit(hit, velocity: 0.8) }
+                    if let group = part.drums?(hit)?.group, groups.insert(group).inserted { dsp.hit(hit, velocity: 0.8) }
                 }
             } else {
                 dsp.note(midi: 60, velocity: 0.8, durationFrames: 24_000, index: 0)
@@ -157,7 +157,7 @@ struct SampleLibraryTests {
         #expect(Measure.peak(out.left[...]) < 4)
         if case .drumMachine = part.source {
             for hit in DrumHit.allCases {
-                if let group = part.drums?(hit, 0.8)?.group { #expect(bank.groups[group] != nil, "\(instrument): no \(group)") }
+                if let group = part.drums?(hit)?.group { #expect(bank.groups[group] != nil, "\(instrument): no \(group)") }
             }
         }
     }

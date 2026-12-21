@@ -105,7 +105,6 @@ struct ADSR {
     }
 
     var isIdle: Bool { stage == .idle }
-    var isReleasing: Bool { stage == .release }
 
     mutating func prepare(sampleRate: Double) { dt = 1 / sampleRate }
 
@@ -133,12 +132,6 @@ struct ADSR {
             return
         }
         startApproach(.release, target: 0, length: release)
-    }
-
-    /// Cuts the voice to silence at once (voice stealing does its own short fade instead).
-    mutating func kill() {
-        stage = .idle
-        value = 0
     }
 
     private mutating func startDecay() {

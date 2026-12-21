@@ -30,8 +30,15 @@ enum SampleSource: Sendable, Hashable {
     }
 }
 
-/// The machine's sample group (and detune in cents) for a drum hit; nil: no sample, the synth plays it.
-typealias DrumMap = @Sendable (DrumHit, Float) -> (group: String, detune: Double)?
+/// The machine's sample group for a drum hit, and its detune in cents (more for accents, over 0.85).
+struct DrumSound: Sendable {
+    var group: String
+    var detune = 0.0
+    var accentDetune = 0.0
+}
+
+/// Which sound a drum hit plays; nil: no sample, the synth plays it.
+typealias DrumMap = @Sendable (DrumHit) -> DrumSound?
 
 /// An instrument's recordings: where from, how loud, and for drums which sound each hit plays.
 struct SampledPart: Sendable {
@@ -41,18 +48,25 @@ struct SampledPart: Sendable {
     var drums: DrumMap?
 }
 
-private let kitGroups: [DrumHit: (String, Double)] = [
-    .kick: ("Kick", 0), .snare: ("Snare", 0), .clap: ("Clap", 0), .chh: ("Hi-Hat Closed", 0), .ohh: ("Hi-Hat Open", 0),
-    .tom_low: ("Tom", -500), .tom_mid: ("Tom", 0), .tom_high: ("Tom", 400),
-]
-
 private func kit(_ machine: String, _ level: Double) -> SampledPart {
-    SampledPart(source: .drumMachine(machine), level: level) { hit, _ in kitGroups[hit].map { ($0.0, $0.1) } }
+    SampledPart(source: .drumMachine(machine), level: level) { hit in
+        switch hit {
+        case .kick: DrumSound(group: "Kick")
+        case .snare: DrumSound(group: "Snare")
+        case .clap: DrumSound(group: "Clap")
+        case .chh: DrumSound(group: "Hi-Hat Closed")
+        case .ohh: DrumSound(group: "Hi-Hat Open")
+        case .tom_low: DrumSound(group: "Tom", detune: -500, accentDetune: -500)
+        case .tom_mid: DrumSound(group: "Tom")
+        case .tom_high: DrumSound(group: "Tom", detune: 400, accentDetune: 400)
+        case .perc: nil
+        }
+    }
 }
 
 /// One percussion sound for every hit; accents can be pitched up (a higher conga).
 private func one(_ machine: String, _ group: String, _ level: Double, accentDetune: Double = 0) -> SampledPart {
-    SampledPart(source: .drumMachine(machine), level: level) { _, velocity in (group, velocity > 0.85 ? accentDetune : 0) }
+    SampledPart(source: .drumMachine(machine), level: level) { _ in DrumSound(group: group, accentDetune: accentDetune) }
 }
 
 /// Instruments that sound better recorded. Synth sounds (pads, synth and acid basses, saw leads, the
@@ -154,11 +168,11 @@ public actor SampleLibrary {
         // Each note is a base64 MP3 in the script; take them out once into files AVAudioFile can read.
         let folder = cache.derivedDirectory(for: url)
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-        let pattern = /"([A-G]b?[0-9])"\s*:\s*"data:audio\/mpeg;base64,([^"]+)"|"([A-G]b?[0-9])"\s*:\s*"data:audio\/mp3;base64,([^"]+)"/
+        let pattern = /"([A-G]b?[0-9])"\s*:\s*"data:audio\/(?:mpeg|mp3);base64,([^"]+)"/
         var notes: [(midi: Int, file: URL, name: String)] = []
         for match in js.matches(of: pattern) {
-            guard let noteName = match.output.1 ?? match.output.3, let b64 = match.output.2 ?? match.output.4,
-                  let midi = Pitch.midi(named: String(noteName)) else { continue }
+            let (_, noteName, b64) = match.output
+            guard let midi = Pitch.midi(named: String(noteName)) else { continue }
             let file = folder.appending(path: "\(noteName).mp3")
             if !FileManager.default.fileExists(atPath: file.path) {
                 guard let data = Data(base64Encoded: String(b64)) else { continue }

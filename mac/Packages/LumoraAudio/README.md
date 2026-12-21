@@ -13,7 +13,8 @@ swift run lumora-audio-demo disco.wav --synth-only
 swift run lumora-audio-demo --play               # plays it out loud through the default output
 ```
 
-The demo is Dm7–Fmaj7–G–G at 118 bpm with chords, bass, drums and an arp (`Demo/DiscoLoop.swift`).
+The demo is Dm7–Fmaj7–G–G at 118 bpm with chords, bass, drums and an arp. It lives in its own
+target, `LumoraAudioDemoSong`, so it doesn't ship in the library.
 A release build renders its 18.8 s in 0.2 s with samples and 0.44 s synth-only.
 
 ## How it fits together
@@ -28,19 +29,23 @@ StepSource ──> Scheduler (100 ms look-ahead, audio clock) ──> EventQueue
   bus ─> compressor (AUDynamicsProcessor) ─> limiter (AUPeakLimiter) ─> main mixer at -1 dB
 ```
 
-- **`AudioEngine`** (main actor) is the public API: `play`, `stop`, `bpm`, `setTracks` / `add` /
-  `update` / `remove`, `setStepSource`, `nextBar(minLead:)`, `barSeconds()`, `duck(_:at:)`,
+- **`AudioEngine`** (main actor) is the public API: `start`, `shutdown`, `play`, `stop`, `bpm`,
+  `setTracks` (adds, updates and removes tracks to match the song), `setStepSource`, `nextBar(minLead:)`, `barSeconds()`, `duck(_:at:)`,
   `onNote(_:)` (the played-note feed) and, offline, `render(seconds:)`.
 - **The scheduler** runs every 10 ms on a high-priority queue in realtime, and before each 512-frame
   chunk offline. It works ahead by 100 ms on the audio clock and keeps step times as a running sum in
   samples, so odd tempos don't drift. A tempo change applies from the next step not yet scheduled.
+  It calls the step source with its lock released, so reading the transport never waits on the song.
   Play starts 50 ms ahead, on step 0, so loops start on the bar.
 - **Tracks** render in their own `AVAudioSourceNode`. Each buffer is split at the frame offset of
   every event, so notes start on the exact sample asked for: the timing test checks 17 beats are
-  exactly 24,000 samples apart at 120 bpm. Nothing on the render thread allocates, frees or waits on a lock (it only try-locks);
-  instrument swaps hand over through generation counters and let the old instrument ring out.
+  exactly 24,000 samples apart at 120 bpm. Nothing on the render thread allocates, frees or waits
+  on a lock (it only try-locks). Instrument swaps hand over through generation counters and let the
+  old instrument ring out; the main side frees it. Drum hits are resolved to sample regions when a
+  bank loads, so a hit is an array index.
 - **The played-note feed** reports role, notes, velocity, duration and audio-clock time, on the main
-  actor, at the time each note sounds (offline: as the render passes it). Muted tracks report nothing.
+  actor, at the time each note is heard: its audio-clock time plus the master chain's and the
+  device's latency (offline: as the render passes it). Muted tracks report nothing.
 - **Ducking** (`duck(true, at:)`) dips every track by 10 dB over 0.15 s from the time given, for
   when someone sings.
 
@@ -135,6 +140,12 @@ offline renders, not by ear.
   disk for everything and less in memory, but long piano notes lose their very end.
 - **No analyser yet.** The web feeds a 64-bin FFT (`Tone.Analyser`) from the bus to the visuals.
   LumoraVisuals will need a tap on the bus; it isn't here.
+- **Not done from the code review** (thermo-nuclear, on the first draft): one note-feed mechanism
+  for both modes in place of the realtime `asyncAfter` fan-out; loaded banks arriving as an
+  ordinary instrument swap instead of their own slot; `Percussion` as one small type per sound;
+  `DelayLine` as a `~Copyable` type that frees itself; one table per instrument instead of
+  switches in four files; and splitting the master bus out of `AudioEngine.swift`. None changes
+  what you hear. They're cleanups for when Core lands and the engine gets wired into the app.
 - **Realtime path untested by ear.** Tests and the demo render offline. `--play` and the app's
   realtime engine (the 10 ms timer, device changes, App Nap) haven't been run yet.
 

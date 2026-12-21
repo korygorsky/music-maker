@@ -23,6 +23,9 @@ public enum Instrument: String, Sendable, CaseIterable, Codable {
     case tambourine, shaker, clap, cowbell, conga, rimshot, open_hat
 
     /// Drums and percussion play hits; everything else plays pitches.
+    /// Semitones the instrument sounds above the written note (instruments.ts: the whistle plays an octave up).
+    var soundsUp: Int { self == .whistle ? 12 : 0 }
+
     public var playsHits: Bool {
         switch self {
         case .kit_808, .kit_909, .kit_live, .kit_disco,
@@ -33,8 +36,25 @@ public enum Instrument: String, Sendable, CaseIterable, Codable {
 }
 
 /// One drum sound in a pattern (`DrumHit` in patterns.ts).
-public enum DrumHit: String, Sendable, CaseIterable, Codable {
+public enum DrumHit: String, Sendable, CaseIterable, Codable, BitwiseCopyable {
     case kick, snare, clap, chh, ohh, tom_low, tom_mid, tom_high, perc
+
+    static let count = 9
+
+    /// A fixed index for lookup tables on the render thread (where `allCases` could allocate).
+    var ordinal: Int {
+        switch self {
+        case .kick: 0
+        case .snare: 1
+        case .clap: 2
+        case .chh: 3
+        case .ohh: 4
+        case .tom_low: 5
+        case .tom_mid: 6
+        case .tom_high: 7
+        case .perc: 8
+        }
+    }
 }
 
 /// Steps per bar: the scheduler's grid is the 16th note.

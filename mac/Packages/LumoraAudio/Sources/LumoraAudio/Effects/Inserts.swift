@@ -1,7 +1,7 @@
 // One track's insert effects (the `Channel` chain in engine.ts): drive before the tone filter, modulation
 // after it. Each is custom DSP: macOS has no built-in chorus, phaser, tremolo or auto-pan unit, and the
 // drive and filter need Tone's exact curves to sound the same. Reverb and delay are sends to shared AU
-// built-ins on the master bus (MasterBus.swift).
+// built-ins on the master bus (AudioEngine.buildMasterBus).
 import Foundation
 
 /// At or below this amount an effect is left out of the chain (`OFF` in engine.ts).
@@ -178,14 +178,10 @@ struct Leslie {
         sr = sampleRate
         vibratoLeft = DelayLine(maxSamples: Int(0.01 * sampleRate))
         vibratoRight = DelayLine(maxSamples: Int(0.01 * sampleRate))
-        for i in 0..<4 {
-            switch i {
-            case 0: vibratoDepth.setTime(0.05, sampleRate: sampleRate)
-            case 1: tremoloDepth.setTime(0.05, sampleRate: sampleRate)
-            case 2: panDepth.setTime(0.05, sampleRate: sampleRate)
-            default: on.setTime(0.02, sampleRate: sampleRate)
-            }
-        }
+        vibratoDepth.setTime(0.05, sampleRate: sampleRate)
+        tremoloDepth.setTime(0.05, sampleRate: sampleRate)
+        panDepth.setTime(0.05, sampleRate: sampleRate)
+        on.setTime(0.02, sampleRate: sampleRate)
     }
 
     func free() { vibratoLeft.free(); vibratoRight.free() }

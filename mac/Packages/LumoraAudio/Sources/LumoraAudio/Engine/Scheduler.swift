@@ -6,7 +6,7 @@
 import Foundation
 import Synchronization
 
-final class Scheduler: @unchecked Sendable {
+final class Scheduler: Sendable {
     struct Slot {
         var settings: TrackSettings
         var queue: EventQueue<TrackCommand>
@@ -21,6 +21,8 @@ final class Scheduler: @unchecked Sendable {
         var tracks: [String: Slot] = [:]
         var order: [String] = []
         var source: StepSource = { _, _ in [] }
+        /// Bumped by play and stop, so a pump that ran across one doesn't write back stale positions.
+        var epoch = 0
     }
 
     let sampleRate: Double
@@ -59,13 +61,19 @@ final class Scheduler: @unchecked Sendable {
         state.withLock { s in
             guard !s.playing else { return }
             s.playing = true
+            s.epoch += 1
             s.nextStep = 0
             s.nextStepTime = Double(now) + startLead * sampleRate
             s.lastNow = now
         }
     }
 
-    func stop() { state.withLock { $0.playing = false } }
+    func stop() {
+        state.withLock { s in
+            s.playing = false
+            s.epoch += 1
+        }
+    }
 
     private func stepFrames(_ bpm: Double) -> Double { 60 / bpm / 4 * sampleRate }
 
@@ -88,49 +96,52 @@ final class Scheduler: @unchecked Sendable {
     }
 
     /// Schedules every step that starts before `now + lookahead` into the tracks' queues, and returns what
-    /// was scheduled for the played-note feed.
+    /// was scheduled for the played-note feed. Called from one thread at a time. The step source is called
+    /// with the lock released, so reading the transport never waits on the song.
     func pump(now: Int64) -> [PlayedNote] {
-        state.withLock { s in
-            guard s.playing else { return [] }
+        let horizon = Double(now) + lookahead * sampleRate
+        guard var s = state.withLock({ s -> State? in
+            guard s.playing else { return nil }
             // The audio clock went backwards (the device changed and the engine restarted): pick the beat
             // up again from here rather than scheduling into the past.
             if now < s.lastNow { s.nextStepTime = Double(now) + startLead * sampleRate }
             s.lastNow = now
-            var played: [PlayedNote] = []
-            let horizon = Double(now) + lookahead * sampleRate
-            while s.nextStepTime < horizon {
-                let step = stepFrames(s.bpm)
-                for id in s.order {
-                    guard let slot = s.tracks[id], !slot.settings.muted else { continue }
-                    for event in s.source(id, s.nextStep) {
-                        let at = max(Double(now), s.nextStepTime + event.offset * step)
-                        let time = Int64(at.rounded())
-                        let duration: Double
-                        var command = TrackCommand(time: time, kind: .note, midi: 0, hit: 0, velocity: Float(event.velocity),
-                                                   durationFrames: 0, index: 0)
-                        switch event {
-                        case .note(let n):
-                            duration = max(0.03, n.len * step / sampleRate)
-                            command.durationFrames = Int32(duration * sampleRate)
-                            command.index = Int32(n.index ?? 0)
-                            for midi in n.midis {
-                                command.midi = Int16(clamp(midi + (soundsUp[slot.settings.instrument] ?? 0), 0, 127))
-                                slot.queue.push(command)
-                            }
-                        case .hit(let h):
-                            duration = 0.1
-                            command.kind = .hit
-                            command.hit = UInt8(DrumHit.allCases.firstIndex(of: h.hit)!)
-                            slot.queue.push(command)
+            return s.nextStepTime < horizon ? s : nil
+        }) else { return [] }
+
+        var played: [PlayedNote] = []
+        let step = stepFrames(s.bpm)
+        while s.nextStepTime < horizon {
+            for id in s.order {
+                guard let slot = s.tracks[id], !slot.settings.muted else { continue }
+                for event in s.source(id, s.nextStep) {
+                    let time = Int64(max(Double(now), s.nextStepTime + event.offset * step).rounded())
+                    let velocity = Float(event.velocity)
+                    let duration: Double
+                    switch event {
+                    case .note(let n):
+                        duration = max(0.03, n.len * step / sampleRate)
+                        for midi in n.midis {
+                            slot.queue.push(.note(time: time, midi: Int16(clamp(midi + slot.settings.instrument.soundsUp, 0, 127)),
+                                                  velocity: velocity, durationFrames: Int32(duration * sampleRate),
+                                                  index: Int32(n.index ?? 0)))
                         }
-                        played.append(PlayedNote(trackID: id, role: slot.settings.role, event: event, absStep: s.nextStep,
-                                                 time: Double(time) / sampleRate, duration: duration))
+                    case .hit(let h):
+                        duration = 0.1
+                        slot.queue.push(.hit(time: time, h.hit, velocity: velocity))
                     }
+                    played.append(PlayedNote(trackID: id, role: slot.settings.role, event: event, absStep: s.nextStep,
+                                             time: Double(time) / sampleRate, duration: duration))
                 }
-                s.nextStep += 1
-                s.nextStepTime += step
             }
-            return played
+            s.nextStep += 1
+            s.nextStepTime += step
         }
+        state.withLock { current in
+            guard current.epoch == s.epoch else { return }
+            current.nextStep = s.nextStep
+            current.nextStepTime = s.nextStepTime
+        }
+        return played
     }
 }

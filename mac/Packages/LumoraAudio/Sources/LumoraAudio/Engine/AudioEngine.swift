@@ -159,6 +159,8 @@ public final class AudioEngine {
     public func shutdown() {
         pumpTimer?.cancel()
         pumpTimer = nil
+        if let configObserver { NotificationCenter.default.removeObserver(configObserver) }
+        configObserver = nil
         engine.stop()
         endActivity()
     }
@@ -223,9 +225,10 @@ public final class AudioEngine {
             unheard.append(contentsOf: notes)
             return
         }
-        let nowSeconds = Double(now) / sampleRate
+        // `note.time` is when the track renders it; it's heard after the master chain and the device.
+        let heardAfter = masterLatency + engine.outputNode.presentationLatency - Double(now) / sampleRate
         for note in notes {
-            let wait = max(0, note.time - nowSeconds)
+            let wait = max(0, note.time + heardAfter)
             DispatchQueue.main.asyncAfter(deadline: .now() + wait) { [weak self] in
                 MainActor.assumeIsolated { self?.listeners.values.forEach { $0(note) } }
             }
@@ -270,9 +273,12 @@ public final class AudioEngine {
     }
 
     private func update(_ handle: TrackHandle, _ s: TrackSettings) {
-        if s.instrument != handle.settings.instrument { swapInstrument(handle, s) }
+        if s.instrument != handle.settings.instrument {
+            swapInstrument(handle, s) // gives the new instrument the lyrics
+        } else if s.lyrics != handle.settings.lyrics {
+            (handle.instrument as? FormantVoice)?.setLyrics(s.lyrics)
+        }
         handle.settings = s
-        (handle.instrument as? FormantVoice)?.setLyrics(s.lyrics)
         let gain = s.muted ? 0 : pow(max(0, s.volume), 1.6)
         handle.renderer.inbox.withLockUnchecked { box in
             box.fx = s.fx
@@ -294,7 +300,7 @@ public final class AudioEngine {
             let load = Task.detached(priority: .userInitiated) {
                 do {
                     let bank = try await library.bank(part.source)
-                    slot.bank.withLock { $0 = bank }
+                    slot.store(bank)
                 } catch {
                     Logger.audio.warning("\(s.instrument.rawValue) samples didn't load, using its synth: \(String(describing: error))")
                 }
@@ -329,7 +335,7 @@ public final class AudioEngine {
 
     /// Whether this track is playing its recordings (false: its synth patch, while loading or for good).
     public func playsSamples(_ trackID: String) -> Bool {
-        (tracks[trackID]?.instrument as? SampledInstrument)?.incoming.bank.withLock { $0 != nil } ?? false
+        (tracks[trackID]?.instrument as? SampledInstrument)?.incoming.isLoaded ?? false
     }
 
     // MARK: Realtime scheduling
@@ -407,7 +413,7 @@ public final class AudioEngine {
             out.frameLength += chunk.frameLength
             renderedFrames += Int64(chunk.frameLength)
             clockTime.value.store(engine.manualRenderingSampleTime, ordering: .releasing)
-            deliverHeard(upTo: Double(engine.manualRenderingSampleTime) / sampleRate)
+            deliverHeard(upTo: Double(engine.manualRenderingSampleTime) / sampleRate - masterLatency)
         }
         try file?.write(from: out)
         return out

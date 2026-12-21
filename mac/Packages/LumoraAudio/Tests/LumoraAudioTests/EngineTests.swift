@@ -1,5 +1,6 @@
 import Testing
 @testable import LumoraAudio
+import LumoraAudioDemoSong
 
 @Suite("Engine timing")
 @MainActor

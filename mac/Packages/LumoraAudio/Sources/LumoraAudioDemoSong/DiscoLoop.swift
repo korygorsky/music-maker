@@ -1,5 +1,6 @@
 // A 4-bar disco loop for listening and for tests: Dm7 - Fmaj7 - G (two bars) with bass, drums and an arp.
 // A stand-in for Core's patterns until LumoraCore lands; the rhythms are the web app's tables.
+import LumoraAudio
 
 public enum DiscoLoop {
     public static let bpm = 118.0

@@ -4,6 +4,7 @@
 // instead (audible; only when asked).
 import AVFoundation
 import LumoraAudio
+import LumoraAudioDemoSong
 
 let args = CommandLine.arguments.dropFirst()
 let synthOnly = args.contains("--synth-only")

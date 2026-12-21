@@ -3,9 +3,41 @@
 import Foundation
 import Synchronization
 
+/// A bank ready to play, with every drum hit already resolved to a region, so the render thread
+/// never looks anything up by name.
+struct LoadedBank: Sendable {
+    struct Hit: Sendable {
+        var region: Int
+        var detune: Double
+        var accentDetune: Double
+    }
+    let bank: SampleBank
+    /// Indexed by `DrumHit.ordinal`; nil where the bank has no sound for the hit.
+    let hits: [Hit?]
+
+    init(_ bank: SampleBank, drums: DrumMap?) {
+        self.bank = bank
+        hits = DrumHit.allCases.map { hit in
+            guard let sound = drums?(hit), let region = bank.groups[sound.group] else { return nil }
+            return Hit(region: region, detune: sound.detune, accentDetune: sound.accentDetune)
+        }
+    }
+}
+
 /// Where a loaded bank waits for the render thread to pick it up.
 final class BankSlot: Sendable {
-    let bank = Mutex<SampleBank?>(nil)
+    private let drums: DrumMap?
+    let loaded = Mutex<LoadedBank?>(nil)
+
+    init(drums: DrumMap?) { self.drums = drums }
+
+    /// Off the render thread: resolves the drum hits and hands the bank over.
+    func store(_ bank: SampleBank) {
+        let ready = LoadedBank(bank, drums: drums)
+        loaded.withLock { $0 = ready }
+    }
+
+    var isLoaded: Bool { loaded.withLock { $0 != nil } }
 }
 
 /// Plays regions of a SampleBank: pitch by playback rate, loops for held notes, a linear release.
@@ -96,12 +128,14 @@ final class SampledInstrument: InstrumentDSP {
     private let gain: Float
     private var sampler: Sampler
     /// Set off the render thread when loading finishes; picked up with a try-lock.
-    let incoming = BankSlot()
-    private var bank: SampleBank?
+    let incoming: BankSlot
+    private var loaded: LoadedBank?
+    private var bank: SampleBank? { loaded?.bank }
 
     init(synth: InstrumentDSP, part: SampledPart, sampleRate: Double) {
         self.synth = synth
         self.part = part
+        incoming = BankSlot(drums: part.drums)
         gain = Float(part.level * channelGain(part.source))
         sampler = Sampler(sampleRate: sampleRate)
     }
@@ -110,7 +144,7 @@ final class SampledInstrument: InstrumentDSP {
     var hasSamples: Bool { bank != nil }
 
     private func pickUpBank() {
-        if bank == nil, let b = incoming.bank.withLockIfAvailable({ $0 }) ?? nil { bank = b }
+        if loaded == nil, let ready = incoming.loaded.withLockIfAvailable({ $0 }) ?? nil { loaded = ready }
     }
 
     func note(midi: Int, velocity: Float, durationFrames: Int, index: Int) {
@@ -124,12 +158,11 @@ final class SampledInstrument: InstrumentDSP {
 
     func hit(_ hit: DrumHit, velocity: Float) {
         pickUpBank()
-        guard let bank, let map = part.drums, let sound = map(hit, velocity), let region = bank.groups[sound.group] else {
-            return synth.hit(hit, velocity: velocity)
-        }
+        guard let loaded, let sound = loaded.hits[hit.ordinal] else { return synth.hit(hit, velocity: velocity) }
         // Drum machines have one velocity layer, so keep soft hits audible: velocity only sets the gain.
-        sampler.start(bank: bank, region: region, midi: 60, detuneCents: sound.detune, velocity: 0.35 + velocity * 0.65,
-                      durationFrames: -1)
+        sampler.start(bank: loaded.bank, region: sound.region, midi: 60,
+                      detuneCents: velocity > 0.85 ? sound.accentDetune : sound.detune,
+                      velocity: 0.35 + velocity * 0.65, durationFrames: -1)
     }
 
     func render(left: UnsafeMutablePointer<Float>, right: UnsafeMutablePointer<Float>, frames: Int) {

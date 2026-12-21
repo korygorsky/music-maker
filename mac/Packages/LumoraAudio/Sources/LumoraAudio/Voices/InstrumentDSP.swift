@@ -18,7 +18,6 @@ extension InstrumentDSP {
 }
 
 /// Instruments that sound above the written note (a whistle sits an octave up), in semitones.
-let soundsUp: [Instrument: Int] = [.whistle: 12]
 
 /// The synthesized sound for every instrument. Exhaustive: a new instrument without a voice won't compile.
 /// Instruments with recorded samples still need one: it plays until the samples load, and whenever they can't.

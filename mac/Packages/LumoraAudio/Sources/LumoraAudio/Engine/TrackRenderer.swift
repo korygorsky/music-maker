@@ -5,19 +5,20 @@ import AVFoundation
 import os
 import Synchronization
 
-/// One event for the render thread, plain data so it can cross a lock-free queue.
-struct TrackCommand: BitwiseCopyable {
-    enum Kind: UInt8 { case note, hit }
-    var time: Int64          // sample time it starts at
-    var kind: Kind
-    var midi: Int16
-    var hit: UInt8           // DrumHit index
-    var velocity: Float
-    var durationFrames: Int32
-    var index: Int32
+/// One event for the render thread, plain data so it can cross a lock-free queue. `time` is a sample time.
+enum TrackCommand: BitwiseCopyable {
+    case note(time: Int64, midi: Int16, velocity: Float, durationFrames: Int32, index: Int32)
+    case hit(time: Int64, DrumHit, velocity: Float)
+
+    var time: Int64 {
+        switch self {
+        case .note(let time, _, _, _, _), .hit(let time, _, _): time
+        }
+    }
 }
 
-/// The ducking plan every track follows: dip to `level` (or back to 1) from sample time `at`, over `ramp`.
+/// The ducking plan every track follows: dip to `duckedGain` when `on` (or back to 1 when not) from
+/// sample time `at`, over 0.15 s.
 struct DuckPlan: Sendable {
     var on = false
     var at: Int64 = 0
@@ -40,8 +41,6 @@ final class TrackRenderer: @unchecked Sendable {
     let duck: OSAllocatedUnfairLock<DuckPlan>
     /// The newest instrument generation the render thread has let go of: the main side may free it.
     let released = Atomic<Int>(0)
-    /// The last sample time rendered up to, for the scheduler's clock.
-    let renderedTo = Atomic<Int64>(0)
 
     private let sr: Double
     private var current: InstrumentDSP?
@@ -56,6 +55,7 @@ final class TrackRenderer: @unchecked Sendable {
     private var duckStep: Double
     private var pending: UnsafeMutablePointer<TrackCommand>
     private var pendingCount = 0
+    private var lastStart: Int64 = 0
     private static let pendingCapacity = 1024
     private let left: UnsafeMutablePointer<Float>
     private let right: UnsafeMutablePointer<Float>
@@ -79,14 +79,30 @@ final class TrackRenderer: @unchecked Sendable {
         right.deallocate()
     }
 
-    /// The source node's render block.
+    /// The source node's render block. Renders in chunks of up to `maxFrames`.
     func render(_ timestamp: UnsafePointer<AudioTimeStamp>, frames: AVAudioFrameCount,
                 _ output: UnsafeMutablePointer<AudioBufferList>) -> OSStatus {
-        let n = min(Int(frames), Self.maxFrames)
         let start = Int64(timestamp.pointee.mSampleTime)
+        // The clock went backwards (the engine restarted): what's pending belongs to the old timeline.
+        if start < lastStart { pendingCount = 0 }
+        lastStart = start
         pickUp()
         drain()
+        let buffers = UnsafeMutableAudioBufferListPointer(output)
+        var done = 0
+        while done < Int(frames) {
+            let n = min(Int(frames) - done, Self.maxFrames)
+            renderChunk(start: start + Int64(done), frames: n)
+            for (c, buffer) in buffers.enumerated() {
+                guard let data = buffer.mData?.assumingMemoryBound(to: Float.self) else { continue }
+                (data + done).update(from: c == 0 ? left : right, count: n)
+            }
+            done += n
+        }
+        return noErr
+    }
 
+    private func renderChunk(start: Int64, frames n: Int) {
         left.update(repeating: 0, count: n)
         right.update(repeating: 0, count: n)
         var cursor = 0
@@ -108,15 +124,6 @@ final class TrackRenderer: @unchecked Sendable {
             left[f] *= g
             right[f] *= g
         }
-
-        let buffers = UnsafeMutableAudioBufferListPointer(output)
-        for (c, buffer) in buffers.enumerated() {
-            guard let data = buffer.mData?.assumingMemoryBound(to: Float.self) else { continue }
-            data.update(from: c == 0 ? left : right, count: n)
-            if Int(frames) > n { (data + n).update(repeating: 0, count: Int(frames) - n) }
-        }
-        renderedTo.store(start + Int64(frames), ordering: .releasing)
-        return noErr
     }
 
     private func pickUp() {
@@ -129,8 +136,10 @@ final class TrackRenderer: @unchecked Sendable {
         inserts.set(fx)
         gain.target = target
         if let (dsp, generation) = swap, generation != currentGeneration {
-            if old != nil { released.store(oldGeneration, ordering: .releasing) }
+            // Let go of the instrument still ringing out before saying so, so the main side frees it, not us.
+            let dropped = old != nil ? oldGeneration : nil
             old = current
+            if let dropped { released.store(dropped, ordering: .releasing) }
             oldGeneration = currentGeneration
             oldFramesLeft = Int(Self.ringOut * sr)
             current = dsp
@@ -159,11 +168,11 @@ final class TrackRenderer: @unchecked Sendable {
 
     private func play(_ c: TrackCommand) {
         guard let current else { return }
-        switch c.kind {
-        case .note:
-            current.note(midi: Int(c.midi), velocity: c.velocity, durationFrames: Int(c.durationFrames), index: Int(c.index))
-        case .hit:
-            current.hit(DrumHit.allCases[Int(c.hit)], velocity: c.velocity)
+        switch c {
+        case .note(_, let midi, let velocity, let frames, let index):
+            current.note(midi: Int(midi), velocity: velocity, durationFrames: Int(frames), index: Int(index))
+        case .hit(_, let hit, let velocity):
+            current.hit(hit, velocity: velocity)
         }
     }
 
@@ -181,7 +190,7 @@ final class TrackRenderer: @unchecked Sendable {
     }
 
     @inline(__always) private func nextDuck(at time: Int64) -> Double {
-        let target = duckPlan.on && time >= duckPlan.at ? Self.duckedGain : (!duckPlan.on && time >= duckPlan.at ? 1 : duckGain)
+        let target = time < duckPlan.at ? duckGain : (duckPlan.on ? Self.duckedGain : 1)
         if duckGain < target { duckGain = min(target, duckGain + duckStep) }
         else if duckGain > target { duckGain = max(target, duckGain - duckStep) }
         return duckGain

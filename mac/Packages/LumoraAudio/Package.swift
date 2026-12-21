@@ -15,8 +15,10 @@ let package = Package(
             name: "LumoraAudio",
             resources: [.process("Resources")]
         ),
-        .executableTarget(name: "lumora-audio-demo", dependencies: ["LumoraAudio"]),
-        .testTarget(name: "LumoraAudioTests", dependencies: ["LumoraAudio"]),
+        // The demo song, kept out of the shipping library: used by the demo and the tests.
+        .target(name: "LumoraAudioDemoSong", dependencies: ["LumoraAudio"]),
+        .executableTarget(name: "lumora-audio-demo", dependencies: ["LumoraAudio", "LumoraAudioDemoSong"]),
+        .testTarget(name: "LumoraAudioTests", dependencies: ["LumoraAudio", "LumoraAudioDemoSong"]),
     ],
     swiftLanguageModes: [.v6]
 )
