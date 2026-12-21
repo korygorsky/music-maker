@@ -111,7 +111,7 @@ public enum SaveResult: Equatable, Sendable {
     case ok
     case failed(String)
 
-    public var ok: Bool { self == .ok }
+    public var succeeded: Bool { self == .ok }
 }
 
 /// Decodes what it can and remembers what it couldn't, so one bad entry doesn't lose the others.
@@ -182,7 +182,7 @@ public final class SongLibrary {
         guard let entries = try? JSONDecoder().decode([Lenient<StoredSong>].self, from: Data(json.utf8)) else { return 0 }
         let kept = Set(list().map(\.id))
         let incoming = entries.compactMap(\.value).filter { !kept.contains($0.id) }
-        guard !incoming.isEmpty, write(Self.songsKey, list() + incoming).ok else { return 0 }
+        guard !incoming.isEmpty, write(Self.songsKey, list() + incoming).succeeded else { return 0 }
         return incoming.count
     }
 
@@ -213,4 +213,4 @@ public func draftName(at date: Date, locale: Locale = .current) -> String {
 
 public func newSongId() -> String { UUID().uuidString.lowercased() }
 
-private func sameName(_ a: String, _ b: String) -> Bool { JS.trim(a).lowercased() == JS.trim(b).lowercased() }
+private func sameName(_ a: String, _ b: String) -> Bool { JS.lowercase(JS.trim(a)) == JS.lowercase(JS.trim(b)) }

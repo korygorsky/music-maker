@@ -49,8 +49,8 @@ struct LibraryTests {
 
     @Test func refusesANameThatIsntTidied() {
         let library = SongLibrary(store: MemoryStore())
-        #expect(!library.put(entry("a", " padded ", 1)).ok)
-        #expect(!library.put(entry("b", String(repeating: "x", count: 61), 1)).ok)
+        #expect(!library.put(entry("a", " padded ", 1)).succeeded)
+        #expect(!library.put(entry("b", String(repeating: "x", count: 61), 1)).succeeded)
     }
 
     @Test func showsTheAINamedSongsFirstWithinTheLimit() {
@@ -274,5 +274,20 @@ struct DescribeTests {
             JSONMember("track", .string("chords")),
             JSONMember("fx", .object([JSONMember("leslie", .number(0.75))])),
         ]))
+    }
+}
+
+@Suite("JSONValue")
+struct JSONValueTests {
+    @Test func keepsKeyOrderBothWays() throws {
+        let text = #"{"z":1,"a":[true,null,"é\n🎹"],"m":{"y":-0.5,"b":1e+22}}"#
+        let value = try JSONValue(parsing: Data(text.utf8))
+        #expect(value.text == #"{"z":1,"a":[true,null,"é\n🎹"],"m":{"y":-0.5,"b":1e+22}}"#)
+        #expect(try JSONValue(parsing: Data(#""\ud83c\udfb9""#.utf8)) == .string("🎹"))
+    }
+
+    @Test(arguments: ["", "tru", "nul", "[1,", "{\"a\":1", "{\"a\" 1}", "\"open", "[1] x", "-", "\"\\q\"", "\"\\u12\""])
+    func refusesMalformedText(_ text: String) {
+        #expect(throws: JSONValue.ParseError.self) { try JSONValue(parsing: Data(text.utf8)) }
     }
 }

@@ -138,7 +138,7 @@ struct SongDocumentTests {
         let s = Setup()
         s.addBass()
         s.doc.flush()
-        #expect(!s.doc.delete(s.doc.openId).ok)
+        #expect(!s.doc.delete(s.doc.openId).succeeded)
     }
 
     @Test func wontTakeANameAnotherSongHasSoSavingNeverDeletesASong() {
@@ -155,7 +155,7 @@ struct SongDocumentTests {
     @Test func saveItKeepsANamedSongAndAsksADraftForAName() {
         let s = Setup()
         s.addBass()
-        #expect(!s.doc.save(nil).ok)
+        #expect(!s.doc.save(nil).succeeded)
         s.doc.save("Night Drive")
         #expect(s.doc.save(nil) == .ok(name: "Night Drive"))
     }

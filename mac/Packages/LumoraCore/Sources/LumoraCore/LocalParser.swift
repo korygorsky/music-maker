@@ -144,7 +144,7 @@ public func parseLocally(_ transcript: String, song: Song, context ctx: LocalCon
     }
     // A request to sing claims the part it names, so the rules below don't also read "hum a line for the
     // strings" as asking for strings. The rest of the request ("faster, and let me sing") still applies.
-    let (sing, text) = claimSinging(apostrophes.replace(transcript.lowercased(), with: "'", all: true))
+    let (sing, text) = claimSinging(apostrophes.replace(JS.lowercase(transcript), with: "'", all: true))
     var ops: [Op] = []
     var said: [String] = []
     // Work on a scratch copy so later rules see tracks added by earlier ones.
@@ -171,19 +171,20 @@ public func parseLocally(_ transcript: String, song: Song, context ctx: LocalCon
     }
 
     // --- tempo, key, style ---
-    var newBpm: Double? = tempoWords.exec(text).flatMap { $0[1] }.map { Double($0)! }
-    if newBpm == nil || newBpm == 0, fasterWords.test(text) { newBpm = song.bpm + 6 }
-    if newBpm == nil || newBpm == 0, slowerWords.test(text) { newBpm = song.bpm - 6 }
+    // A tempo of 0 counts as none said (the web app tests it as falsy).
+    var newBpm: Double? = tempoWords.exec(text).flatMap { $0[1] }.flatMap { Double($0) }.flatMap { $0 == 0 ? nil : $0 }
+    if newBpm == nil, fasterWords.test(text) { newBpm = song.bpm + 6 }
+    if newBpm == nil, slowerWords.test(text) { newBpm = song.bpm - 6 }
 
     // "house piano" is an instrument, not a request to switch the style to house.
     let styleText = housePianoWords.replace(hiphopWord.replace(lofiWord.replace(text, with: "lofi", all: false), with: "hiphop", all: false), with: "piano", all: true)
     let style = stylePatterns.first { $0.1.test(styleText) }?.0
     if let style {
         ops.append(Op(.setStyle, style: style.name))
-        if newBpm == nil || newBpm == 0, song.style != style.name { newBpm = style.bpm }
+        if newBpm == nil, song.style != style.name { newBpm = style.bpm }
         said.append("\(style.name) it is")
     }
-    if let bpm = newBpm, bpm != 0 {
+    if let bpm = newBpm {
         ops.append(Op(.setTempo, bpm: bpm))
         said.append("\(JS.numberString(JS.round(bpm))) BPM")
     }
@@ -193,7 +194,7 @@ public func parseLocally(_ transcript: String, song: Song, context ctx: LocalCon
     let progression = extractProgression(transcript)
     let key = keyInWords.exec(text) ?? (progression == nil ? keyToWords.exec(text) : nil) ?? keyOfWords.exec(text)
     if let key, let letter = key[1] {
-        let mode = key[3] ?? (majorWord.test(song.key.lowercased()) ? "major" : "minor")
+        let mode = key[3] ?? (majorWord.test(JS.lowercase(song.key)) ? "major" : "minor")
         let name = "\(letter.uppercased())\(accidental(key[2])) \(mode)"
         ops.append(Op(.setKey, key: name))
         said.append("now in \(name)")
@@ -310,7 +311,7 @@ public func parseLocally(_ transcript: String, song: Song, context ctx: LocalCon
     if vocalWords.test(text) {
         let register: Instrument = femaleWords.test(text) ? .femaleVocal : maleWords.test(text) ? .maleVocal : choirWord.test(text) ? .choir : .femaleVocal
         let take = ctx.takes.last
-        let lift = take != nil && register != .maleVocal && averageMidi(take!) < 60 ? 12 : 0
+        let lift = if let take, register != .maleVocal, averageMidi(take) < 60 { 12 } else { 0 }
         let vocal: Track
         if let existing = tracks.byRole(.vocal) {
             vocal = existing
@@ -463,11 +464,11 @@ public func extractProgression(_ transcript: String) -> [ChordSlot]? {
         let quality = m[4]
         let ext = m[5]
         let after = JS.slice(text, m.end, m.end + 18)
-        let before = JS.slice(text, max(0, m.index - 8), m.index + JS.length(m[1] ?? "")).lowercased()
+        let before = JS.lowercase(JS.slice(text, max(0, m.index - 8), m.index + JS.length(m[1] ?? "")))
         // "A" is usually the article: only a chord with a quality, or right after "into"/"then"/a comma.
         if letter == "A", quality == nil, ext == nil, acc == nil, !articleBefore.test(before), !articleAfter.test(after) { continue }
-        let q = (quality ?? "").lowercased()
-        let e = spaces.replace((ext ?? "").lowercased(), with: "", all: true)
+        let q = JS.lowercase(quality ?? "")
+        let e = spaces.replace(JS.lowercase(ext ?? ""), with: "", all: true)
         let minor = q == "minor" || q == "min" || q == "m"
         let major = q == "major" || q == "maj"
         var suffix = minor ? "m" : ""
@@ -538,7 +539,7 @@ private func cleanName(_ raw: String) -> String {
 private func matchingName(_ said: String, _ names: [String], partial: Bool) -> String? {
     func words(_ s: String) -> [String] {
         var out: [String] = []
-        for w in nameSeparators.replace(s.lowercased(), with: " ", all: true).split(separator: " ").map(String.init)
+        for w in nameSeparators.replace(JS.lowercase(s), with: " ", all: true).split(separator: " ").map(String.init)
         where !w.isEmpty && !filler.contains(w) && !out.contains(w) { out.append(w) }
         return out
     }

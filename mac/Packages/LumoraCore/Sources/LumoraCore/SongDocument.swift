@@ -35,7 +35,7 @@ public enum NameResult: Equatable, Sendable {
     case ok(name: String)
     case failed(String)
 
-    public var ok: Bool { if case .ok = self { true } else { false } }
+    public var succeeded: Bool { if case .ok = self { true } else { false } }
 }
 
 @MainActor

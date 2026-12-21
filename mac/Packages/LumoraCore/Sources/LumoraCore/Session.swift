@@ -20,7 +20,8 @@ public final class Session {
     private static let memory = 12 // exchanges kept for "it", "more of that", etc.
 
     public private(set) var song: Song = .empty()
-    public private(set) var takes: [MelodyTake] = []
+    /// The sung takes, oldest first.
+    public var takes: [MelodyTake] { entries.map(\.take) }
     /// The conversation so far, oldest first.
     public private(set) var recent: [Exchange] = []
     /// The track the last sentence changed, so "make it darker" knows what "it" is.
@@ -29,7 +30,8 @@ public final class Session {
     /// interpreted) can tell it no longer applies.
     public private(set) var generation = 0
 
-    private var takeSerials: [Int] = []
+    /// The takes with the serial each was last handed out or updated under (see TakeHandle).
+    private var entries: [(take: MelodyTake, serial: Int)] = []
     private var nextSerial = 0
     private var listeners: [(id: Int, call: (SessionChange) -> Void)] = []
     private var nextListener = 0
@@ -75,8 +77,7 @@ public final class Session {
     public func addTake(_ melody: RecordedMelody, trackId: String) -> TakeHandle {
         let take = MelodyTake(id: nextTakeId(takes), bars: melody.bars, startBar: melody.startBar, notes: melody.notes, lyrics: "")
         let handle = TakeHandle(take: take, serial: serial())
-        takes.append(take)
-        takeSerials.append(handle.serial)
+        entries.append((take, handle.serial))
         song = attachTake(song, trackId: trackId, takeId: take.id)
         changed()
         return handle
@@ -86,9 +87,9 @@ public final class Session {
     /// another song was loaded are dropped (the take was already saved without them), and so are words for a
     /// take that already got its words.
     public func setLyrics(_ handle: TakeHandle, _ lyrics: String) {
-        guard let i = takeSerials.firstIndex(of: handle.serial) else { return }
-        takes[i].lyrics = lyrics
-        takeSerials[i] = serial()
+        guard let i = entries.firstIndex(where: { $0.serial == handle.serial }) else { return }
+        entries[i].take.lyrics = lyrics
+        entries[i].serial = serial()
         changed()
     }
 
@@ -121,8 +122,7 @@ public final class Session {
         var loaded = song
         loaded.playing = true
         self.song = loaded
-        self.takes = takes
-        takeSerials = takes.map { _ in serial() }
+        entries = takes.map { ($0, serial()) }
         recent = []
         lastTrackId = nil
         changed(.load)

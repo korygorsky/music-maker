@@ -207,6 +207,12 @@ struct ApplyOpsTests {
         #expect(nothingSung.song.tracks[0].pattern == .root && nothingSung.song.tracks[0].melodyId == nil)
     }
 
+    /// Not in the web app's tests: lower-casing follows JavaScript's toLowerCase, final sigma included (what
+    /// node gives for the same op).
+    @Test func lowerCasesAStyleAsJavaScriptDoes() {
+        #expect(applyOps(.empty(), [Op(.setStyle, style: "ΟΔΟΣ ΣΑΣ")], takes: []).song.style == "οδος σας")
+    }
+
     @Test func rejectsMalformedRhythmOverrides() {
         let song = applyOps(discoSong(), [
             op(.addTrack, track: track(.perc, id: "a") { $0.steps = "x.x.x.x.x.x.x.x." }),

@@ -55,7 +55,8 @@ public struct RecordRequest: Codable, Equatable, Sendable {
     }
 }
 
-public struct ApplyResult: Codable, Equatable, Sendable {
+/// Encodes `record` as an explicit null when there's nothing to record, as the web app's result does.
+public struct ApplyResult: Encodable, Equatable, Sendable {
     public var song: Song
     public var record: RecordRequest?
     public var warnings: [String]
@@ -93,7 +94,7 @@ public func applyOps(_ song: Song, _ ops: [Op], takes: [MelodyTake]) -> ApplyRes
                 next.key = keyName(to)
             }
         case .setStyle:
-            if let style = op.style, !style.isEmpty { next.style = JS.slice(JS.trim(style).lowercased(), 0, 40) }
+            if let style = op.style, !style.isEmpty { next.style = JS.slice(JS.lowercase(JS.trim(style)), 0, 40) }
         case .setProgression:
             let slots = sanitizeProgression(op.progression ?? [], &warnings)
             if !slots.isEmpty {
@@ -135,7 +136,7 @@ private func recordTarget(_ song: Song, _ op: Op, takes: [MelodyTake]) -> (song:
     let wanted = op.trackId ?? op.track?.id ?? "lead"
     let existing = findTrack(in: song, wanted)
     if let existing, existing.role.canPlayTake { return (song, existing.id, nil) }
-    let named = Role.allCases.first { $0.rawValue == JS.trim(wanted.lowercased()) }
+    let named = Role.allCases.first { $0.rawValue == JS.trim(JS.lowercase(wanted)) }
     let role: Role = voiceWords.test(wanted) ? .vocal : named?.takeRole ?? .lead
     let raw = if let track = op.track, track.role.canPlayTake { track } else { Track(role, id: uniqueId(in: song, base: role.rawValue)) }
     let added = upsertTrack(song, raw, replacing: false, takes: takes)
@@ -149,7 +150,7 @@ public func findTrack(in song: Song, _ idOrRole: String) -> Track? {
 }
 
 func trackIndex(in song: Song, _ idOrRole: String) -> Int? {
-    let key = JS.trim(idOrRole).lowercased()
+    let key = JS.lowercase(JS.trim(idOrRole))
     return song.tracks.firstIndex { $0.id == key } ?? song.tracks.firstIndex { $0.role.rawValue == key }
 }
 
@@ -253,7 +254,7 @@ private let stepCharacters = JSRegex("^[xog.-]+$")
 
 private func sanitizeSteps(_ steps: String?) -> String? {
     guard let steps, !steps.isEmpty else { return nil }
-    let s = stepSeparators.replace(steps, with: "", all: true).lowercased()
+    let s = JS.lowercase(stepSeparators.replace(steps, with: "", all: true))
     let n = JS.length(s)
     guard stepCharacters.test(s), !s.hasPrefix("-"), n >= 16, n <= 128, n % 16 == 0 else { return nil }
     return s
@@ -273,7 +274,7 @@ private let notSlug = JSRegex("[^a-z0-9_]+")
 private let slugEdges = JSRegex("^_+|_+$")
 
 private func slug(_ s: String) -> String {
-    JS.slice(slugEdges.replace(notSlug.replace(s.lowercased(), with: "_", all: true), with: "", all: true), 0, 24)
+    JS.slice(slugEdges.replace(notSlug.replace(JS.lowercase(s), with: "_", all: true), with: "", all: true), 0, 24)
 }
 
 /// Clamps to [lo, hi]; NaN lands on lo.

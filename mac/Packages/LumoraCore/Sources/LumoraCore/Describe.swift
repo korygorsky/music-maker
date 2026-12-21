@@ -4,32 +4,6 @@
 
 import Foundation
 
-/// A JSON value whose objects keep their keys in order.
-public indirect enum JSONValue: Equatable, Sendable {
-    case null
-    case bool(Bool)
-    case number(Double)
-    case string(String)
-    case array([JSONValue])
-    case object([JSONMember])
-
-    /// The value under a key of an object, if there is one.
-    public subscript(key: String) -> JSONValue? {
-        guard case .object(let members) = self else { return nil }
-        return members.first { $0.key == key }?.value
-    }
-}
-
-public struct JSONMember: Equatable, Sendable {
-    public var key: String
-    public var value: JSONValue
-
-    public init(_ key: String, _ value: JSONValue) {
-        self.key = key
-        self.value = value
-    }
-}
-
 private func verb(adding role: Role) -> String {
     switch role {
     case .chords: "compose.generate_harmony"
@@ -84,12 +58,12 @@ private func describeUpdate(_ t: Track, before: Song) -> JSONValue {
         JSONMember("action", .string(t.role.family == .melody ? "vocal.update" : "sound.update")),
         JSONMember("track", .string(prev?.id ?? t.id)),
     ]
-    if prev == nil || prev!.instrument != t.instrument { out.append(JSONMember("inst", .string(t.instrument.rawValue))) }
-    if prev == nil || prev!.pattern != t.pattern { out.append(JSONMember("pattern", .string(t.pattern.rawValue))) }
+    if prev?.instrument != t.instrument { out.append(JSONMember("inst", .string(t.instrument.rawValue))) }
+    if prev?.pattern != t.pattern { out.append(JSONMember("pattern", .string(t.pattern.rawValue))) }
     var fx: [JSONMember] = []
     for field in Fx.fields {
         let v = t.fx[keyPath: field.path]
-        if prev == nil || abs(prev!.fx[keyPath: field.path] - v) > 0.01 { fx.append(JSONMember(field.name, .number(JS.round2(v)))) }
+        if prev.map({ abs($0.fx[keyPath: field.path] - v) > 0.01 }) ?? true { fx.append(JSONMember(field.name, .number(JS.round2(v)))) }
     }
     if !fx.isEmpty { out.append(JSONMember("fx", .object(fx))) }
     if let prev {

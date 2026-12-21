@@ -355,7 +355,7 @@ struct ValidationGoldenTests {
             let schema = c.at("schema").string
             let input = c.at("input")
             let decoded = decode(schema, input)
-            let label = "\(schema) \(String(decoding: JSONWriter.data(input), as: UTF8.self).prefix(400))"
+            let label = "\(schema) \(input.text.prefix(400))"
             #expect((decoded != nil) == c.at("ok").bool, "\(label): zod says ok=\(c.at("ok").bool)")
             if let decoded, c.at("ok").bool { expectSame(decoded, c.at("output"), label) }
         }
@@ -364,9 +364,9 @@ struct ValidationGoldenTests {
     @Test func storedSongsReadBack() {
         for c in g.at("stored").array {
             let input = c.at("input")
-            let store = MemoryStore([SongLibrary.songsKey: String(decoding: JSONWriter.data(.array([input])), as: UTF8.self)])
+            let store = MemoryStore([SongLibrary.songsKey: JSONValue.array([input]).text])
             let kept = SongLibrary(store: store).list()
-            let label = String(decoding: JSONWriter.data(input), as: UTF8.self).prefix(400)
+            let label = input.text.prefix(400)
             #expect(kept.count == (c.at("kept").bool ? 1 : 0), "\(label)")
             if let first = kept.first { expectSame(json(first), c.at("output"), String(label)) }
         }

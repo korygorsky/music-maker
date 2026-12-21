@@ -30,7 +30,7 @@ public struct HitEvent: Equatable, Sendable {
 
 /// What a track plays on one step: a note (or chord) or a drum hit. Encodes as the web app's
 /// `{ kind: "note", ... }` / `{ kind: "hit", ... }`.
-public enum StepEvent: Equatable, Sendable, Codable {
+public enum StepEvent: Equatable, Sendable, Encodable {
     case note(NoteEvent)
     case hit(HitEvent)
 
@@ -49,22 +49,6 @@ public enum StepEvent: Equatable, Sendable, Codable {
     }
 
     enum CodingKeys: String, CodingKey { case kind, midis, len, velocity, offset, index, hit }
-
-    public init(from decoder: Decoder) throws {
-        let c = try decoder.container(keyedBy: CodingKeys.self)
-        switch try c.decode(String.self, forKey: .kind) {
-        case "note":
-            self = .note(NoteEvent(
-                midis: try c.decode([Int].self, forKey: .midis), len: try c.decode(Double.self, forKey: .len),
-                velocity: try c.decode(Double.self, forKey: .velocity), offset: try c.decode(Double.self, forKey: .offset),
-                index: try c.decodeIfPresent(Int.self, forKey: .index)
-            ))
-        case "hit":
-            self = .hit(HitEvent(hit: try c.decode(DrumHit.self, forKey: .hit), velocity: try c.decode(Double.self, forKey: .velocity), offset: try c.decode(Double.self, forKey: .offset)))
-        case let kind:
-            throw DecodingError.dataCorruptedError(forKey: .kind, in: c, debugDescription: "unknown kind \(kind)")
-        }
-    }
 
     public func encode(to encoder: Encoder) throws {
         var c = encoder.container(keyedBy: CodingKeys.self)
@@ -103,7 +87,9 @@ private func chordRhythm(_ pattern: Pattern) -> String {
     case .pulse: "x.o.x.o.x.o.x.o."
     case .syncopated: "x..x..x.....x..."
     case .houseStabs: "..x..x..x...x..x"
-    default: "x..............." // sustained, and the fallback
+    // Sustained, and the fallback for patterns that aren't chord patterns. The others are listed, not
+    // `default`, so a new pattern can't build until each table here says what it plays.
+    case .sustained, .melody, .root, .discoOctaves, .live, .walking, .up, .down, .updown, .random, .fourOnFloor, .disco, .house, .liveGroove, .breakbeat, .halftime, .eighths, .sixteenths, .offbeats, .backbeat, .quarters: "x..............."
     }
 }
 
@@ -114,7 +100,8 @@ private func bassRhythm(_ pattern: Pattern) -> String {
     case .walking: "x...o...o...o..."
     case .syncopated: "x..o..x...o..x.."
     case .offbeat: "..x...x...x...x."
-    default: "x...x...x...x..." // root, and the fallback
+    // Root, and the fallback for patterns that aren't bass patterns.
+    case .root, .sustained, .stabs, .pulse, .houseStabs, .melody, .up, .down, .updown, .random, .fourOnFloor, .disco, .house, .liveGroove, .breakbeat, .halftime, .eighths, .sixteenths, .offbeats, .backbeat, .quarters: "x...x...x...x..."
     }
 }
 
@@ -126,7 +113,9 @@ private func drumPattern(_ pattern: Pattern) -> [(DrumHit, String)] {
     case .liveGroove: [(.kick, "x...x...x...x..."), (.snare, "....x..g.g..x..g"), (.chh, "xoooxoooxoooxooo"), (.ohh, "..............o.")]
     case .breakbeat: [(.kick, "x.x.......x....."), (.snare, "....x..g.g..x..."), (.chh, "x.o.x.o.x.o.x.o.")]
     case .halftime: [(.kick, "x.........x....."), (.snare, "........x......."), (.chh, "x.o.x.o.x.o.x.o.")]
-    default: [(.kick, "x...x...x...x..."), (.clap, "....x.......x..."), (.chh, "..o...o...o...o.")] // four_on_floor
+    // Four on the floor, and the fallback for patterns that aren't drum patterns.
+    case .fourOnFloor, .sustained, .stabs, .offbeat, .pulse, .syncopated, .houseStabs, .melody, .root, .discoOctaves, .live, .walking, .up, .down, .updown, .random, .eighths, .sixteenths, .offbeats, .backbeat, .quarters:
+        [(.kick, "x...x...x...x..."), (.clap, "....x.......x..."), (.chh, "..o...o...o...o.")]
     }
 }
 
@@ -142,7 +131,8 @@ private func percRhythm(_ pattern: Pattern) -> String {
     case .offbeats: "..x...x...x...x."
     case .backbeat: "....x.......x..."
     case .quarters: "x...x...x...x..."
-    default: "x.o.x.o.x.o.x.o." // eighths, and the fallback
+    // Eighths, and the fallback for patterns that aren't percussion patterns.
+    case .eighths, .sustained, .stabs, .offbeat, .pulse, .syncopated, .houseStabs, .melody, .root, .discoOctaves, .live, .walking, .up, .down, .updown, .random, .fourOnFloor, .disco, .house, .liveGroove, .breakbeat, .halftime: "x.o.x.o.x.o.x.o."
     }
 }
 
@@ -310,8 +300,8 @@ public struct Arrangement: Sendable {
             return i < size ? i : cycle - i
         case .random:
             return Int((hash(seed, 3) * Double(size)).rounded(.down))
-        default:
-            return n % size
+        case .up, .sustained, .stabs, .offbeat, .pulse, .syncopated, .houseStabs, .melody, .root, .discoOctaves, .live, .walking, .fourOnFloor, .disco, .house, .liveGroove, .breakbeat, .halftime, .eighths, .sixteenths, .offbeats, .backbeat, .quarters:
+            return n % size // up, and the fallback
         }
     }
 

@@ -123,7 +123,7 @@ public func parseKey(_ text: String) -> Key {
     guard let m = keyPattern.exec(text), let tonicName = m[1], let tonic = parsePitchClass(tonicName) else {
         return Key(tonic: 0, mode: "minor", scale: scales["minor"]!, flats: true)
     }
-    let word = (m[2] ?? "major").lowercased()
+    let word = JS.lowercase(m[2] ?? "major")
     let mode = word == "m" || word == "min" ? "minor" : word == "maj" ? "major" : scales[word] != nil ? word : "major"
     let acc = JS.replaceFirst(JS.replaceFirst(JS.slice(tonicName, 1), "♯", "#"), "♭", "b")
     let flats = acc == "b" || (acc.isEmpty && flatMajors.contains(mod(tonic - (modeOffset[mode] ?? 0), 12)))

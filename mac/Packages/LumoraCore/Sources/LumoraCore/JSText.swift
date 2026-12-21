@@ -14,6 +14,12 @@ enum JS {
     /// String.prototype.length.
     static func length(_ s: String) -> Int { s.utf16.count }
 
+    private static let posix = Locale(identifier: "en_US_POSIX")
+
+    /// String.prototype.toLowerCase: full Unicode case mapping with context, so a final sigma becomes "ς".
+    /// Swift's lowercased() maps letter by letter and doesn't.
+    static func lowercase(_ s: String) -> String { s.lowercased(with: posix) }
+
     /// String.prototype.trim.
     static func trim(_ s: String) -> String {
         let units = Array(s.utf16)
@@ -41,7 +47,7 @@ enum JS {
     /// The first character upper-cased, as `s.charAt(0).toUpperCase() + s.slice(1)`.
     static func capitalize(_ s: String) -> String {
         guard !s.isEmpty else { return s }
-        return slice(s, 0, 1).uppercased() + slice(s, 1)
+        return slice(s, 0, 1).uppercased(with: posix) + slice(s, 1)
     }
 
     /// Math.round: halves round up, toward +infinity.

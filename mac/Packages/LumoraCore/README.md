@@ -18,12 +18,13 @@ cd mac/Packages/LumoraCore && swift test
 | `Ops.swift` | `song/ops.ts` | `applyOps(song, ops, takes:)` → `ApplyResult` (song, record request, warnings); `Track(role, id:)` (makeTrack) and `track.with { … }`; `attachTake`, `toggleMuted`, `togglePlaying`, `findTrack`, `uniqueId` |
 | `Patterns.swift` | `song/patterns.ts` | `Arrangement(song:takes:)`, whose `events(for:at:)` gives a track's `StepEvent`s (notes and drum hits) for one 16th step, and `chord(at:)`. The free functions `eventsAt` and `chordAt` do the same in one call. Build an `Arrangement` once per song change: it voices every chord up front. |
 | `LocalParser.swift` | `intent/localParser.ts` | `parseLocally(transcript, song:, context:)` → `Intent`, the offline rules; `extractProgression`, `parseSongCommand` |
-| `Describe.swift` | `ui/describe.ts` | `describeOp(op, before:, after:)` → `JSONValue` (objects keep their key order) for the JSON panel |
+| `Describe.swift` | `ui/describe.ts` | `describeOp(op, before:, after:)` → `JSONValue`, for the JSON panel |
+| `JSONValue.swift` | (none) | `JSONValue`: JSON whose objects keep their key order, as JavaScript's do. `.text` prints it and `JSONValue(parsing:)` reads it. JSONEncoder and JSONSerialization don't keep key order. |
 | `TapTempo.swift` | `input/tapTempo.ts` | `TapTempo`, a value type: `tap(at: ms)`, `reset()` |
 | `Library.swift` | `app/library.ts` | `SongLibrary(store:)`; the `KeyValueStore` protocol with `JSONFileStore` (one JSON file per key in Application Support: `JSONFileStore.applicationSupport()`) and `MemoryStore` for tests; `importWebSongs(json)` to bring over the web app's songs |
 | `Session.swift` | `app/session.ts` | `@MainActor Session`: the song, the takes and the conversation; `subscribe` to hear every change |
 | `SongDocument.swift` | `app/songDocument.ts` | `@MainActor SongDocument`: which kept song is open, its name, autosave 400 ms after an edit. Takes a `Scheduler` (`MainActorScheduler` by default) and a clock, so tests drive time by hand. |
-| `JSMath.swift`, `JSText.swift` | (none) | JavaScript's `Math.sin`, string and regex behaviour, so the port computes exactly what the web app computes |
+| `JSMath.swift`, `JSText.swift` | (none) | JavaScript's `Math.sin`, string and regex behaviour, so the port computes exactly what the web app computes. That includes `toLowerCase`, whose final sigma Swift's `lowercased()` gets wrong. |
 
 The saved-song keys are the web app's (`music-maker.songs`, `music-maker.open`), stored as
 `music-maker.songs.json` and `music-maker.open.json`. A web app's localStorage value for `music-maker.songs`
@@ -92,6 +93,9 @@ because of `Math.sin` (next section).
   failure "Can't save songs on this Mac" (web: "Can't save in this browser"), and the storage warning ends
   "songs won't be kept after Lumora quits" (web: "after a reload").
 - **`importWebSongs`** is new: it adds the web app's songs, keeping the Mac's own copy when an id is in both.
+- **Half an emoji.** A song name is cut to 60 UTF-16 units. When the cut falls inside an emoji, JavaScript keeps
+  the lone half, but a Swift `String` can't hold one, so it becomes U+FFFD. The goldens can't see this
+  difference: their reader makes the same replacement.
 
 ## TypeScript bugs found while porting (not fixed: the web app's behaviour is unchanged)
 

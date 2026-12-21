@@ -36,7 +36,6 @@ import {
   type LibraryView,
   type MelodyTake,
   type Op,
-  type Role,
   type Song,
   type Track,
 } from "../../src/song/schema";
