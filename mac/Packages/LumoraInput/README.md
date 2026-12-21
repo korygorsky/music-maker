@@ -20,12 +20,13 @@ spoken commands from audio files to the real on-device recognizer, about 17 s in
 | File | Ported from | What it gives you |
 | --- | --- | --- |
 | `Pitch.swift` | `pitch.ts` | `detectPitch` (YIN, on vDSP), `voicedPitch`, `rms`, `levelMeter`, `NoteSegmenter`, `quantize` → Core's `MelodyNote`s, `beatLabel`, `minVoiceLevel` |
-| `PitchTracker.swift` | the recorder's analyser polling | `PitchTracker`: samples in any chunk size → a `PitchFrame` every 12 ms over the latest 2048 samples. `AudioFileSamples` reads a file as mono Float32. |
+| `PitchTracker.swift` | the recorder's analyser polling | `PitchTracker`: samples in any chunk size → a `PitchFrame` every 12 ms over the latest 2048 samples. |
+| `AudioSamples.swift` | (none) | `AudioFileSamples` reads a file as mono Float32, the way the mic delivers it. |
 | `Microphone.swift` | `microphone.ts` | `@MainActor Microphone`: `open()`, `use(id)` (switch input, remembered under the web app's key `music-maker.mic`), `setMuted`, `close()`, `subscribe` (status), `subscribeLevel` (0–1 meter), `listen` (the samples, on the audio thread). `MicStatus` is closed, open (device, inputs, sample rate) or blocked (`MicError`: denied, no input, gone, failed). |
 | `SystemMicDriver.swift` | `getUserMedia`, `enumerateDevices` | The real driver: Core Audio lists the inputs (id = device UID, which survives restarts), AVAudioEngine opens one. Raw input, never voice processing. Restarts itself when the hardware's format changes; reports the input gone when it's unplugged. |
-| `MelodyRecorder.swift` | `recorder.ts` | `@MainActor MelodyRecorder(clock:microphone:)`: `record(bars:progress:)` → Core's `RecordedMelody`, `cancel()`. `Take` is the pure part (frames in, progress and notes out). `BarClock` is what it needs from the music's clock. |
-| `Speech/SpeechInput.swift` | `speech.ts` | `@MainActor SpeechInput(recognizer:callbacks:)`: the web app's state machine unchanged (hands-free and push-to-talk, holding, mute, lyrics routing, restarts, the interim flush), driving a `Recognizer` in place of the browser's SpeechRecognition. |
-| `Speech/AnalyzerRecognizer.swift` | `mac/Lumora/SpeechBridge.swift` (the spike) | `AnalyzerRecognizer`: SpeechAnalyzer + SpeechTranscriber, on-device, with the music vocabulary as contextual strings. Audio sources: `MicrophoneSpeechAudio` (the app's mic), `DefaultInputSpeechAudio` (the spike's own engine on the default input), `FileSpeechAudio` (tests). |
+| `MelodyRecorder.swift` | `recorder.ts` | `@MainActor MelodyRecorder(clock:microphone:)`: `record(bars:progress:)` → Core's `RecordedMelody`; `cancel()` or cancelling the calling task ends a take. `Take` is the pure part (frames in, progress and notes out). `BarClock` is what it needs from the music's clock. `FrameSource` turns mic buffers into frames on the audio thread. |
+| `Speech/SpeechInput.swift` | `speech.ts` | `@MainActor SpeechInput(recognizer:callbacks:)`: the web app's state machine (hands-free and push-to-talk, holding, mute, lyrics routing, restarts, the interim flush), driving a `Recognizer` in place of the browser's SpeechRecognition. A session reports one `RecognitionEvent` enum (started, result, error, ended). |
+| `Speech/AnalyzerRecognizer.swift` | `mac/Lumora/SpeechBridge.swift` (the spike) | `AnalyzerRecognizer`: SpeechAnalyzer + SpeechTranscriber, on-device, with the music vocabulary as contextual strings. Audio sources: `MicrophoneSpeechAudio` (the app's mic) and `FileSpeechAudio` (tests). |
 | `Speech/MusicVocabulary.swift` | the spike's `MusicVocabulary` | The phrases the recognizer is told to expect, and `commandText`, which puts right what it still mishears: "baseline", "base line" and "vaseline" become "bassline"; "the base" and "base guitar" become bass. Commands only; lyrics are left as sung. |
 
 ## Wiring it into the app
@@ -37,11 +38,13 @@ let speech = SpeechInput(recognizer: AnalyzerRecognizer { MicrophoneSpeechAudio(
                          callbacks: SpeechCallbacks(onInterim: …, onFinal: { text, route in … }, onState: …))
 ```
 
-`AudioEngine` already has `now`, `bpm`, `barSeconds()`, `nextBar(minLead:)` and `duck(_:at:)`, so
-`extension AudioEngine: BarClock {}` in the app target is enough to start. Two requirements have defaults worth
-replacing there: `singerLatency` (default 10 ms, the web app's margin; the engine's output latency plus its
-`masterLatency` is the real figure) and `clockTime(hostSeconds:)` (default: assumes the audio clock runs in step
-with the host clock, which holds within a take).
+`AudioEngine` already has `now`, `bpm`, `barSeconds()`, `nextBar(minLead:)` and `duck(_:at:)`. The app target
+adds the other two `BarClock` requirements, which have no defaults on purpose:
+
+- `singerLatency`: how late the singer hears the music, plus the mic's delay. The web app used the output latency
+  the browser reported plus 10 ms; here, the engine's output latency plus its `masterLatency`, plus 10 ms.
+- `clockTime(hostSeconds:)`: a mic buffer's host time on the engine's clock. `now - (hostSeconds() - h)` holds
+  for an audio clock within a take.
 
 Mute is wired once: `Microphone.setMuted` silences the samples for everything that listens (the recorder and
 `MicrophoneSpeechAudio`), and `SpeechInput.setMuted` stops the recognizer. The app calls both, as the web app does.
@@ -97,6 +100,8 @@ run a take from the sung phrase through a fake mic and clock and get the golden 
   message. The status carries the sample rate instead of an `AnalyserNode`.
 - **"bassline" fixes.** Commands go through `MusicVocabulary.commandText` (see above); the web app has no such
   step.
+- **No retry storm.** A session that ends without starting (no mic to open, say) waits twice as long before each
+  new try, up to 5 s; the web app retried every 150 ms.
 - **A recognizer that can't run says so.** No on-device model reports `unsupported`, where the web app only knew
   "unsupported" when the browser had no SpeechRecognition at all.
 

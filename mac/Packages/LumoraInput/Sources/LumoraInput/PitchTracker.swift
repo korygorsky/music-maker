@@ -1,7 +1,6 @@
 // Turns a stream of mic samples into pitch frames. The web app polled an AnalyserNode every 12 ms and read its
 // latest 2048 samples; this does the same on a fixed hop of the samples themselves, so the frames don't depend
 // on when a timer happens to fire, and the same audio always gives the same frames (from a mic or a file).
-import AVFoundation
 
 public struct PitchTracker: Sendable {
     /// Samples per frame: the web analyser's fftSize.
@@ -49,52 +48,4 @@ public struct PitchTracker: Sendable {
         }
         return frames
     }
-}
-
-/// Mono Float32 samples from an audio file (channels averaged), as the mic would deliver them.
-public struct AudioFileSamples: Sendable {
-    public let samples: [Float]
-    public let sampleRate: Double
-
-    public init(contentsOf url: URL) throws {
-        let file = try AVAudioFile(forReading: url, commonFormat: .pcmFormatFloat32, interleaved: false)
-        let format = file.processingFormat
-        guard let pcm = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: AVAudioFrameCount(file.length)) else {
-            throw CocoaError(.fileReadCorruptFile)
-        }
-        try file.read(into: pcm)
-        sampleRate = format.sampleRate
-        samples = monoSamples(pcm)
-    }
-}
-
-/// The buffer's samples as one channel: the first channel as is, or all of them averaged.
-func monoSamples(_ buffer: AVReadOnlyAudioPCMBuffer) -> [Float] {
-    let count = buffer.frameLength
-    let channels = Int(buffer.format.channelCount)
-    var mono = [Float](repeating: 0, count: count)
-    for c in 0..<channels {
-        guard case let .float(span) = buffer.channelData(c) else { return [] }
-        for i in 0..<min(count, span.count) { mono[i] += span[i] }
-    }
-    if channels > 1 {
-        let scale = 1 / Float(channels)
-        for i in 0..<count { mono[i] *= scale }
-    }
-    return mono
-}
-
-/// The buffer's samples as one channel: the first channel as is, or all of them averaged.
-func monoSamples(_ pcm: AVAudioPCMBuffer) -> [Float] {
-    let count = Int(pcm.frameLength)
-    let channels = Int(pcm.format.channelCount)
-    guard let data = pcm.floatChannelData, count > 0, channels > 0 else { return [] }
-    if channels == 1 { return Array(UnsafeBufferPointer(start: data[0], count: count)) }
-    var mono = [Float](repeating: 0, count: count)
-    for c in 0..<channels {
-        for i in 0..<count { mono[i] += data[c][i] }
-    }
-    let scale = 1 / Float(channels)
-    for i in 0..<count { mono[i] *= scale }
-    return mono
 }

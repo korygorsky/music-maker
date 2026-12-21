@@ -20,12 +20,14 @@ final class ManualScheduler: Scheduler {
         return ScheduledWork { [weak self] in MainActor.assumeIsolated { self?.queue.removeAll { $0.id == id } } }
     }
 
+    /// Runs everything due by `time` in order, each at its own time, so work it schedules counts from then.
     func advance(to time: Double) {
-        now = time
         while let i = queue.indices.filter({ queue[$0].at <= time }).min(by: { queue[$0].at < queue[$1].at }) {
             let item = queue.remove(at: i)
+            now = item.at
             item.work()
         }
+        now = time
     }
 }
 
@@ -187,6 +189,32 @@ struct WiredRecorderTests {
         scheduler.advance(to: 1.6)
         #expect(try await result.value == nil)
         #expect(clock.ducks.last?.0 == false)
+    }
+
+    @Test func cancellingTheCallingTaskEndsTheTake() async throws {
+        let (recorder, _) = makeRecorder()
+        let result = Task { try await recorder.record(bars: 2, progress: log) }
+        await settle()
+        #expect(recorder.isRecording)
+        result.cancel()
+        #expect(try await result.value == nil)
+        #expect(!recorder.isRecording)
+    }
+
+    @Test func framesFromAnEndedTakeNeverReachTheNext() async throws {
+        let (recorder, _) = makeRecorder()
+        let first = Task { try await recorder.record(bars: 1, progress: log) }
+        await settle()
+        // Sung into the first take, then it's cancelled before those frames are heard.
+        driver.opened.last?.send((0..<4800).map { Float(sin(Double($0) * 2 * .pi * 440 / 48000) * 0.3) }, at: 1.5)
+        recorder.cancel()
+        _ = try await first.value
+        let second = Task { try await recorder.record(bars: 1, progress: log) }
+        log.live = []
+        await settle()
+        #expect(log.live.allSatisfy { $0 == nil })
+        recorder.cancel()
+        _ = try await second.value
     }
 
     @Test func cancelEndsTheTake() async throws {

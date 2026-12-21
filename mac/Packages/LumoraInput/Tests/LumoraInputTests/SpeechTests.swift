@@ -12,30 +12,27 @@ final class FakeRecognizer: Recognizer {
     var isSupported = true
     var started = 0
     var live: [FakeSession] = []
-    var refuseNextStart = false
 
-    func makeSession() -> RecognitionSession { FakeSession(owner: self) }
+    func makeSession(onEvent: @escaping @MainActor (RecognitionEvent) -> Void) -> RecognitionSession {
+        FakeSession(owner: self, onEvent: onEvent)
+    }
 }
 
 @MainActor
 final class FakeSession: RecognitionSession {
-    var onStart: (() -> Void)?
-    var onResult: ((String, Bool) -> Void)?
-    var onError: ((RecognitionError) -> Void)?
-    var onEnd: (() -> Void)?
     private weak var owner: FakeRecognizer?
+    let send: @MainActor (RecognitionEvent) -> Void
 
-    init(owner: FakeRecognizer) { self.owner = owner }
+    init(owner: FakeRecognizer, onEvent: @escaping @MainActor (RecognitionEvent) -> Void) {
+        self.owner = owner
+        send = onEvent
+    }
 
-    func start() throws {
-        guard let owner else { return }
-        if owner.refuseNextStart {
-            owner.refuseNextStart = false
-            throw RecognitionError.failed("busy")
-        }
-        owner.started += 1
-        owner.live.append(self)
-        onStart?()
+    /// Starts at once, as the web test's fake did.
+    func start() {
+        owner?.started += 1
+        owner?.live.append(self)
+        send(.started)
     }
 
     /// Ends at once, as the web test's fake did.
@@ -43,7 +40,40 @@ final class FakeSession: RecognitionSession {
 
     func end() {
         owner?.live.removeAll { $0 === self }
-        onEnd?()
+        send(.ended)
+    }
+
+    /// A session that couldn't start (no mic): an error, then the end, without ever saying it started.
+    func failToStart() {
+        owner?.live.removeAll { $0 === self }
+        send(.error(.failed("no mic")))
+        send(.ended)
+    }
+}
+
+/// A recognizer whose sessions never start (no mic to open).
+@MainActor
+final class FailingRecognizer: Recognizer {
+    var isSupported = true
+    var attempts = 0
+
+    func makeSession(onEvent: @escaping @MainActor (RecognitionEvent) -> Void) -> RecognitionSession {
+        FailingSession(owner: self, send: onEvent)
+    }
+
+    final class FailingSession: RecognitionSession {
+        let owner: FailingRecognizer
+        let send: @MainActor (RecognitionEvent) -> Void
+        init(owner: FailingRecognizer, send: @escaping @MainActor (RecognitionEvent) -> Void) {
+            self.owner = owner
+            self.send = send
+        }
+        func start() {
+            owner.attempts += 1
+            send(.error(.failed("No microphone")))
+            send(.ended)
+        }
+        func stop() {}
     }
 }
 
@@ -119,11 +149,11 @@ struct SpeechInputTests {
         let speech = make()
         speech.enable()
         let session = recognizer.live[0]
-        session.onResult?("bring in a", false)
+        session.send(.result(text: "bring in a", isFinal: false))
         #expect(log.interims.last == "bring in a")
-        session.onResult?("Bring in a baseline.", true)
+        session.send(.result(text: "Bring in a baseline.", isFinal: true))
         speech.setRoute(.lyrics)
-        session.onResult?("all along the baseline", true)
+        session.send(.result(text: "all along the baseline", isFinal: true))
         #expect(log.finals.map(\.0) == ["Bring in a bassline.", "all along the baseline"]) // lyrics are left as sung
         #expect(log.finals.map(\.1) == [.command, .lyrics])
         #expect(log.interims.last == "")
@@ -134,7 +164,7 @@ struct SpeechInputTests {
         speech.setMode(.pushToTalk)
         speech.enable()
         speech.holdStart()
-        recognizer.live[0].onResult?("make it louder", false)
+        recognizer.live[0].send(.result(text: "make it louder", isFinal: false))
         speech.holdEnd()
         scheduler.advance(to: 1.1)
         #expect(log.finals.isEmpty)
@@ -149,9 +179,9 @@ struct SpeechInputTests {
         speech.enable()
         speech.holdStart()
         let session = recognizer.live[0]
-        session.onResult?("make it", false)
+        session.send(.result(text: "make it", isFinal: false))
         speech.holdEnd()
-        session.onResult?("Make it louder.", true)
+        session.send(.result(text: "Make it louder.", isFinal: true))
         scheduler.advance(to: 2)
         #expect(log.finals.map(\.0) == ["Make it louder."])
     }
@@ -159,7 +189,7 @@ struct SpeechInputTests {
     @Test func aRefusedMicBlocksUntilTheAppStartsAgain() {
         let speech = make()
         speech.enable()
-        recognizer.live[0].onError?(.notAllowed)
+        recognizer.live[0].send(.error(.notAllowed))
         recognizer.live[0].end()
         scheduler.advance(to: 1)
         #expect(recognizer.started == 1)
@@ -176,14 +206,37 @@ struct SpeechInputTests {
         #expect(log.states.last == .unsupported)
     }
 
-    @Test func triesAgainWhenASessionWontStart() {
-        recognizer.refuseNextStart = true
+    @Test func backsOffWhileSessionsCantStartAndRecoversWhenOneDoes() {
+        let failing = FailingRecognizer()
+        let speech = SpeechInput(recognizer: failing, callbacks: log.callbacks, scheduler: scheduler)
+        speech.enable()
+        #expect(failing.attempts == 1)
+        // 0.3, 0.6, 1.2, 2.4, 4.8, then every 5 s: not every 150 ms.
+        scheduler.advance(to: 10)
+        #expect(failing.attempts == 6)
+        scheduler.advance(to: 60)
+        #expect(failing.attempts == 16)
+    }
+
+    @Test func aSessionThatStartsResetsTheBackoff() {
         let speech = make()
         speech.enable()
-        #expect(recognizer.started == 0)
-        scheduler.advance(to: 0.35)
-        #expect(recognizer.started == 1)
-        #expect(log.states.last == .listening)
+        recognizer.live[0].end()
+        scheduler.advance(to: 0.15)
+        #expect(recognizer.started == 2)
+        recognizer.live[0].end()
+        scheduler.advance(to: 0.3)
+        #expect(recognizer.started == 3) // each ended after starting: the normal 150 ms
+    }
+
+    @Test func ignoresEventsFromASessionThatsBeenReplaced() {
+        let speech = make()
+        speech.enable()
+        let old = recognizer.live[0]
+        old.end()
+        scheduler.advance(to: 0.2)
+        old.send(.result(text: "stale", isFinal: true))
+        #expect(log.finals.isEmpty)
     }
 
     @Test func reportsTheIdleStateOnceASessionHasEnded() {
@@ -234,14 +287,18 @@ struct AnalyzerRecognizerTests {
     /// Runs one file through a session and returns the finished phrases.
     func transcribe(_ file: String) async throws -> [String] {
         let audio = try FileSpeechAudio(url: audioFixture(file))
-        let session = AnalyzerRecognizer(locale: Locale(identifier: "en-US")) { audio }.makeSession()
         var finals: [String] = []
         var errors: [RecognitionError] = []
-        try await withCheckedThrowingContinuation { (done: CheckedContinuation<Void, Error>) in
-            session.onResult = { text, isFinal in if isFinal { finals.append(text) } }
-            session.onError = { errors.append($0) }
-            session.onEnd = { done.resume() }
-            do { try session.start() } catch { done.resume(throwing: error) }
+        await withCheckedContinuation { (done: CheckedContinuation<Void, Never>) in
+            let session = AnalyzerRecognizer(locale: Locale(identifier: "en-US")) { audio }.makeSession { event in
+                switch event {
+                case let .result(text, true): finals.append(text)
+                case let .error(error): errors.append(error)
+                case .ended: done.resume()
+                default: break
+                }
+            }
+            session.start()
             // The file and its trailing silence are fed at once; give the recognizer time, then finalize.
             Task { @MainActor in
                 try? await Task.sleep(for: .seconds(4))

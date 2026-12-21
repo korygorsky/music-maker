@@ -42,8 +42,9 @@ public final class SystemMicDriver: MicDriver {
         return (defaultName, devices)
     }
 
-    public func open(_ id: String, deliver: @escaping @Sendable (MicSamples) -> Void, ended: @escaping @MainActor () -> Void) async throws -> any MicConnection {
-        let connection = SystemMicConnection(id: id, deliver: deliver, ended: ended)
+    public func open(_ id: String, deliver: @escaping @Sendable (MicSamples) -> Void,
+                     events: @escaping @MainActor (any MicConnection, MicEvent) -> Void) async throws -> any MicConnection {
+        let connection = SystemMicConnection(id: id, deliver: deliver, events: events)
         try connection.start()
         return connection
     }
@@ -55,16 +56,16 @@ public final class SystemMicDriver: MicDriver {
 final class SystemMicConnection: MicConnection {
     private let id: String
     private let deliver: @Sendable (MicSamples) -> Void
-    private let ended: @MainActor () -> Void
-    private var engine = AVAudioEngine()
+    private let events: @MainActor (any MicConnection, MicEvent) -> Void
+    private var engine: AVAudioEngine?
     private var observer: NSObjectProtocol?
     private(set) var sampleRate = 0.0
     private var closed = false
 
-    init(id: String, deliver: @escaping @Sendable (MicSamples) -> Void, ended: @escaping @MainActor () -> Void) {
+    init(id: String, deliver: @escaping @Sendable (MicSamples) -> Void, events: @escaping @MainActor (any MicConnection, MicEvent) -> Void) {
         self.id = id
         self.deliver = deliver
-        self.ended = ended
+        self.events = events
     }
 
     func start() throws {
@@ -114,8 +115,9 @@ final class SystemMicConnection: MicConnection {
     private func stopEngine() {
         if let observer { NotificationCenter.default.removeObserver(observer) }
         observer = nil
-        engine.inputNode.removeTap(onBus: 0)
-        engine.stop()
+        engine?.inputNode.removeTap(onBus: 0)
+        engine?.stop()
+        engine = nil
     }
 
     /// The hardware changed under the engine (which stops it): open the same input again, or report it gone.
@@ -124,9 +126,10 @@ final class SystemMicConnection: MicConnection {
         stopEngine()
         do {
             try start()
+            events(self, .restarted)
         } catch {
             closed = true
-            ended()
+            events(self, .ended)
         }
     }
 }

@@ -121,7 +121,8 @@ public struct PitchFrame: Equatable, Sendable {
 /// Groups pitch frames into notes. A frame with no pitch is silence. A note ends on silence or when the pitch
 /// moves more than `jump` semitones away from where the note settled; very short blips are dropped.
 public struct NoteSegmenter: Sendable {
-    private var frames: [PitchFrame] = []
+    /// The voiced frames of the note in progress, with their pitch as a (fractional) MIDI note.
+    private var frames: [(time: Double, midi: Double, level: Double)] = []
     private var done: [SungNote] = []
     private let jump: Double
     private let minDuration: Double
@@ -134,16 +135,13 @@ public struct NoteSegmenter: Sendable {
     /// Adds a frame. Returns the note it finished, if any.
     public mutating func push(_ frame: PitchFrame) -> SungNote? {
         guard let hz = frame.hz else { return flush(at: frame.time) }
-        let midi = hzToMidi(hz)
-        if frames.count >= 3 {
-            let settled = median(frames.map { hzToMidi($0.hz!) })
-            if abs(midi - settled) > jump {
-                let finished = flush(at: frame.time)
-                frames.append(frame)
-                return finished
-            }
+        let voiced = (time: frame.time, midi: hzToMidi(hz), level: frame.level)
+        if frames.count >= 3, abs(voiced.midi - median(frames.map(\.midi))) > jump {
+            let finished = flush(at: frame.time)
+            frames.append(voiced)
+            return finished
         }
-        frames.append(frame)
+        frames.append(voiced)
         return nil
     }
 
@@ -156,7 +154,7 @@ public struct NoteSegmenter: Sendable {
         let start = frames[0].time
         let end = max(time, frames[frames.count - 1].time)
         if end - start < minDuration { return nil }
-        let midi = median(frames.map { hzToMidi($0.hz!) })
+        let midi = median(frames.map(\.midi))
         let note = SungNote(start: start, end: end, midi: midi, hz: midiToHz(midi), level: frames.map(\.level).max()!)
         done.append(note)
         return note
@@ -165,7 +163,7 @@ public struct NoteSegmenter: Sendable {
     /// The note being sung right now (for the live HUD).
     public func current() -> (midi: Double, start: Double)? {
         guard frames.count >= 2 else { return nil }
-        return (median(frames.map { hzToMidi($0.hz!) }), frames[0].time)
+        return (median(frames.map(\.midi)), frames[0].time)
     }
 
     /// Every note finished so far.

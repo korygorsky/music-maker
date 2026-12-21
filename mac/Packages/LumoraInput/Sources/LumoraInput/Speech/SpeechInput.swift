@@ -28,18 +28,21 @@ public enum RecognitionError: Error, Equatable, Sendable {
     case failed(String)
 }
 
+/// What a recognition session reports, in the order it happens. `ended` always comes last, after any error and
+/// any last results.
+public enum RecognitionEvent: Equatable, Sendable {
+    case started
+    /// Unfinished words as they change (`isFinal` false), then each finished phrase.
+    case result(text: String, isFinal: Bool)
+    case error(RecognitionError)
+    case ended
+}
+
 /// One stretch of listening, from start until it's stopped or fails. The browser's SpeechRecognition object.
 @MainActor
 public protocol RecognitionSession: AnyObject {
-    var onStart: (() -> Void)? { get set }
-    /// Unfinished words as they change (`isFinal` false), then each finished phrase.
-    var onResult: ((_ text: String, _ isFinal: Bool) -> Void)? { get set }
-    var onError: ((RecognitionError) -> Void)? { get set }
-    /// Always called once the session is over, after any error and any last results.
-    var onEnd: (() -> Void)? { get set }
-    /// Throws if a session can't start right now (the last one hasn't let go yet).
-    func start() throws
-    /// Stops listening; what was heard is still finalized and reported before `onEnd`.
+    func start()
+    /// Stops listening; what was heard is still finalized and reported before `ended`.
     func stop()
 }
 
@@ -47,7 +50,8 @@ public protocol RecognitionSession: AnyObject {
 public protocol Recognizer: AnyObject {
     /// False when this Mac can't recognize speech at all.
     var isSupported: Bool { get }
-    func makeSession() -> RecognitionSession
+    /// A new session, which reports everything to `onEvent` on the main actor.
+    func makeSession(onEvent: @escaping @MainActor (RecognitionEvent) -> Void) -> RecognitionSession
 }
 
 public struct SpeechCallbacks {
@@ -78,11 +82,15 @@ public final class SpeechInput {
     private var running = false
     private var pendingInterim = ""
     private var interimTimer: ScheduledWork?
-    private var retry: ScheduledWork?
+    private var restart: ScheduledWork?
+    /// Counts sessions, so a late event from one that's been replaced is ignored.
+    private var sessionNumber = 0
+    /// Sessions in a row that ended without ever starting (no mic, say): each waits twice as long to try again.
+    private var failedStarts = 0
 
-    /// How long after a session ends to start the next, and how long to wait when one won't start.
+    /// How long after a session ends to start the next. One that never started backs off from here to `maxBackoff`.
     static let restartDelay: Duration = .milliseconds(150)
-    static let retryDelay: Duration = .milliseconds(300)
+    static let maxBackoff: Duration = .seconds(5)
     /// After push-to-talk lets go: if no final arrives in this long, the last unfinished words are used.
     static let interimFlushDelay: Duration = .milliseconds(1200)
 
@@ -153,46 +161,45 @@ public final class SpeechInput {
 
     private func begin() {
         guard !unsupported, !running, session == nil else { return }
-        let session = recognizer.makeSession()
-        session.onStart = { [weak self] in
-            guard let self else { return }
-            running = true
-            cb.onState(.listening)
-        }
-        session.onResult = { [weak self] text, isFinal in self?.heard(text, isFinal: isFinal) }
-        session.onError = { [weak self] error in
-            guard let self else { return }
-            switch error {
-            case .notAllowed:
-                blocked = true
-                cb.onState(.blocked)
-            case .unavailable:
-                unsupported = true
-                cb.onState(.unsupported)
-            case .failed:
-                break // the session ends; onEnd restarts it if still wanted
-            }
-        }
-        session.onEnd = { [weak self, weak session] in
-            guard let self, let session, self.session === session else { return }
-            running = false
-            self.session = nil
-            if wanted { schedule(after: Self.restartDelay) }
-            else if !blocked, !unsupported { cb.onState(idleState) }
+        sessionNumber += 1
+        let number = sessionNumber
+        let session = recognizer.makeSession { [weak self] event in
+            guard let self, number == sessionNumber else { return }
+            handle(event)
         }
         self.session = session
-        do {
-            try session.start()
-        } catch {
-            // The last session hasn't fully let go; try again shortly.
-            self.session = nil
-            schedule(after: Self.retryDelay)
+        session.start()
+    }
+
+    private func handle(_ event: RecognitionEvent) {
+        switch event {
+        case .started:
+            running = true
+            failedStarts = 0
+            cb.onState(.listening)
+        case let .result(text, isFinal):
+            heard(text, isFinal: isFinal)
+        case .error(.notAllowed):
+            blocked = true
+            cb.onState(.blocked)
+        case .error(.unavailable):
+            unsupported = true
+            cb.onState(.unsupported)
+        case .error(.failed):
+            break // the session ends; .ended restarts it if still wanted
+        case .ended:
+            if !running { failedStarts += 1 }
+            running = false
+            session = nil
+            if wanted { scheduleRestart() }
+            else if !blocked, !unsupported { cb.onState(idleState) }
         }
     }
 
-    private func schedule(after delay: Duration) {
-        retry?.cancel()
-        retry = scheduler.schedule(after: delay) { [weak self] in
+    private func scheduleRestart() {
+        let backoff = Self.restartDelay * (1 << min(failedStarts, 6))
+        restart?.cancel()
+        restart = scheduler.schedule(after: failedStarts == 0 ? Self.restartDelay : min(backoff, Self.maxBackoff)) { [weak self] in
             guard let self, wanted else { return }
             begin()
         }

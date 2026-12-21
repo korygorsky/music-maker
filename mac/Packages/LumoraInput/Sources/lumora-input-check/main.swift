@@ -36,16 +36,15 @@ struct Options {
 
 /// Collects the frames heard, from the mic's audio thread.
 final class Frames: Sendable {
-    private let state = Mutex<(PitchTracker?, [PitchFrame])>((nil, []))
+    private let source = FrameSource()
+    private let heard = Mutex<[PitchFrame]>([])
 
     func push(_ samples: MicSamples) {
-        state.withLock { s in
-            if s.0 == nil { s.0 = PitchTracker(sampleRate: samples.sampleRate) }
-            s.1 += s.0!.push(samples.samples)
-        }
+        let frames = source.push(samples)
+        heard.withLock { $0 += frames }
     }
 
-    var all: [PitchFrame] { state.withLock { $0.1 } }
+    var all: [PitchFrame] { heard.withLock { $0 } }
 }
 
 func report(_ frames: [PitchFrame], bpm: Double) {

@@ -18,55 +18,35 @@ public final class AnalyzerRecognizer: Recognizer {
 
     public var isSupported: Bool { SpeechTranscriber.isAvailable }
 
-    public func makeSession() -> RecognitionSession { AnalyzerSession(locale: locale, audio: audio()) }
+    public func makeSession(onEvent: @escaping @MainActor (RecognitionEvent) -> Void) -> RecognitionSession {
+        AnalyzerSession(locale: locale, audio: audio(), onEvent: onEvent)
+    }
 }
 
 /// One session, as `SpeechInput` sees it. Events arrive on the main actor, in order.
 @MainActor
 final class AnalyzerSession: RecognitionSession {
-    var onStart: (() -> Void)?
-    var onResult: ((String, Bool) -> Void)?
-    var onError: ((RecognitionError) -> Void)?
-    var onEnd: (() -> Void)?
     private let session: SpeechSession
-    private var started = false
 
-    init(locale: Locale, audio: SpeechAudio) {
-        let events = AsyncStream<SpeechEvent>.makeStream()
+    init(locale: Locale, audio: SpeechAudio, onEvent: @escaping @MainActor (RecognitionEvent) -> Void) {
+        let events = AsyncStream<RecognitionEvent>.makeStream()
         session = SpeechSession(locale: locale, audio: audio) { events.continuation.yield($0) }
         // One consumer, so the events keep their order on the way to the main actor.
-        Task { @MainActor [weak self] in
+        Task { @MainActor in
             for await event in events.stream {
-                guard let self else { return }
-                switch event {
-                case .started: onStart?()
-                case let .result(text, isFinal): onResult?(text, isFinal)
-                case let .error(error): onError?(error)
-                case .ended:
-                    onEnd?()
-                    events.continuation.finish()
-                }
+                onEvent(event)
+                if event == .ended { events.continuation.finish() }
             }
         }
     }
 
-    func start() throws {
-        guard !started else { throw RecognitionError.failed("This session has already started") }
-        started = true
+    func start() {
         Task { await session.run() }
     }
 
     func stop() {
         Task { await session.stop() }
     }
-}
-
-/// What a session reports, in the order it happens.
-enum SpeechEvent: Sendable {
-    case started
-    case result(text: String, isFinal: Bool)
-    case error(RecognitionError)
-    case ended
 }
 
 /// Where a session's audio comes from.
@@ -81,12 +61,12 @@ public protocol SpeechAudio: AnyObject, Sendable {
 actor SpeechSession {
     private let locale: Locale
     private let audio: SpeechAudio
-    private let emit: @Sendable (SpeechEvent) -> Void
+    private let emit: @Sendable (RecognitionEvent) -> Void
     private var analyzer: SpeechAnalyzer?
     private var input: AsyncStream<AnalyzerInput>.Continuation?
     private var stopped = false
 
-    init(locale: Locale, audio: SpeechAudio, emit: @escaping @Sendable (SpeechEvent) -> Void) {
+    init(locale: Locale, audio: SpeechAudio, emit: @escaping @Sendable (RecognitionEvent) -> Void) {
         self.locale = locale
         self.audio = audio
         self.emit = emit
@@ -122,9 +102,9 @@ actor SpeechSession {
             } catch MicError.denied {
                 return emit(.error(.notAllowed))
             }
-            if stopped { input.finish() } // stopped while the audio was opening
+            if stopped { input.finish() } // stopped while the audio was opening: finish without saying it started
             try await analyzer.start(inputSequence: stream)
-            emit(.started)
+            if !stopped { emit(.started) }
             for try await result in transcriber.results {
                 emit(.result(text: String(result.text.characters), isFinal: result.isFinal))
             }
@@ -156,11 +136,7 @@ public final class MicrophoneSpeechAudio: SpeechAudio, @unchecked Sendable {
     public init(microphone: Microphone) { self.microphone = microphone }
 
     public func start(format: AVAudioFormat, into input: AsyncStream<AnalyzerInput>.Continuation) async throws {
-        do {
-            try await microphone.open()
-        } catch MicError.denied {
-            throw MicError.denied
-        }
+        try await microphone.open()
         let converter = SampleConverter(to: format)
         let subscription = microphone.listen { samples in
             if let buffer = converter.convert(samples.samples, sampleRate: samples.sampleRate) { input.yield(AnalyzerInput(buffer: buffer)) }
@@ -176,62 +152,30 @@ public final class MicrophoneSpeechAudio: SpeechAudio, @unchecked Sendable {
     }
 }
 
-/// The system's default input on an engine of its own, as the spike had it. Picks no device and ignores the
-/// app's mute; `MicrophoneSpeechAudio` is the one the app should use.
-public final class DefaultInputSpeechAudio: SpeechAudio, @unchecked Sendable {
-    private let engine = AVAudioEngine()
-
-    public init() {}
-
-    public func start(format: AVAudioFormat, into input: AsyncStream<AnalyzerInput>.Continuation) async throws {
-        guard await AVCaptureDevice.requestAccess(for: .audio) else { throw MicError.denied }
-        let node = engine.inputNode
-        let micFormat = node.outputFormat(forBus: 0)
-        guard micFormat.sampleRate > 0 else { throw MicError.noInput }
-        let converter = SampleConverter(to: format)
-        try node.installAudioTap(onBus: 0, bufferSize: 4096, format: micFormat) { buffer, _ in
-            if let converted = converter.convert(monoSamples(buffer), sampleRate: micFormat.sampleRate) { input.yield(AnalyzerInput(buffer: converted)) }
-        }
-        engine.prepare()
-        try engine.start()
-    }
-
-    public func stop() async {
-        engine.inputNode.removeTap(onBus: 0)
-        engine.stop()
-    }
-}
-
-/// An audio file played into the recognizer, then silence, as a mic would hear it: in real time, or as fast as the
-/// recognizer takes it (for tests).
+/// An audio file played into the recognizer, then silence, as a mic would hear it, as fast as the recognizer
+/// takes it (for tests).
 public final class FileSpeechAudio: SpeechAudio, @unchecked Sendable {
     private let audio: AudioFileSamples
     private let trailingSilence: Double
-    private let realTime: Bool
     private var feeder: Task<Void, Never>?
-    public var duration: Double { Double(audio.samples.count) / audio.sampleRate }
 
-    public init(url: URL, trailingSilence: Double = 1.5, realTime: Bool = false) throws {
+    public init(url: URL, trailingSilence: Double = 1.5) throws {
         audio = try AudioFileSamples(contentsOf: url)
         self.trailingSilence = trailingSilence
-        self.realTime = realTime
     }
 
     public func start(format: AVAudioFormat, into input: AsyncStream<AnalyzerInput>.Continuation) async throws {
         let converter = SampleConverter(to: format)
         let samples = audio.samples + [Float](repeating: 0, count: Int(trailingSilence * audio.sampleRate))
         let rate = audio.sampleRate
-        let realTime = self.realTime
         let chunk = Int(rate / 10) // 100 ms, like a mic tap
         feeder = Task.detached {
-            let started = ContinuousClock.now
             var at = 0
             while !Task.isCancelled, at < samples.count {
                 let piece = Array(samples[at..<min(samples.count, at + chunk)])
                 if let buffer = converter.convert(piece, sampleRate: rate) { input.yield(AnalyzerInput(buffer: buffer)) }
                 at += piece.count
-                if realTime { try? await Task.sleep(until: started + .seconds(Double(at) / rate), clock: .continuous) }
-                else { await Task.yield() }
+                await Task.yield()
             }
         }
     }

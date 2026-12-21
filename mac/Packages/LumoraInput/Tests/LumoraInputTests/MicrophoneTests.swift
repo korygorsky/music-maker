@@ -8,19 +8,23 @@ import Testing
 @MainActor
 final class FakeConnection: MicConnection {
     let deviceID: String
-    let sampleRate = 48000.0
+    var sampleRate = 48000.0
     var closed = false
     let deliver: @Sendable (MicSamples) -> Void
-    let ended: @MainActor () -> Void
+    let events: @MainActor (any MicConnection, MicEvent) -> Void
 
-    init(deviceID: String, deliver: @escaping @Sendable (MicSamples) -> Void, ended: @escaping @MainActor () -> Void) {
+    init(deviceID: String, deliver: @escaping @Sendable (MicSamples) -> Void, events: @escaping @MainActor (any MicConnection, MicEvent) -> Void) {
         self.deviceID = deviceID
         self.deliver = deliver
-        self.ended = ended
+        self.events = events
     }
 
     func close() { closed = true }
-    func unplug() { ended() }
+    func unplug() { events(self, .ended) }
+    func restart(at rate: Double) {
+        sampleRate = rate
+        events(self, .restarted)
+    }
     func send(_ samples: [Float], at time: Double = 0) { deliver(MicSamples(samples: samples, sampleRate: sampleRate, hostTime: time)) }
 }
 
@@ -40,13 +44,14 @@ final class FakeMicDriver: MicDriver {
 
     func inputs() -> (defaultName: String?, devices: [MicInput]) { (defaultName, devices) }
 
-    func open(_ id: String, deliver: @escaping @Sendable (MicSamples) -> Void, ended: @escaping @MainActor () -> Void) async throws -> any MicConnection {
+    func open(_ id: String, deliver: @escaping @Sendable (MicSamples) -> Void,
+              events: @escaping @MainActor (any MicConnection, MicEvent) -> Void) async throws -> any MicConnection {
         if let deny { throw deny }
         if id != defaultInputID, !devices.contains(where: { $0.id == id }) { throw MicError.inputGone }
         if manual {
             await withCheckedContinuation { (go: CheckedContinuation<Void, Never>) in pending.append((id, { go.resume() })) }
         }
-        let connection = FakeConnection(deviceID: id, deliver: deliver, ended: ended)
+        let connection = FakeConnection(deviceID: id, deliver: deliver, events: events)
         opened.append(connection)
         return connection
     }
@@ -192,6 +197,23 @@ struct MicrophoneTests {
         driver.allowed = true
         try await mic.open()
         #expect(openDevice(seen.all.last) == defaultInputID)
+    }
+
+    @Test func reportsANewSampleRateWhenTheInputRestarts() async throws {
+        let (mic, seen) = make()
+        try await mic.open()
+        driver.opened[0].restart(at: 44100)
+        guard case let .open(_, _, rate) = seen.all.last?.state else { Issue.record("not open"); return }
+        #expect(rate == 44100)
+    }
+
+    @Test func stopsListeningAtOnceWhenCancelledOnTheMainThread() async throws {
+        let (mic, _) = make()
+        var calls = 0
+        let sub = mic.subscribe { _ in calls += 1 }
+        sub.cancel()
+        mic.setMuted(true)
+        #expect(calls == 1) // only the first, on subscribing
     }
 
     @Test func meterHearsTheLevel() async throws {

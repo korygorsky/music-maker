@@ -9,7 +9,7 @@ import LumoraCore
 import Synchronization
 
 /// What the recorder needs from the music's clock. LumoraAudio's `AudioEngine` has all of it but
-/// `clockTime(hostSeconds:)` and `singerLatency`, which have defaults.
+/// `singerLatency` and `clockTime(hostSeconds:)`, which the app must decide (see the README).
 @MainActor
 public protocol BarClock: AnyObject {
     /// Seconds on the clock the music is scheduled on.
@@ -20,17 +20,12 @@ public protocol BarClock: AnyObject {
     func nextBar(minLead: Double) -> (time: Double, bar: Int)
     /// Dips the music from `time` (the singer hears themself better); `false` brings it back.
     func duck(_ on: Bool, at time: Double?)
-    /// How late the singer hears the music, plus the mic's own delay: they sing along to what they hear.
+    /// How late the singer hears the music, plus the mic's own delay: they sing along to what they hear. The web
+    /// app used the output latency the browser reported, plus 10 ms.
     var singerLatency: Double { get }
-    /// A mic buffer's host time (`MicSamples.hostTime`) on this clock.
+    /// A mic buffer's host time (`MicSamples.hostTime`) on this clock. For a clock that runs in step with the host
+    /// clock, `now - (hostSeconds() - hostSeconds)`.
     func clockTime(hostSeconds: Double) -> Double
-}
-
-extension BarClock {
-    /// The web app's figure: the output latency the browser reported (about the same on a Mac), plus 10 ms.
-    public var singerLatency: Double { 0.01 }
-    /// Assumes `now` runs in step with the host clock, which holds for an audio clock.
-    public func clockTime(hostSeconds h: Double) -> Double { now - (LumoraInput.hostSeconds() - h) }
 }
 
 /// What the HUD shows while a note is held.
@@ -135,6 +130,8 @@ public final class MelodyRecorder {
     private var ticking: ScheduledWork?
     private var listening: MicSubscription?
     private var done: CheckedContinuation<RecordedMelody?, Never>?
+    /// Counts takes, so frames still on their way from one that ended are never heard by the next.
+    private var takeNumber = 0
 
     /// `scheduler` drives the progress ticks (every 12 ms, as the web app polled); tests pass a manual one.
     public init(clock: BarClock, microphone: Microphone, scheduler: Scheduler = MainActorScheduler(), tick: Duration = .milliseconds(12)) {
@@ -146,8 +143,9 @@ public final class MelodyRecorder {
 
     public var isRecording: Bool { done != nil }
 
-    /// Counts in to the next bar and records `bars` bars. Returns the melody, or nil if cancelled (or the mic was
-    /// muted during the take). Throws if the mic is muted to begin with or won't open.
+    /// Counts in to the next bar and records `bars` bars. Returns the melody, or nil if cancelled (by `cancel()`,
+    /// by cancelling the calling task, or by muting the mic during the take). Throws if the mic is muted to begin
+    /// with or won't open.
     public func record(bars: Int, progress: RecordProgress) async throws -> RecordedMelody? {
         guard !isRecording else { return nil }
         if mic.isMuted { throw RecorderError.muted }
@@ -156,7 +154,8 @@ public final class MelodyRecorder {
         } catch {
             throw RecorderError.microphone(error as? MicError ?? .failed(String(describing: error)))
         }
-        guard !isRecording else { return nil } // another take started while the mic was opening
+        // Another take started while the mic was opening, or the caller gave up.
+        guard !isRecording, !Task.isCancelled else { return nil }
 
         let beat = clock.barSeconds() / 4
         let (start, startBar) = clock.nextBar(minLead: beat * 2.5)
@@ -166,15 +165,21 @@ public final class MelodyRecorder {
         clock.duck(true, at: start)
 
         // Frames are worked out on the audio thread and heard here, in order.
+        takeNumber += 1
+        let number = takeNumber
         let frames = FrameSource()
         listening = mic.listen { [weak self] samples in
             let heard = frames.push(samples)
             guard !heard.isEmpty else { return }
-            Task { @MainActor in self?.hear(heard) }
+            Task { @MainActor in self?.hear(heard, inTake: number) }
         }
-        return await withCheckedContinuation { done in
-            self.done = done
-            poll()
+        return await withTaskCancellationHandler {
+            await withCheckedContinuation { done in
+                self.done = done
+                poll()
+            }
+        } onCancel: {
+            Task { @MainActor [weak self] in self?.cancel() }
         }
     }
 
@@ -182,15 +187,16 @@ public final class MelodyRecorder {
         end(with: nil)
     }
 
-    private func hear(_ frames: [PitchFrame]) {
-        guard take != nil else { return }
+    private func hear(_ frames: [PitchFrame], inTake number: Int) {
+        guard number == takeNumber, var take else { return }
         for f in frames {
-            progress?.onLive(take!.hear(PitchFrame(time: clock.clockTime(hostSeconds: f.time), hz: f.hz, level: f.level)))
+            progress?.onLive(take.hear(PitchFrame(time: clock.clockTime(hostSeconds: f.time), hz: f.hz, level: f.level)))
         }
+        self.take = take
     }
 
     private func poll() {
-        guard let take, let progress else { return }
+        guard var take, let progress else { return }
         // A take can't go on without the mic (muted at any point, even while it was opening).
         if mic.isMuted { return end(with: nil) }
         let now = clock.now
@@ -199,7 +205,7 @@ public final class MelodyRecorder {
         case let .recording(barsDone, bars, seconds, totalSeconds):
             progress.onRecording(barsDone: barsDone, bars: bars, seconds: seconds, totalSeconds: totalSeconds)
         }
-        if take.isOver(at: now) { return end(with: self.take!.finish()) }
+        if take.isOver(at: now) { return end(with: take.finish()) }
         ticking = scheduler.schedule(after: tick) { [weak self] in self?.poll() }
     }
 
@@ -218,8 +224,9 @@ public final class MelodyRecorder {
     }
 }
 
-/// The pitch tracker behind a lock, for the mic's audio thread. Frames are timed on the host clock.
-final class FrameSource: Sendable {
+/// The pitch tracker behind a lock, for the mic's audio thread: mic buffers in, frames timed on the host clock out.
+/// Starts counting again when the input changes under it (another rate, or a gap where it was switched).
+public final class FrameSource: Sendable {
     private struct State {
         var tracker: PitchTracker?
         /// When the next buffer should start, if the input carries on without a gap.
@@ -228,7 +235,9 @@ final class FrameSource: Sendable {
 
     private let state = Mutex(State())
 
-    func push(_ samples: MicSamples) -> [PitchFrame] {
+    public init() {}
+
+    public func push(_ samples: MicSamples) -> [PitchFrame] {
         state.withLock { state in
             // The first buffer, or the input changed under the take (another rate, or a gap where it was switched
             // or reopened): start counting again from this buffer's time.

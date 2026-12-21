@@ -73,6 +73,14 @@ public struct MicSamples: Sendable {
     }
 }
 
+/// What an open input reports after it opened.
+public enum MicEvent: Sendable {
+    /// It went away (unplugged, taken by another app).
+    case ended
+    /// The hardware changed under it and it opened again, maybe at another sample rate.
+    case restarted
+}
+
 /// The platform side: listing inputs and opening one. `SystemMicDriver` is the real one; tests use a fake.
 @MainActor
 public protocol MicDriver: AnyObject {
@@ -80,9 +88,10 @@ public protocol MicDriver: AnyObject {
     func authorize() async -> Bool
     /// The device the system default stands for right now, and the inputs that can be picked by name.
     func inputs() -> (defaultName: String?, devices: [MicInput])
-    /// Opens an input (`defaultInputID` for the system default). `deliver` gets its samples, from an audio thread.
-    /// `ended` is called if the input goes away while open. Throws `MicError`.
-    func open(_ id: String, deliver: @escaping @Sendable (MicSamples) -> Void, ended: @escaping @MainActor () -> Void) async throws -> any MicConnection
+    /// Opens an input (`defaultInputID` for the system default). `deliver` gets its samples, from an audio thread;
+    /// `events` hears what happens to the connection afterwards. Throws `MicError`.
+    func open(_ id: String, deliver: @escaping @Sendable (MicSamples) -> Void,
+              events: @escaping @MainActor (any MicConnection, MicEvent) -> Void) async throws -> any MicConnection
     /// Called when inputs are plugged in or removed.
     var onDevicesChanged: (@MainActor () -> Void)? { get set }
 }
@@ -94,7 +103,7 @@ public protocol MicConnection: AnyObject {
     func close()
 }
 
-/// A way to stop hearing something. Stops when cancelled or released.
+/// A way to stop hearing something. Stops when cancelled or released; on the main thread, at once.
 public final class MicSubscription: Sendable {
     private let stop: Mutex<(@Sendable () -> Void)?>
 
@@ -108,18 +117,30 @@ public final class MicSubscription: Sendable {
         }
         stop?()
     }
+
+    /// A subscription to main-actor state: removed at once when cancelled on the main thread, so the listener is
+    /// never called after `cancel()` returns there.
+    static func onMain(_ remove: @escaping @MainActor @Sendable () -> Void) -> MicSubscription {
+        MicSubscription {
+            if Thread.isMainThread { MainActor.assumeIsolated(remove) } else { Task { @MainActor in remove() } }
+        }
+    }
 }
 
 @MainActor
 public final class Microphone {
     static let choiceKey = "music-maker.mic"
 
+    /// Where the mic stands. Open carries everything that only means something while it's open.
+    private enum Link {
+        case closed
+        case open(any MicConnection, deviceID: String, inputs: [MicInput])
+        case blocked(MicError)
+    }
+
     private let store: KeyValueStore
     private let driver: MicDriver
-    private var connection: (any MicConnection)?
-    private var deviceID = defaultInputID
-    private var inputs: [MicInput] = []
-    private var blocked: MicError?
+    private var link = Link.closed
     private var queue: Task<Void, Never>? // opens run one at a time, in the order asked for
     private var listeners: [UUID: (MicStatus) -> Void] = [:]
     private var levelListeners: [UUID: (Double) -> Void] = [:]
@@ -139,14 +160,14 @@ public final class Microphone {
         let id = UUID()
         listeners[id] = listener
         listener(status)
-        return MicSubscription { [weak self] in Task { @MainActor in self?.listeners[id] = nil } }
+        return .onMain { [weak self] in self?.listeners[id] = nil }
     }
 
     /// Hear the input's level, 0-1 for a meter (see `levelMeter`), about every 10 ms while it's open.
     public func subscribeLevel(_ listener: @escaping (Double) -> Void) -> MicSubscription {
         let id = UUID()
         levelListeners[id] = listener
-        return MicSubscription { [weak self] in Task { @MainActor in self?.levelListeners[id] = nil } }
+        return .onMain { [weak self] in self?.levelListeners[id] = nil }
     }
 
     /// Hear the samples themselves, on the audio thread that captured them (keep it quick). Muted, they're silence.
@@ -156,17 +177,20 @@ public final class Microphone {
     }
 
     public var status: MicStatus {
-        if let connection {
-            return MicStatus(state: .open(deviceID: deviceID, inputs: inputs, sampleRate: connection.sampleRate), muted: isMuted)
+        switch link {
+        case .closed: MicStatus(state: .closed, muted: isMuted)
+        case let .open(connection, deviceID, inputs):
+            MicStatus(state: .open(deviceID: deviceID, inputs: inputs, sampleRate: connection.sampleRate), muted: isMuted)
+        case let .blocked(error): MicStatus(state: .blocked(error), muted: isMuted)
         }
-        if let blocked { return MicStatus(state: .blocked(blocked), muted: isMuted) }
-        return MicStatus(state: .closed, muted: isMuted)
     }
 
     public var isMuted: Bool { hub.muted }
 
-    /// The open input's sample rate, if one is open.
-    public var sampleRate: Double? { connection?.sampleRate }
+    private var connection: (any MicConnection)? {
+        if case let .open(connection, _, _) = link { return connection }
+        return nil
+    }
 
     /// Opens the input picked last time (or the default), unless the mic is already open. Throws if none opens.
     public func open() async throws {
@@ -191,12 +215,12 @@ public final class Microphone {
     /// Lets go of the input. `open()` opens it again.
     public func close() {
         connection?.close()
-        connection = nil
+        link = .closed
         emit()
     }
 
     private func remembered() -> String {
-        ((try? store.value(forKey: Self.choiceKey)) ?? nil) ?? defaultInputID
+        (try? store.value(forKey: Self.choiceKey)) ?? defaultInputID
     }
 
     private func enqueue(_ job: @escaping @MainActor () async throws -> Void) async throws {
@@ -220,48 +244,42 @@ public final class Microphone {
             }
         } catch {
             // Nothing open: the mic is blocked. Something open: it stays, and the menu goes back to it.
-            if connection == nil { blocked = error as? MicError ?? .failed(String(describing: error)) }
+            if connection == nil { link = .blocked(error as? MicError ?? .failed(String(describing: error))) }
             emit()
             throw error
         }
         connection?.close()
-        connection = opened.0
-        deviceID = opened.1
-        blocked = nil
+        link = .open(opened.0, deviceID: opened.1, inputs: listInputs())
         if remember {
             // Storage full or blocked: the pick works, it just isn't remembered.
             try? store.setValue(opened.1, forKey: Self.choiceKey)
         }
-        inputs = listInputs()
         emit()
     }
 
     private func connect(_ id: String) async throws -> any MicConnection {
-        let made = ConnectionRef()
-        let connection = try await driver.open(id, deliver: { [hub] samples in hub.send(samples) }, ended: { [weak self] in
-            guard let self, let connection = made.connection else { return }
-            lost(connection)
-        })
-        made.connection = connection
-        return connection
+        try await driver.open(id, deliver: { [hub] samples in hub.send(samples) }) { [weak self] connection, event in
+            guard let self, self.connection === connection else { return }
+            switch event {
+            case .ended: lost(connection)
+            case .restarted: emit() // the sample rate may have changed
+            }
+        }
     }
 
     /// The input in use went away (unplugged, taken by another app): let go of it, then try the default.
     private func lost(_ gone: any MicConnection) {
-        guard connection === gone else { return }
         gone.close()
-        connection = nil
+        link = .closed
         Task { try? await enqueue { [self] in try await openDevice(defaultInputID, remember: false) } } // a failure shows as NO MIC
     }
 
     private func devicesChanged() {
-        guard let connection else { return }
-        inputs = listInputs()
+        guard case let .open(connection, deviceID, _) = link else { return }
+        let inputs = listInputs()
         // The input in use disappeared without saying so: fall back to the default.
-        if deviceID != defaultInputID, !inputs.contains(where: { $0.id == deviceID }) {
-            lost(connection)
-            return
-        }
+        if deviceID != defaultInputID, !inputs.contains(where: { $0.id == deviceID }) { return lost(connection) }
+        link = .open(connection, deviceID: deviceID, inputs: inputs)
         emit()
     }
 
@@ -322,8 +340,3 @@ public func hostSeconds() -> Double {
     Double(clock_gettime_nsec_np(CLOCK_UPTIME_RAW)) / 1e9
 }
 
-/// Lets an input's `ended` callback name the connection it belongs to, which only exists once it's open.
-@MainActor
-private final class ConnectionRef {
-    weak var connection: (any MicConnection)?
-}
