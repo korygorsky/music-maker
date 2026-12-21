@@ -1,0 +1,42 @@
+[
+  {
+    "answer" : "{\"ops\": [{\"bpm\": null, \"progression\": null, \"style\": \"disco\", \"track\": null, \"action\": \"set_style\", \"track_id\": null, \"key\": null, \"bars\": null}, {\"style\": null, \"progression\": null, \"bars\": null, \"track_id\": null, \"bpm\": 122, \"action\": \"set_tempo\", \"key\": null, \"track\": null}], \"reply\": \"Disco at 122, let's go\", \"song_command\": null}",
+    "transcript" : "make it disco"
+  },
+  {
+    "answer" : "{\"ops\": [{\"bpm\": null, \"progression\": null, \"style\": null, \"track\": null, \"action\": \"set_key\", \"track_id\": null, \"key\": \"D minor\", \"bars\": null}], \"reply\": \"\", \"song_command\": null}",
+    "transcript" : "D minor 7 two bars into F major 7 into G"
+  },
+  {
+    "answer" : "{\"ops\": [{\"action\": \"add_track\", \"style\": null, \"track\": {\"instrument\": \"synth_bass\", \"transpose\": 0, \"pattern\": \"disco_octaves\", \"humanize\": 0.3, \"lyrics\": null, \"melody_id\": null, \"steps\": null, \"id\": \"bass\", \"octave\": 2, \"volume\": 0.7, \"muted\": false, \"role\": \"bass\", \"fx\": {\"reverb\": 0.1, \"phaser\": 0, \"leslie\": 0, \"distortion\": 0, \"chorus\": 0, \"delay\": 0, \"filter\": 1}, \"rate\": \"1/8\", \"swing\": 0}, \"progression\": null, \"key\": null, \"bpm\": null, \"track_id\": null, \"bars\": null}], \"reply\": \"Funky disco octave bass\", \"song_command\": null}",
+    "transcript" : "add a funky bassline"
+  },
+  {
+    "answer" : "{\"ops\": [{\"action\": \"add_track\", \"track\": {\"instrument\": \"organ\", \"transpose\": 0, \"pattern\": \"pulse\", \"humanize\": 0.3, \"melody_id\": null, \"lyrics\": null, \"id\": \"chords\", \"steps\": null, \"octave\": 4, \"volume\": 0.6, \"muted\": false, \"role\": \"chords\", \"fx\": {\"reverb\": 0.2, \"phaser\": 0, \"leslie\": 0.75, \"distortion\": 0, \"chorus\": 0, \"delay\": 0, \"filter\": 1}, \"rate\": \"1/8\", \"swing\": 0}, \"progression\": null, \"bpm\": null, \"bars\": null, \"track_id\": null, \"key\": null, \"style\": null}], \"reply\": \"Organ chords with Leslie spinning\", \"song_command\": null}",
+    "transcript" : "give me some organ chords with a Leslie"
+  },
+  {
+    "answer" : "{\"ops\": [{\"track_id\": null, \"bars\": null, \"progression\": null, \"bpm\": null, \"style\": null, \"action\": \"add_track\", \"key\": null, \"track\": {\"instrument\": \"tambourine\", \"transpose\": 0, \"pattern\": \"sixteenths\", \"humanize\": 0.3, \"id\": \"tambourine\", \"steps\": null, \"lyrics\": null, \"melody_id\": null, \"octave\": 4, \"volume\": 0.5, \"muted\": false, \"role\": \"perc\", \"fx\": {\"delay\": 0, \"distortion\": 0, \"chorus\": 0, \"reverb\": 0.15, \"phaser\": 0, \"leslie\": 0, \"filter\": 1}, \"rate\": \"1/16\", \"swing\": 0}}], \"reply\": \"Tambourine shaking in sixteenths\", \"song_command\": null}",
+    "transcript" : "add a tambourine"
+  },
+  {
+    "answer" : "{\"ops\": [{\"track_id\": null, \"style\": null, \"bars\": null, \"track\": null, \"progression\": null, \"bpm\": 126, \"action\": \"set_tempo\", \"key\": null}], \"reply\": \"Up to 126\", \"song_command\": null}",
+    "transcript" : "a bit faster"
+  },
+  {
+    "answer" : "{\"ops\": [{\"bpm\": null, \"track\": {\"instrument\": \"sparkle\", \"transpose\": 0, \"pattern\": \"up\", \"humanize\": 0.1, \"lyrics\": null, \"melody_id\": null, \"steps\": null, \"id\": \"arp\", \"octave\": 5, \"volume\": 0.5, \"muted\": false, \"role\": \"arp\", \"fx\": {\"delay\": 0.35, \"leslie\": 0, \"phaser\": 0, \"reverb\": 0.35, \"filter\": 1, \"chorus\": 0, \"distortion\": 0}, \"rate\": \"1/16\", \"swing\": 0}, \"bars\": null, \"key\": null, \"track_id\": null, \"progression\": null, \"style\": null, \"action\": \"add_track\"}], \"reply\": \"Sparkle arp on top\", \"song_command\": null}",
+    "transcript" : "add an arpeggiator sparkling on top"
+  },
+  {
+    "answer" : "{\"ops\": [{\"track_id\": null, \"key\": null, \"bpm\": null, \"style\": null, \"track\": {\"instrument\": \"kit_live\", \"transpose\": 0, \"pattern\": \"live_groove\", \"humanize\": 0.5, \"lyrics\": null, \"melody_id\": null, \"id\": \"drums\", \"steps\": null, \"octave\": 3, \"volume\": 0.7, \"muted\": false, \"fx\": {\"delay\": 0, \"reverb\": 0.15, \"filter\": 1, \"chorus\": 0, \"leslie\": 0, \"phaser\": 0, \"distortion\": 0}, \"role\": \"drums\", \"rate\": \"1/16\", \"swing\": 0}, \"action\": \"add_track\", \"bars\": null, \"progression\": null}], \"reply\": \"Live kit with a played groove\", \"song_command\": null}",
+    "transcript" : "make the drums more live"
+  },
+  {
+    "answer" : "{\"ops\": [], \"reply\": \"\", \"song_command\": null}",
+    "transcript" : "nice"
+  },
+  {
+    "answer" : "{\"song_command\": {\"name\": \"Sunset Disco\", \"action\": \"save\"}, \"ops\": [], \"reply\": \"Saved as Sunset Disco\"}",
+    "transcript" : "save this as Sunset Disco"
+  }
+]
