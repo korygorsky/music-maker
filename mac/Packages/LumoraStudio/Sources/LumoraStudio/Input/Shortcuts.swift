@@ -25,6 +25,8 @@ public enum KeyboardFocus: Sendable {
     case stage
     /// The text box: letters are for typing.
     case textEntry
+    /// A button or another control, reached with Tab: Space presses it.
+    case control
     /// The songs panel, which has its own controls.
     case songsPanel
 }
@@ -45,8 +47,8 @@ public enum Shortcut: Equatable, Sendable {
         switch (focus, press.key) {
         case (.textEntry, .escape): self = .leaveTextEntry
         case (.songsPanel, .escape): self = .closeSongs
-        case (.textEntry, _), (.songsPanel, _): return nil
-        case (.stage, let key):
+        case (.textEntry, _), (.songsPanel, _), (.control, .space): return nil
+        case (.stage, let key), (.control, let key):
             guard let shortcut = Self.onStage(key, shift: press.shift) else { return nil }
             self = press.isRepeat ? .held : shortcut
         }

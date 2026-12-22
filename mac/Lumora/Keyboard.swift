@@ -25,12 +25,17 @@ final class Keyboard {
         }
     }
 
-    /// Takes the keyboard back from the text box.
-    func leaveTextEntry() { window?.makeFirstResponder(nil) }
+    /// Takes the keyboard back from the text box, or a button.
+    func leaveFocus() { window?.makeFirstResponder(nil) }
 
     private var focus: KeyboardFocus {
         if studio.songs.isOpen { return .songsPanel }
-        return window?.firstResponder is NSText ? .textEntry : .stage
+        return switch window?.firstResponder {
+        case nil, is NSWindow: .stage
+        case is NSText: .textEntry
+        // Only Tab gets here, with Keyboard Navigation on in System Settings: a click doesn't leave a button focused.
+        default: .control
+        }
     }
 
     /// Returns whether the event should go on to the window. Keys for a sheet or a menu aren't ours.
@@ -52,7 +57,7 @@ final class Keyboard {
         switch shortcut {
         case .holdToTalk: studio.holdToTalk(true)
         case .focusTextEntry: textEntryRequests += 1
-        case .leaveTextEntry: leaveTextEntry()
+        case .leaveTextEntry: leaveFocus()
         case .toggleMute: studio.toggleMicMute()
         case .toggleListenMode: studio.toggleListenMode()
         case .toggleOverlays: studio.toggleOverlays()
@@ -63,8 +68,11 @@ final class Keyboard {
         case .closeSongs: studio.songs.close()
         case .sing: studio.sing()
         case .cancelTake:
-            // With no take to drop, Escape leaves full screen, as it does in a browser.
-            if !studio.cancelTake(), let window, window.styleMask.contains(.fullScreen) { window.toggleFullScreen(nil) }
+            // With no take to drop, Escape gives a button's Space back to talking, then leaves full screen, as it
+            // does in a browser.
+            if studio.cancelTake() { break }
+            if focus == .control { leaveFocus() }
+            else if let window, window.styleMask.contains(.fullScreen) { window.toggleFullScreen(nil) }
         case .held: break
         }
     }

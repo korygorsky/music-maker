@@ -59,10 +59,14 @@ struct TakeTests {
         #expect(rig.studio.status.answer?.text == "Got 1 notes")
         #expect(rig.studio.stream.entries.contains { $0.event == "vocal.transcribe_notes" && $0.text.contains(#""note": "A3""#) })
 
-        // The words arrive a moment later, then the display goes and speech is for commands again.
-        rig.scheduler.advance(by: 2.6)
-        await rig.settle { rig.studio.stream.entries.contains { $0.event == "vocal.lyrics" } }
         #expect(rig.studio.session.takes.first?.lyrics == "shine on")
+        #expect(rig.studio.stream.entries.contains { $0.event == "vocal.lyrics" })
+
+        // Words can still come for a moment, then the display goes and speech is for commands again.
+        for _ in 0..<60 where rig.studio.status.kind != .listening {
+            rig.scheduler.advance(by: 0.1)
+            try await Task.sleep(for: .milliseconds(1))
+        }
         #expect(!rig.studio.session.song.tracks.contains { $0.role == .bass })
         rig.scheduler.advance(by: 1.6)
         #expect(!rig.studio.hud.isVisible)
@@ -120,6 +124,77 @@ struct TakeTests {
         rig.scheduler.advance(by: 2.6)
         await rig.settle { rig.studio.session.takes.last?.lyrics.isEmpty == false }
         #expect(rig.studio.session.takes.map(\.lyrics) == ["shine on", "bring in a bass line"])
+    }
+
+    @Test("a phrase still being finished when the next take starts goes to the take it was sung for")
+    func lateWords() async throws {
+        let rig = try await countingIn()
+        await singAnA(rig)
+        rig.recognizer.hear("shine", isFinal: false)
+        try await playToTheEnd(rig)
+        rig.studio.sing()
+        await rig.settle { rig.studio.hud.isVisible && rig.studio.status.kind == .recording && rig.studio.status.text.hasPrefix("SING IN") }
+        rig.recognizer.hear("shine on")
+        #expect(rig.studio.session.takes.map(\.lyrics) == ["shine on"])
+        rig.recognizer.hear("all night long")
+        try await playToTheEnd(rig)
+        #expect(rig.studio.session.takes.map(\.lyrics) == ["shine on", "all night long"])
+        // More words for the second, after its notes: they add to the ones it has, in the same stream entry.
+        rig.recognizer.hear("with you")
+        #expect(rig.studio.session.takes.map(\.lyrics) == ["shine on", "all night long with you"])
+        #expect(rig.studio.stream.entries.filter { $0.event == "vocal.lyrics" }.count == 2)
+    }
+
+    enum Ending: CaseIterable { case escape, newSong, mute }
+
+    @Test("words sung into a dropped take aren't a command, however it was dropped", arguments: Ending.allCases)
+    func droppedMidPhrase(_ ending: Ending) async throws {
+        let rig = try await countingIn()
+        rig.recognizer.holdsEnd = true // as the real recognizer: it finishes the phrase before it stops
+        rig.recognizer.hear("bring in a", isFinal: false)
+        switch ending {
+        case .escape: rig.studio.cancelTake()
+        case .newSong: rig.studio.startNewSong()
+        case .mute:
+            rig.studio.toggleMicMute()
+            rig.scheduler.advance(by: 0.05)
+        }
+        await rig.settle { !rig.studio.hud.isVisible || rig.studio.status.kind != .recording }
+        let said = rig.studio.stream.entries.filter { $0.event == "voice.prompt" }.count
+        rig.recognizer.hear("bring in a bass line")
+        try await Task.sleep(for: .milliseconds(30))
+        #expect(rig.studio.stream.entries.filter { $0.event == "voice.prompt" }.count == said)
+        #expect(!rig.studio.session.song.tracks.contains { $0.role == .bass })
+        #expect(rig.studio.session.takes.isEmpty)
+    }
+
+    @Test("losing the sound just after a take keeps the words already heard")
+    func soundLostAfter() async throws {
+        struct Gone: Error {}
+        let rig = try await countingIn()
+        await singAnA(rig)
+        rig.recognizer.hear("shine on")
+        rig.recognizer.hear("all night", isFinal: false)
+        try await playToTheEnd(rig)
+        rig.engine.onDeviceChange?(Gone())
+        #expect(rig.studio.session.takes.map(\.lyrics) == ["shine on"])
+        rig.recognizer.hear("all night long") // and the phrase it cut into
+        #expect(rig.studio.session.takes.map(\.lyrics) == ["shine on all night long"])
+    }
+
+    @Test("another output device drops the take being sung, says so, and the music plays on")
+    func outputChanged() async throws {
+        let rig = try await countingIn()
+        rig.engine.onDeviceChange?(nil)
+        #expect(rig.studio.status.answer?.text == "The sound output changed, so the take was dropped")
+        #expect(rig.studio.stream.entries.last?.event == "system.notice")
+        #expect(rig.studio.status.kind == .listening && rig.studio.session.takes.isEmpty)
+        #expect(rig.studio.playback.isRunning && rig.engine.isPlaying)
+
+        // With no take being sung there's nothing to say.
+        let entries = rig.studio.stream.entries.count
+        rig.engine.onDeviceChange?(nil)
+        #expect(rig.studio.stream.entries.count == entries)
     }
 
     @Test("a take can be dropped while the mic is still opening, by Escape or by another song", arguments: [true, false])

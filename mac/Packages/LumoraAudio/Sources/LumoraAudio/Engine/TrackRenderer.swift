@@ -19,10 +19,11 @@ enum TrackCommand: BitwiseCopyable {
 }
 
 /// The ducking plan every track follows: dip to `duckedGain` when `on` (or back to 1 when not) from
-/// sample time `at`, over 0.15 s.
-struct DuckPlan: Sendable {
+/// sample time `at`, over 0.15 s. With no time it's from now on, whatever the clock says: on another output
+/// device the clock can start over, behind any time taken from it before.
+struct DuckPlan: Equatable, Sendable {
     var on = false
-    var at: Int64 = 0
+    var at: Int64?
 }
 
 /// The ducking gain, sample by sample, following the plan.
@@ -38,7 +39,7 @@ struct Ducker {
     }
 
     @inline(__always) mutating func next(at time: Int64) -> Double {
-        let target = time < plan.at ? gain : (plan.on ? Self.duckedGain : 1)
+        let target = plan.at.map { time < $0 } == true ? gain : (plan.on ? Self.duckedGain : 1)
         if gain < target { gain = min(target, gain + step) }
         else if gain > target { gain = max(target, gain - step) }
         return gain

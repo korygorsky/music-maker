@@ -53,6 +53,8 @@ requires a provisioning profile`), though Apple attests the app without it.
 | `--data folder` | keeps songs there, not with the real ones |
 | `--report r.json` | writes what the app is doing twice a second: the song, notes drawn, energy, frame rate, what's on screen |
 
+A mistyped flag, or one without its path, stops the launch rather than open the real mic or the real songs.
+
 ```bash
 open -n mac/build/Build/Products/Debug/Lumora.app --args --silent --no-mic --data /tmp/lumora --report /tmp/lumora.json
 ```

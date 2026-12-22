@@ -183,7 +183,7 @@ struct StudioTests {
         await rig.say("add some drums")
         rig.engine.shutdown()
         #expect(!rig.studio.playback.isRunning)
-        rig.engine.onSoundLost?(Gone())
+        rig.engine.onDeviceChange?(Gone())
         #expect(rig.studio.status.answer?.text == "No sound: couldn't open the output")
         #expect(rig.studio.stream.entries.last?.text.contains("Press P to try again") == true)
         await rig.say("I want to put in a lead line, I'll sing it to you")
@@ -241,6 +241,19 @@ struct KeepingSongsTests {
         second.studio.start()
         #expect(second.engine.isPlaying)
         #expect(second.studio.chips.chips.map(\.id) == song.tracks.map(\.id))
+    }
+
+    @Test("songs that can't be read are kept as they were, and the start screen says where")
+    func damaged() async throws {
+        let store = MemoryStore(["music-maker.songs": "[{\"id\":\"a\",\"na"])
+        let rig = try Rig(store: store)
+        let problem = try #require(rig.studio.songsProblem)
+        #expect(problem.contains("can't be read") && rig.studio.stream.entries.last?.text.contains("can't be read") == true)
+        await rig.say("add some drums")
+        rig.studio.saveNow()
+        #expect(SongLibrary(store: store).list().count == 1)
+        #expect(store.data.values.contains("[{\"id\":\"a\",\"na"))
+        #expect(try Rig(store: store).studio.songsProblem == nil)
     }
 
     @Test("edits are saved by themselves shortly after")

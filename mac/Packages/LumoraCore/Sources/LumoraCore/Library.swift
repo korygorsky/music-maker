@@ -1,7 +1,8 @@
 // Songs kept on this Mac (src/app/library.ts). Every song is kept, named or not: the open one is saved as you
 // go, so quitting or switching to another song never loses anything. A song nobody has named yet is a draft;
 // naming it makes it a saved song. Old drafts beyond the newest few are let go. Everything read back is
-// decoded and checked; anything that doesn't fit is skipped, not trusted.
+// decoded and checked. Anything that doesn't fit isn't shown, but it's never thrown away either: a song this
+// version can't read stays in the list as it was, and a list that can't be read at all is never written over.
 //
 // The stored values are the web app's localStorage values, key for key and byte-compatible JSON, so the songs
 // saved in the browser can be brought over by writing them under the same keys (see importWebSongs).
@@ -11,13 +12,18 @@ import Foundation
 /// Where the library keeps its two values: the songs, and which one is open. Takes the place of the web
 /// app's localStorage.
 public protocol KeyValueStore: AnyObject {
-    /// The value under a key, or nil if there is none. Throws when the store can't be read.
+    /// The value under a key, or nil if there is none. Throws when there is one but it can't be read:
+    /// StorageError.damaged when what's there isn't text at all.
     func value(forKey key: String) throws -> String?
     /// Stores a value. Throws StorageError.full when there's no room.
     func setValue(_ value: String, forKey key: String) throws
+    /// Moves a value out from under its key, kept as it is, and says where it went (a path, say).
+    func setAside(_ key: String) throws -> String
 }
 
 public enum StorageError: Error, Equatable {
+    /// There's a value, but it isn't text.
+    case damaged
     /// No room left to save.
     case full
     /// Saving failed some other way.
@@ -41,11 +47,10 @@ public final class JSONFileStore: KeyValueStore {
     private func file(_ key: String) -> URL { directory.appending(path: "\(key).json", directoryHint: .notDirectory) }
 
     public func value(forKey key: String) throws -> String? {
-        do {
-            return try String(contentsOf: file(key), encoding: .utf8)
-        } catch CocoaError.fileReadNoSuchFile {
-            return nil
-        }
+        let data: Data
+        do { data = try Data(contentsOf: file(key)) } catch CocoaError.fileReadNoSuchFile { return nil }
+        guard let text = String(data: data, encoding: .utf8) else { throw StorageError.damaged }
+        return text
     }
 
     public func setValue(_ value: String, forKey key: String) throws {
@@ -60,6 +65,14 @@ public final class JSONFileStore: KeyValueStore {
             throw StorageError.unavailable(String(describing: error))
         }
     }
+
+    /// Renames the file next to where it was: `<key> (unreadable <time>).json`.
+    public func setAside(_ key: String) throws -> String {
+        let time = Date().formatted(.verbatim("\(year: .defaultDigits)-\(month: .twoDigits)-\(day: .twoDigits) \(hour: .twoDigits(clock: .twentyFourHour, hourCycle: .zeroBased)).\(minute: .twoDigits).\(second: .twoDigits)", timeZone: .current, calendar: .init(identifier: .gregorian)))
+        let aside = directory.appending(path: "\(key) (unreadable \(time)).json", directoryHint: .notDirectory)
+        try FileManager.default.moveItem(at: file(key), to: aside) // throws rather than replace another
+        return aside.path
+    }
 }
 
 /// Keeps values in memory, for tests and previews.
@@ -72,6 +85,11 @@ public final class MemoryStore: KeyValueStore {
 
     public func value(forKey key: String) throws -> String? { data[key] }
     public func setValue(_ value: String, forKey key: String) throws { data[key] = value }
+    public func setAside(_ key: String) throws -> String {
+        let aside = "\(key) (unreadable)"
+        data[aside] = data.removeValue(forKey: key)
+        return aside
+    }
 }
 
 /// A kept song: the song, its takes, and how it's kept.
@@ -114,10 +132,31 @@ public enum SaveResult: Equatable, Sendable {
     public var succeeded: Bool { self == .ok }
 }
 
-/// Decodes what it can and remembers what it couldn't, so one bad entry doesn't lose the others.
-private struct Lenient<T: Decodable>: Decodable {
-    let value: T?
-    init(from decoder: Decoder) throws { value = try? T(from: decoder) }
+/// The list of songs as it's stored: the songs, and the entries that aren't songs this version can read (one from
+/// a newer Lumora, say), which are written back as they were.
+private struct Shelf {
+    var songs: [StoredSong] = []
+    var unreadable: [JSONValue] = []
+
+    init(songs: [StoredSong] = [], unreadable: [JSONValue] = []) {
+        self.songs = songs
+        self.unreadable = unreadable
+    }
+
+    /// Throws when the text isn't a list.
+    init(reading text: String) throws {
+        guard case .array(let entries) = try JSONValue(parsing: Data(text.utf8)) else { throw StorageError.damaged }
+        let decoder = JSONDecoder()
+        for entry in entries {
+            if let song = try? decoder.decode(StoredSong.self, from: entry.data) { songs.append(song) } else { unreadable.append(entry) }
+        }
+    }
+
+    func text() throws -> String {
+        let encoder = JSONEncoder()
+        let entries = try songs.map { String(decoding: try encoder.encode($0), as: UTF8.self) } + unreadable.map(\.text)
+        return "[\(entries.joined(separator: ","))]"
+    }
 }
 
 public final class SongLibrary {
@@ -132,9 +171,24 @@ public final class SongLibrary {
     }
 
     /// Every kept song, most recently changed first.
-    public func list() -> [StoredSong] {
-        guard let data = read(Self.songsKey), let entries = try? JSONDecoder().decode([Lenient<StoredSong>].self, from: data) else { return [] }
-        return stableSorted(entries.compactMap(\.value)) { -$0.savedAt }
+    public func list() -> [StoredSong] { stableSorted((try? shelf())?.songs ?? []) { -$0.savedAt } }
+
+    /// Looks the stored songs over, before anything is saved. Returns what the person should know, if some can't
+    /// be read. A list that's damaged is moved aside, so songs can be kept again without writing over it.
+    public func check() -> String? {
+        do {
+            let lost = try shelf().unreadable.count
+            guard lost > 0 else { return nil }
+            return "\(lost == 1 ? "1 song" : "\(lost) songs") can't be read by this version of Lumora. \(lost == 1 ? "It's" : "They're") still kept, but not shown."
+        } catch StorageError.damaged {
+            do {
+                return "Your saved songs can't be read, so Lumora starts a new list. The old one is kept: \(try store.setAside(Self.songsKey))"
+            } catch {
+                return "Your saved songs can't be read or moved aside. Songs won't be kept until that's fixed."
+            }
+        } catch {
+            return "Your saved songs can't be opened. Songs won't be kept until that's fixed."
+        }
     }
 
     public func get(_ id: String) -> StoredSong? { list().first { $0.id == id } }
@@ -152,7 +206,7 @@ public final class SongLibrary {
 
     /// The song that was open last time, if it's still kept.
     public func open() -> StoredSong? {
-        guard let data = read(Self.openKey), let id = try? JSONDecoder().decode(String.self, from: data) else { return nil }
+        guard let text = try? store.value(forKey: Self.openKey), let id = try? JSONDecoder().decode(String.self, from: Data(text.utf8)) else { return nil }
         return get(id)
     }
 
@@ -160,42 +214,56 @@ public final class SongLibrary {
     /// named songs are kept until deleted. Never removes another song because of its name.
     public func put(_ entry: StoredSong) -> SaveResult {
         guard songName(entry.name) == entry.name else { return .failed("Give the song a name") }
-        let others = list().filter { $0.id != entry.id }
-        var drafts = entry.draft ? 1 : 0
-        let pruned = others.filter { s in
-            guard s.draft else { return true }
-            drafts += 1
-            return drafts <= Self.maxDrafts
+        return change { songs in
+            var drafts = entry.draft ? 1 : 0
+            let others = songs.filter { s in
+                guard s.id != entry.id else { return false }
+                guard s.draft else { return true }
+                drafts += 1
+                return drafts <= Self.maxDrafts
+            }
+            songs = [entry] + others
         }
-        return write(Self.songsKey, [entry] + pruned)
     }
 
     /// Remembers which song is open, so the next launch opens it again.
-    public func setOpen(_ id: String) -> SaveResult { write(Self.openKey, id) }
+    public func setOpen(_ id: String) -> SaveResult { write(Self.openKey, JSONValue.string(id).text) }
 
-    public func delete(_ id: String) -> SaveResult { write(Self.songsKey, list().filter { $0.id != id }) }
+    public func delete(_ id: String) -> SaveResult { change { $0.removeAll { $0.id == id } } }
 
     /// Brings over the songs the web app kept: the value of its `music-maker.songs` localStorage key. Songs
     /// already here (same id) stay as they are; the rest are added. Returns how many were added.
     @discardableResult
     public func importWebSongs(_ json: String) -> Int {
-        guard let entries = try? JSONDecoder().decode([Lenient<StoredSong>].self, from: Data(json.utf8)) else { return 0 }
+        guard let web = try? Shelf(reading: json) else { return 0 }
         let kept = Set(list().map(\.id))
-        let incoming = entries.compactMap(\.value).filter { !kept.contains($0.id) }
-        guard !incoming.isEmpty, write(Self.songsKey, list() + incoming).succeeded else { return 0 }
+        let incoming = web.songs.filter { !kept.contains($0.id) }
+        guard !incoming.isEmpty, change({ $0 += incoming }).succeeded else { return 0 }
         return incoming.count
     }
 
-    private func read(_ key: String) -> Data? {
-        // Unreadable values, or a store that can't be read, count as empty.
-        guard let text = try? store.value(forKey: key) else { return nil }
-        return Data(text.utf8)
+    /// What's stored. Empty when nothing has been yet; throws when something has but it can't be read
+    /// (StorageError.damaged when it never will be).
+    private func shelf() throws -> Shelf {
+        guard let text = try store.value(forKey: Self.songsKey) else { return Shelf() }
+        do { return try Shelf(reading: text) } catch { throw StorageError.damaged }
     }
 
-    private func write(_ key: String, _ value: some Encodable) -> SaveResult {
+    /// The one way the list is written, always from what's there: songs that can't be read are never written over.
+    private func change(_ edit: (inout [StoredSong]) -> Void) -> SaveResult {
         do {
-            let data = try JSONEncoder().encode(value)
-            try store.setValue(String(decoding: data, as: UTF8.self), forKey: key)
+            var shelf = try shelf()
+            shelf.songs = stableSorted(shelf.songs) { -$0.savedAt }
+            edit(&shelf.songs)
+            return write(Self.songsKey, try shelf.text())
+        } catch {
+            return .failed("Can't read the songs already kept")
+        }
+    }
+
+    private func write(_ key: String, _ text: String) -> SaveResult {
+        do {
+            try store.setValue(text, forKey: key)
             return .ok
         } catch StorageError.full {
             return .failed("The disk is full")

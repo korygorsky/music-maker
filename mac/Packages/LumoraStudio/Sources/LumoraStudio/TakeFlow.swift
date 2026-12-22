@@ -5,7 +5,7 @@ import LumoraInput
 
 @MainActor
 final class TakeFlow {
-    /// How long to keep catching sung words after the last note.
+    /// How long phrases that begin after the last note still count as sung.
     static let wordsLag: Duration = .milliseconds(2500)
     static let hudLinger: Duration = .milliseconds(1500)
 
@@ -22,13 +22,21 @@ final class TakeFlow {
 
     /// One take, from being asked for to its last words.
     private final class Take {
+        let number: Int
         var task: Task<Void, Never>?
         var words: [String] = []
         /// Set once its notes are kept; from then on it's only waiting for words.
         var kept: TakeHandle?
+        /// Its words' entry in the stream.
+        var entry: Int?
+
+        init(number: Int) { self.number = number }
     }
 
     private var current: Take?
+    /// The last take kept. A phrase sung for it can still be finishing after it's over, or while the next is sung.
+    private var previous: Take?
+    private var count = 0
     private var hiding: ScheduledWork?
 
     init(recorder: MelodyRecorder, session: Session, hud: NoteHud, status: StatusLine, stream: StreamLog, scheduler: Scheduler) {
@@ -43,16 +51,21 @@ final class TakeFlow {
     /// From being asked for (the mic may still have to open) until the last note.
     var isSinging: Bool { current.map { $0.kept == nil } ?? false }
 
-    /// Words heard while the take is sung.
-    func hear(_ text: String) { current?.words.append(text) }
+    /// Words sung for a take. They're lost if it was dropped.
+    func hear(_ text: String, take number: Int) {
+        guard let take = [current, previous].compactMap({ $0 }).first(where: { $0.number == number }) else { return }
+        take.words.append(text)
+        keepWords(take)
+    }
 
-    /// Starts a take. One still catching its last words makes way, with the words it has.
+    /// Starts a take. One still catching its last words makes way; they still find it.
     func record(_ request: RecordRequest) {
         guard !isSinging else { return }
-        if let current { keepWords(current) }
-        let take = Take()
+        if let current { previous = current }
+        count += 1
+        let take = Take(number: count)
         current = take
-        routeSpeech(.lyrics)
+        routeSpeech(.lyrics(take: count))
         hiding?.cancel() // the last take's
         hud.show()
         hud.setPhase("COUNT-IN")
@@ -61,7 +74,8 @@ final class TakeFlow {
         take.task = Task { await sing(take, request) }
     }
 
-    /// Ends the take wherever it has got to, even with the mic still opening. Notes already kept stay kept.
+    /// Ends the take wherever it has got to, even with the mic still opening. Notes already kept stay kept, and
+    /// still get their words.
     func cancel() {
         guard let take = current else { return }
         take.task?.cancel()
@@ -79,7 +93,6 @@ final class TakeFlow {
             keep(melody, take, trackId: request.trackId)
             await scheduler.wait(Self.wordsLag)
             guard current === take else { return }
-            keepWords(take)
             end(hudAfter: Self.hudLinger)
         } catch {
             guard current === take else { return }
@@ -91,26 +104,32 @@ final class TakeFlow {
 
     /// Puts back what a take borrows: the display and the speech recognition.
     private func end(hudAfter delay: Duration) {
+        if let current, current.kept != nil { previous = current }
         current = nil
         hiding = scheduler.schedule(after: delay) { [hud] in hud.hide() }
         routeSpeech(.command)
         onEnd()
     }
 
-    /// Keeps the melody as a take on its track. Its words arrive in the next moments.
+    /// Keeps the melody as a take on its track. The rest of its words arrive in the next moments.
     private func keep(_ melody: RecordedMelody, _ take: Take, trackId: String) {
         let handle = session.addTake(melody, trackId: trackId)
         take.kept = handle
         logNotes(handle.take, trackId: trackId)
+        keepWords(take)
         let count = handle.take.notes.count
         status.answer(count > 0 ? "Got \(count) notes" : "Didn't catch a melody. Try again, a bit louder?")
     }
 
+    /// Gives a kept take the words heard so far, as soon as there are any, so nothing that ends it can lose them.
+    /// The session refuses them once another song is open.
     private func keepWords(_ take: Take) {
         let lyrics = take.words.joined(separator: " ").trimmingCharacters(in: .whitespacesAndNewlines)
-        guard let kept = take.kept, !lyrics.isEmpty else { return }
-        session.setLyrics(kept, lyrics)
-        stream.push(StreamField("event", "vocal.lyrics"), StreamField("take", .string(kept.take.id)), StreamField("lyrics", .string(lyrics)))
+        guard !lyrics.isEmpty, let kept = take.kept, let updated = session.setLyrics(kept, lyrics) else { return }
+        take.kept = updated
+        let field = StreamField("lyrics", .string(lyrics))
+        if let entry = take.entry { return stream.fill(entry, field) }
+        take.entry = stream.push(StreamField("event", "vocal.lyrics"), StreamField("take", .string(kept.take.id)), field)
     }
 
     private func logNotes(_ take: MelodyTake, trackId: String) {

@@ -59,6 +59,8 @@ public final class Studio {
     public private(set) var hidesOverlays = false
     /// The start screen's line about the song it picked up again.
     public private(set) var resumeText: String?
+    /// The start screen's line about songs that can't be read.
+    public private(set) var songsProblem: String?
     /// What the start screen's connection test found.
     public private(set) var claudeCheck = ""
 
@@ -84,7 +86,10 @@ public final class Studio {
         callbacks: SpeechCallbacks(
             onInterim: { [weak self] in self?.status.hear($0) },
             onFinal: { [weak self] text, route in
-                if route == .lyrics { self?.takes.hear(text) } else { self?.say(text) }
+                switch route {
+                case .command: self?.say(text)
+                case .lyrics(let take): self?.takes.hear(text, take: take)
+                }
             },
             onState: { [weak self] state in
                 self?.listenState = state
@@ -128,6 +133,11 @@ public final class Studio {
         producer = Producer(interpreter: interpreter, session: session, document: document, library: library)
 
         connect()
+        // Before anything is saved: songs that can't be read are never written over.
+        if let problem = library.check() {
+            songsProblem = problem
+            stream.notice(problem)
+        }
         // Pick up where the last run left off: the song that was open is kept, so this only opens it again.
         if let resumed = document.resume() {
             resumeText = "Picks up where you left off: \(resumed.name) · \(describeSaved(resumed, now: Date()))."
@@ -145,7 +155,7 @@ public final class Studio {
             stream.log("tempo.tap", StreamField("bpm", .number(session.song.bpm)), StreamField("taps", .number(run.taps)))
             status.answer("\(numberText(session.song.bpm)) BPM")
         }
-        playback.engine.onSoundLost = { [weak self] in self?.soundLost($0) }
+        playback.engine.onDeviceChange = { [weak self] in self?.outputChanged($0) }
         heardNotes = playback.engine.onNote { [chips] in chips.flash($0.trackID) }
         // Mute lives in one place, the mic; voice commands and the button follow it.
         micChanges = mic.subscribe { [weak self] status in
@@ -173,6 +183,15 @@ public final class Studio {
 
     private func startSound() {
         do { try playback.engine.start() } catch { soundLost(error) }
+    }
+
+    /// The music carries on through another output, or can't. A take can't carry on: the bars it's counting may
+    /// be on a clock that's gone.
+    private func outputChanged(_ error: (any Error)?) {
+        if let error { return soundLost(error) }
+        guard cancelTake() else { return }
+        status.answer("The sound output changed, so the take was dropped")
+        stream.notice("The sound output changed, so the take was dropped. Press R to sing it again.")
     }
 
     /// The sound didn't start, or stopped and wouldn't start again.

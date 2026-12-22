@@ -161,6 +161,8 @@ struct ShortcutTests {
         // While typing or in the songs panel, only Escape is ours.
         #expect(Shortcut(press, focus: .textEntry) == (press.key == .escape ? .leaveTextEntry : nil))
         #expect(Shortcut(press, focus: .songsPanel) == (press.key == .escape ? .closeSongs : nil))
+        // On a button reached with Tab, Space is the button's; the rest still work.
+        #expect(Shortcut(press, focus: .control) == (press.key == .space ? nil : shortcut))
     }
 
     @Test("other keys are left alone")
@@ -172,7 +174,7 @@ struct ShortcutTests {
 @Suite("Launch options")
 struct LaunchOptionsTests {
     @Test("the plain launch plays through the speakers, listens to the mic and keeps songs in the usual place")
-    func defaults() throws {
+    func defaults() throws { // AppKit's own arguments start with one dash
         let options = try LaunchOptions(["-NSDocumentRevisionsDebugMode", "YES"])
         #expect(!options.isSilent && options.mic == .system && options.dataFolder == nil && options.report == nil)
     }
@@ -187,8 +189,12 @@ struct LaunchOptionsTests {
         #expect(try LaunchOptions(["--no-mic"]).mic == .none)
         // Without its path a flag can't be guessed at: the app would use the real mic or the real songs.
         for flag in ["--data", "--mic-file", "--report"] {
-            #expect(throws: LaunchOptions.MissingPath(flag: flag)) { try LaunchOptions(["--silent", flag]) }
-            #expect(throws: LaunchOptions.MissingPath(flag: flag)) { try LaunchOptions([flag, "--silent"]) }
+            #expect(throws: LaunchOptions.BadFlag.missingPath(flag)) { try LaunchOptions(["--silent", flag]) }
+            #expect(throws: LaunchOptions.BadFlag.missingPath(flag)) { try LaunchOptions([flag, "--silent"]) }
+        }
+        // Nor can a mistyped one be skipped, for the same reason.
+        for flag in ["--no-mci", "--Silent", "--data=/tmp/songs", "--"] {
+            #expect(throws: LaunchOptions.BadFlag.unknown(flag)) { try LaunchOptions(["--silent", flag]) }
         }
     }
 }

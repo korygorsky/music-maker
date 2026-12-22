@@ -55,14 +55,24 @@ final class EnergyMeter: Sendable {
         var energy = 0.0
         /// How far into the ring it has got.
         var heardTo: Int64 = 0
+        /// Up to when the energy is worked out, on `clock`, while no sound comes.
+        var quietTo = 0.0
     }
+
+    /// Longer than any block of sound: when none has come for this long, the sound has stopped.
+    static let longestBlock = 0.15
+    private static let silence = [Float](repeating: 0, count: SpectrumEnergy.fftSize)
 
     private let ring = SampleRing()
     private let state: Mutex<State>
     private let duck: OSAllocatedUnfairLock<DuckPlan>
     private let samplesPerReading: Int
+    private let clock: @Sendable () -> Double
 
-    init(sampleRate: Double, duck: OSAllocatedUnfairLock<DuckPlan>) throws {
+    /// `clock` is seconds, on a clock that keeps going when the sound stops. (Rendering offline there's none: no
+    /// time passes between renders.)
+    init(sampleRate: Double, duck: OSAllocatedUnfairLock<DuckPlan>, clock: @escaping @Sendable () -> Double = { 0 }) throws {
+        self.clock = clock
         let samplesPerReading = max(1, Int(sampleRate / 60))
         self.samplesPerReading = samplesPerReading
         self.duck = duck
@@ -74,6 +84,8 @@ final class EnergyMeter: Sendable {
         let plan = duck.withLock { $0 }
         return state.withLock { s in
             let end = ring.end
+            if end == s.heardTo { return fall(&s) }
+            s.quietTo = clock() + Self.longestBlock
             // After a long time without being asked, only the latest stretch matters. The audio clock can also
             // start over, on another device.
             if end < s.heardTo || end - s.heardTo > SampleRing.readable { s.heardTo = max(0, end - SampleRing.readable) }
@@ -89,6 +101,17 @@ final class EnergyMeter: Sendable {
             s.heardTo = end
             return s.energy
         }
+    }
+
+    /// With no sound coming at all, not even silence (the device is gone, say), the energy falls as it would have
+    /// in silence.
+    private func fall(_ s: inout State) -> Double {
+        let now = clock()
+        while s.energy > 0, s.quietTo + 1 / 60 <= now {
+            s.energy = s.spectrum.read(Self.silence)
+            s.quietTo += 1 / 60
+        }
+        return s.energy
     }
 
     /// Hears everything `unit` puts out, from now on.

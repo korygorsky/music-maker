@@ -1,4 +1,5 @@
 import Foundation
+import LumoraCore
 import LumoraVisuals
 
 /// A synthetic 16-bar disco loop, so the tunnel can be watched without the audio engine: kick on every beat,
@@ -29,7 +30,7 @@ struct DiscoLoop {
         let bar = (step / stepsPerBar) % bars
         let chord = progression[bar % progression.count]
         var out: [TunnelNote] = []
-        func add(_ role: TunnelRole, _ sound: TunnelNote.Sound, _ velocity: Float, _ steps: Double) {
+        func add(_ role: Role, _ sound: TunnelNote.Sound, _ velocity: Float, _ steps: Double) {
             out.append(TunnelNote(role: role, sound: sound, velocity: velocity, duration: steps * stepSeconds, time: time))
         }
 

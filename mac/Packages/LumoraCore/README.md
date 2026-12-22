@@ -123,6 +123,9 @@ The Swift code matches the TypeScript on all of these, unless the entry says oth
   "constructor" and which has no scale, and `isStyle("toString")` is true. Swift treats those words as
   unknown. The goldens have no such inputs.
 - `Session.setLyrics` drops a second lyrics update for the same take, because the take object it holds has
-  been replaced by then. This could matter if speech recognition ever sends a correction.
+  been replaced by then. In Swift it returns the take's new handle, for words that come later.
+- `library.ts` counts songs it can't read as no songs, so the next save replaces them. In Swift an entry that can't
+  be read is written back as it was, and a list that can't be read isn't written over: `SongLibrary.check()`, called
+  at launch, moves it aside and says where.
 - The warning for an op on a missing track prints `no track 'null'` when the op names the track only through
   `track.id`.

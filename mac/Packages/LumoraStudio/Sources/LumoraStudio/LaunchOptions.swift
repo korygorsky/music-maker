@@ -19,16 +19,23 @@ public struct LaunchOptions: Equatable, Sendable {
     /// `--report <file>`: write what the app is doing there, as JSON, twice a second.
     public var report: URL?
 
-    /// A flag came without its path. Going on regardless could open the real mic or the real songs.
-    public struct MissingPath: Error, Equatable, CustomStringConvertible {
-        public let flag: String
-        public var description: String { "\(flag) needs a path after it" }
+    /// A flag that can't be followed. Going on regardless could open the real mic or the real songs.
+    public enum BadFlag: Error, Equatable, CustomStringConvertible {
+        case missingPath(String)
+        case unknown(String)
+
+        public var description: String {
+            switch self {
+            case .missingPath(let flag): "\(flag) needs a path after it"
+            case .unknown(let flag): "there's no flag \(flag)"
+            }
+        }
     }
 
-    public init(_ arguments: [String] = []) throws(MissingPath) {
+    public init(_ arguments: [String] = []) throws(BadFlag) {
         var rest = arguments[...]
-        func path(for flag: String) throws(MissingPath) -> URL {
-            guard let value = rest.popFirst(), !value.hasPrefix("--") else { throw MissingPath(flag: flag) }
+        func path(for flag: String) throws(BadFlag) -> URL {
+            guard let value = rest.popFirst(), !value.hasPrefix("--") else { throw .missingPath(flag) }
             return URL(filePath: value)
         }
         while let argument = rest.popFirst() {
@@ -38,6 +45,7 @@ public struct LaunchOptions: Equatable, Sendable {
             case "--mic-file": mic = .file(try path(for: argument))
             case "--data": dataFolder = try path(for: argument)
             case "--report": report = try path(for: argument)
+            case let flag where flag.hasPrefix("--"): throw .unknown(flag)
             default: break // AppKit's own arguments (-NSDocumentRevisionsDebugMode and the like)
             }
         }

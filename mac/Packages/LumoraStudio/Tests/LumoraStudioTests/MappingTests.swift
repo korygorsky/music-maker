@@ -9,12 +9,6 @@ import Testing
 @MainActor
 @Suite("Mapping between the packages")
 struct MappingTests {
-    @Test("every role and drum has the same case in the tunnel, which has its own copy")
-    func enums() {
-        #expect(Role.allCases.map(\.rawValue).sorted() == TunnelRole.allCases.map(\.rawValue).sorted())
-        #expect(DrumHit.allCases.map(\.rawValue).sorted() == TunnelHit.allCases.map(\.rawValue).sorted())
-    }
-
     @Test("a track's settings carry over, its words from the take it sings")
     func track() {
         var track = Track(.vocal, id: "voice")

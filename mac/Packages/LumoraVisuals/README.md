@@ -10,6 +10,7 @@ blooms.
 ## Using it
 
 ```swift
+import LumoraCore
 import LumoraVisuals
 
 let input = TunnelInput()
@@ -24,8 +25,7 @@ input.play(TunnelNote(role: .chords, sound: .pitched([57, 60, 64]), velocity: 0.
 input.play(TunnelNote(role: .drums, sound: .hit(.kick), velocity: 1, duration: 0.1, time: hostTime))
 ```
 
-The inputs are this package's own small types (`TunnelNote`, `TunnelRole`, `TunnelHit`), mirroring `src/song/schema.ts` and
-`src/song/patterns.ts`. Once LumoraCore and LumoraAudio land, the app maps their played-note feed onto these.
+A `TunnelNote` has LumoraCore's `Role` and `DrumHit`. The app makes one from each note the audio engine plays.
 
 `time` is host-clock seconds (`CACurrentMediaTime()`; `AVAudioTime.seconds(forHostTime:)` converts an audio
 timestamp). The engine can post notes early, as it schedules about 100 ms ahead: the tunnel holds each one until

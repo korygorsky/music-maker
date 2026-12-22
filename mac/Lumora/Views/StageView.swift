@@ -14,7 +14,7 @@ struct StageView: View {
             ZStack {
                 TunnelView(input: studio.playback.tunnel, onStats: onStats)
                     .accessibilityHidden(true)
-                    .onTapGesture { keyboard.leaveTextEntry() }
+                    .onTapGesture { keyboard.leaveFocus() }
                 overlays(stage)
                     .opacity(studio.hidesOverlays ? 0 : 1)
                     .allowsHitTesting(!studio.hidesOverlays)

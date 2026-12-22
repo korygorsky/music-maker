@@ -11,7 +11,7 @@ it, talked to it or used it by hand yet.
 | | What's needed | What to check |
 |---|---|---|
 | **Ears** | Headphones, a few minutes | Every instrument, effect and the mix against the web app; the dip while singing; that blocks and flashes land on the beat you hear |
-| **Output** | Headphones to plug in and out | Changing the output device while the music plays: it should carry on, or say it can't |
+| **Output** | Headphones to plug in and out | Changing the output device while the music plays: it should carry on, or say it can't; a take being sung is dropped, and it says so |
 | **Voice** | Say Yes to the mic and speech prompts | Commands from the real mic, hands-free and with Space held; whether the meter and the note display move smoothly (the mic may be delivering 100 ms at a time, as the output did when tapped); switching inputs; unplugging one |
 | **Singing** | The same | That a sung line lands on the beat (the delay allowed for is measured, not tuned), and that its words are caught |
 | **Provisioning profile** | A Mac one for `ca.gorsky.lumora`, from Apple's developer portal (see `README.md`) | That the app stops attesting at every launch |
@@ -49,8 +49,8 @@ it, talked to it or used it by hand yet.
 | R, or asking for it: count-in, record, notes on the grid | done | test, run (a recorded tone); **untested with a voice** |
 | Live note display: note, length, frequency, level, tuning | done | test, run |
 | Music dips while singing | done | test (LumoraAudio); **untested by ear** |
-| Sung words become the take's lyrics | done | test; **untested with a voice** |
-| Escape, muting or switching songs drops the take, even while the mic is still opening (the web app: not then) | done | test, run (Escape) |
+| Sung words become the take's lyrics, and go to the take they were sung for however late they come | done (web: late words can go to the next take, or become a command) | test; **untested with a voice** |
+| Escape, muting, switching songs or another output device drops the take, even while the mic is still opening (the web app: not then) | done | test, run (Escape, and a device change set off by hand) |
 | Sung lines line up with the music heard | done | arithmetic tested; **untested for real** |
 
 ## On screen
@@ -76,6 +76,7 @@ it, talked to it or used it by hand yet.
 | M hands-free or push-to-talk, hold Space | done | test, run |
 | Shift+M mute, P play, T tap, S songs, R sing, H hide, F full screen | done | test, run |
 | Escape drops a take, closes Songs, or leaves full screen | done | test, run |
+| Tab reaches the buttons and Space presses them (with Keyboard Navigation on in System Settings); Escape gives Space back to talking | done (web: Space never presses) | test, run |
 | Space let go while another app is in front stops listening | done (the web can miss it) | untested |
 
 ## Keeping songs
@@ -83,6 +84,7 @@ it, talked to it or used it by hand yet.
 | | State | Checked |
 |---|---|---|
 | Saved as you go, and on quitting or leaving the app | done | test, run (relaunched, same song) |
+| Songs that can't be read are never written over: a damaged list is moved aside, and the start screen says where | done (web: the next save replaces them) | test, run |
 | Bringing over songs made in the web app | **missing**: LumoraCore can read them (`importWebSongs`), but the app has no way to ask for it yet | |
 
 ## Left out on purpose

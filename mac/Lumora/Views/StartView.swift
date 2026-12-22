@@ -26,6 +26,9 @@ struct StartView: View {
                 step(3, Text("Say \(quote("I'll sing you a lead line")), wait for the count-in, and sing over the loop. Then: \(quote("make it a female vocal"))."))
             }
             .padding(.bottom, 22)
+            if let problem = studio.songsProblem {
+                Text(problem).foregroundStyle(Theme.ink).textSelection(.enabled).padding(.bottom, 18)
+            }
             if let resume = studio.resumeText {
                 VStack(alignment: .leading, spacing: 4) {
                     Text(resume).foregroundStyle(Theme.ink)

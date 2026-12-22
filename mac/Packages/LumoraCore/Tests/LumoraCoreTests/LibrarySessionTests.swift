@@ -17,6 +17,7 @@ private func entry(_ id: String, _ name: String, _ savedAt: Double, draft: Bool 
 private final class FullStore: KeyValueStore {
     func value(forKey key: String) throws -> String? { nil }
     func setValue(_ value: String, forKey key: String) throws { throw StorageError.full }
+    func setAside(_ key: String) throws -> String { throw StorageError.full }
 }
 
 @Suite("Song library")
@@ -89,6 +90,36 @@ struct LibraryTests {
         #expect(library.open() == nil)
     }
 
+    @Test func keepsAnEntryItCantReadThroughEverySave() throws {
+        let store = MemoryStore()
+        let library = SongLibrary(store: store)
+        _ = library.put(entry("a", "Good", 1))
+        let newer = #"{"id":"x","name":"From a newer Lumora","song":{"bpm":"fast"},"n":1.5}"#
+        store.data[SongLibrary.songsKey] = String(try #require(store.data[SongLibrary.songsKey]).dropLast()) + ",\(newer)]"
+        #expect(library.check() == "1 song can't be read by this version of Lumora. It's still kept, but not shown.")
+        #expect(library.put(entry("b", "Another", 2)) == .ok)
+        #expect(library.delete("a") == .ok)
+        #expect(library.list().map(\.name) == ["Another"])
+        #expect(store.data[SongLibrary.songsKey]?.contains(newer) == true)
+    }
+
+    @Test(arguments: ["", "[{\"id\":\"a\",\"na", "{}"])
+    func neverWritesOverAListItCantRead(stored: String) {
+        let store = MemoryStore([SongLibrary.songsKey: stored])
+        let library = SongLibrary(store: store)
+        #expect(library.list().isEmpty)
+        #expect(library.put(entry("b", "New", 2)) == .failed("Can't read the songs already kept"))
+        #expect(!library.delete("a").succeeded)
+        #expect(store.data[SongLibrary.songsKey] == stored)
+
+        // At launch it's moved aside, and songs can be kept again.
+        #expect(library.check()?.hasPrefix("Your saved songs can't be read, so Lumora starts a new list.") == true)
+        #expect(library.check() == nil)
+        #expect(library.put(entry("b", "New", 2)) == .ok)
+        #expect(library.list().map(\.name) == ["New"])
+        #expect(store.data.values.contains(stored))
+    }
+
     @Test func reportsAFullStoreInsteadOfThrowing() {
         #expect(SongLibrary(store: FullStore()).put(entry("a", "A", 1)) == .failed("The disk is full"))
     }
@@ -118,6 +149,32 @@ struct LibraryTests {
         let reopened = SongLibrary(store: JSONFileStore(directory: folder))
         #expect(reopened.open()?.name == "Disco jam")
         #expect(FileManager.default.fileExists(atPath: folder.appendingPathComponent("music-maker.songs.json").path))
+    }
+
+    @Test func movesADamagedFileAsideAndLeavesOneItCantOpenAlone() throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("LumoraCoreTests-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: folder) }
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let file = folder.appendingPathComponent("music-maker.songs.json")
+        let library = SongLibrary(store: JSONFileStore(directory: folder))
+        let garbage = Data([0xFF, 0xFE, 0x00, 0xC3]) // not UTF-8
+        try garbage.write(to: file)
+        #expect(!library.put(entry("a", "New", 1)).succeeded)
+        #expect(try Data(contentsOf: file) == garbage)
+        let said = try #require(library.check())
+        let aside = try #require(said.range(of: "is kept: ").map { String(said[$0.upperBound...]) })
+        #expect(try Data(contentsOf: URL(filePath: aside)) == garbage)
+        #expect(library.put(entry("a", "New", 1)) == .ok)
+
+        // Not damaged, just not ours to read right now: it stays where it is.
+        let kept = try Data(contentsOf: file)
+        try FileManager.default.setAttributes([.posixPermissions: 0o000], ofItemAtPath: file.path)
+        #expect(library.check() == "Your saved songs can't be opened. Songs won't be kept until that's fixed.")
+        #expect(!library.put(entry("b", "Another", 2)).succeeded)
+        try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: file.path)
+        #expect(try Data(contentsOf: file) == kept)
+        #expect(library.put(entry("b", "Another", 2)) == .ok)
+        #expect(library.list().map(\.name) == ["Another", "New"])
     }
 }
 
@@ -183,10 +240,12 @@ struct SessionTests {
     @Test func wordsLandOnTheTakeTheyWereSungFor() {
         let session = Session()
         let first = session.addTake(RecordedMelody(bars: 1, startBar: 0, notes: []), trackId: "lead")
-        session.setLyrics(first, "hello moon")
+        let withWords = session.setLyrics(first, "hello moon")
         #expect(session.takes[0].lyrics == "hello moon")
-        session.setLyrics(first, "again") // a take gets its words once
+        #expect(session.setLyrics(first, "again") == nil) // that take has its words
         #expect(session.takes[0].lyrics == "hello moon")
+        if let withWords { session.setLyrics(withWords, "hello moon and stars") } // unless more came
+        #expect(session.takes[0].lyrics == "hello moon and stars")
 
         let late = session.addTake(RecordedMelody(bars: 1, startBar: 0, notes: []), trackId: "lead")
         session.load(.empty(), takes: [blankTake("take2")]) // another song with a take of the same id

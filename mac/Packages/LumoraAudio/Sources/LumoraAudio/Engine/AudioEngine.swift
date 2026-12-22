@@ -76,7 +76,8 @@ public final class AudioEngine {
         format = AVAudioFormat(standardFormatWithSampleRate: sampleRate, channels: 2)!
         scheduler = Scheduler(sampleRate: sampleRate)
         duckPlan = OSAllocatedUnfairLock(initialState: DuckPlan())
-        meter = try EnergyMeter(sampleRate: sampleRate, duck: duckPlan)
+        meter = mode == .offline ? try EnergyMeter(sampleRate: sampleRate, duck: duckPlan)
+            : try EnergyMeter(sampleRate: sampleRate, duck: duckPlan, clock: { AVAudioTime.seconds(forHostTime: mach_absolute_time()) })
 
         compressor = AVAudioUnitEffect(audioComponentDescription: AudioComponentDescription(
             componentType: kAudioUnitType_Effect, componentSubType: kAudioUnitSubType_DynamicsProcessor,
@@ -171,13 +172,20 @@ public final class AudioEngine {
     /// the sound has stopped for good.
     public var isRunning: Bool { engine.isRunning }
 
-    /// The output device changed and the sound couldn't be started on the new one.
-    public var onSoundLost: (@MainActor (any Error) -> Void)?
+    /// The output device changed, or its settings did, which stops the sound. It has been started again, or the
+    /// error says why it couldn't be. Either way the audio clock may have started over: times taken from it
+    /// before mean nothing now.
+    public var onDeviceChange: (@MainActor ((any Error)?) -> Void)?
 
-    /// Another output device, or new settings on this one: that stops the engine.
     private func deviceChanged() {
         guard pumpTimer != nil else { return } // not started yet
-        do { try start() } catch { onSoundLost?(error) }
+        duck(false) // it was to end at a time on the old clock
+        do {
+            try start()
+            onDeviceChange?(nil)
+        } catch {
+            onDeviceChange?(error)
+        }
     }
 
     /// Stops the audio device (realtime mode).
@@ -218,8 +226,8 @@ public final class AudioEngine {
     }
 
     /// How loud the music is, 0-1, for the visuals: the web app's average over its analyser's 64 bins, before
-    /// the compressor and without the dip while someone sings. It moves with every 1/60 s of sound. Ask from any
-    /// thread but the audio one.
+    /// the compressor and without the dip while someone sings. It moves with every 1/60 s of sound, and
+    /// falls to nothing when the sound stops coming. Ask from any thread but the audio one.
     public nonisolated var energy: Double { meter.value }
 
     /// Starts the loop from bar 0, 50 ms from now.
@@ -247,8 +255,7 @@ public final class AudioEngine {
     /// Turns the music down about 10 dB while someone sings, over 0.15 s from `time` (audio-clock seconds;
     /// nil: now), so the pitch tracker hears the voice. The played-note feed is unaffected.
     public func duck(_ on: Bool, at time: Double? = nil) {
-        let at = time.map { Int64($0 * sampleRate) } ?? clockTime.value.load(ordering: .acquiring)
-        duckPlan.withLock { $0 = DuckPlan(on: on, at: at) }
+        duckPlan.withLock { $0 = DuckPlan(on: on, at: time.map { Int64($0 * sampleRate) }) }
     }
 
     // MARK: Played notes

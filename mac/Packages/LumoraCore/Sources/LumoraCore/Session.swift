@@ -85,12 +85,16 @@ public final class Session {
 
     /// The words for a take arrive a little after the notes (speech recognition lags). Words that arrive after
     /// another song was loaded are dropped (the take was already saved without them), and so are words for a
-    /// take that already got its words.
-    public func setLyrics(_ handle: TakeHandle, _ lyrics: String) {
-        guard let i = entries.firstIndex(where: { $0.serial == handle.serial }) else { return }
+    /// take that already got its words. Returns the take's handle from now on, for when more words come; nil when
+    /// they were dropped.
+    @discardableResult
+    public func setLyrics(_ handle: TakeHandle, _ lyrics: String) -> TakeHandle? {
+        guard let i = entries.firstIndex(where: { $0.serial == handle.serial }) else { return nil }
         entries[i].take.lyrics = lyrics
         entries[i].serial = serial()
+        let updated = TakeHandle(take: entries[i].take, serial: entries[i].serial)
         changed()
+        return updated
     }
 
     /// Sets the tempo directly (tap tempo), with the same limits and rounding as a spoken tempo change.

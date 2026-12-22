@@ -85,16 +85,19 @@ final class FakeMicDriver: MicDriver {
 final class FakeRecognizer: Recognizer {
     final class Session: RecognitionSession {
         let report: @MainActor (RecognitionEvent) -> Void
-        init(_ report: @escaping @MainActor (RecognitionEvent) -> Void) { self.report = report }
+        private let owner: FakeRecognizer
+        init(_ owner: FakeRecognizer, _ report: @escaping @MainActor (RecognitionEvent) -> Void) { (self.owner, self.report) = (owner, report) }
         func start() { report(.started) }
-        func stop() { report(.ended) }
+        func stop() { if !owner.holdsEnd { report(.ended) } }
     }
 
     var isSupported = true
+    /// Keeps sessions going after they're stopped, as the real one does until it has finished the last words.
+    var holdsEnd = false
     private(set) var session: Session?
 
     func makeSession(onEvent: @escaping @MainActor (RecognitionEvent) -> Void) -> RecognitionSession {
-        let session = Session(onEvent)
+        let session = Session(self, onEvent)
         self.session = session
         return session
     }

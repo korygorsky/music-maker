@@ -69,6 +69,39 @@ struct SpectrumEnergyTests {
         meter.hear(tone[..<24_000].enumerated().map { $1 * Float(ducker.next(at: 48_000 + Int64($0))) }, start: 48_000)
         #expect(abs(meter.value - before) < 0.001)
     }
+
+    @Test("it falls to nothing when the sound stops coming, but not in the gap between two blocks")
+    func soundGone() throws {
+        let time = Mutex(100.0)
+        let meter = try EnergyMeter(sampleRate: 48_000, duck: OSAllocatedUnfairLock(initialState: DuckPlan())) { time.withLock { $0 } }
+        #expect(meter.value == 0)
+        meter.hear((0..<24_000).map { Float(0.2 * sin(Double($0) * 0.05)) }, start: 0)
+        let playing = meter.value
+        #expect(playing > 0.05) // one tone fills few of the 64 bins
+        time.withLock { $0 += 0.1 }
+        #expect(meter.value == playing)
+        time.withLock { $0 += 0.25 }
+        let falling = meter.value
+        #expect(falling < playing && falling > 0)
+        time.withLock { $0 += 2 }
+        #expect(meter.value == 0)
+        meter.hear((0..<24_000).map { Float(0.2 * sin(Double($0) * 0.05)) }, start: 24_000) // and it's back
+        #expect(meter.value > 0.05)
+    }
+}
+
+@Suite("Ducking")
+struct DuckerTests {
+    @Test("ended with no time given, the music comes back even on a clock that started over behind the old one")
+    func clockStartsOver() {
+        var ducker = Ducker(sampleRate: 48_000)
+        ducker.plan = DuckPlan(on: true, at: 960_000)
+        for time in 960_000..<970_000 { _ = ducker.next(at: Int64(time)) }
+        #expect(abs(ducker.next(at: 970_000) - Ducker.duckedGain) < 1e-9)
+        ducker.plan = DuckPlan()
+        for time in 0..<10_000 { _ = ducker.next(at: Int64(time)) }
+        #expect(ducker.next(at: 10_000) == 1)
+    }
 }
 
 @Suite("Scheduler, after a stop")
