@@ -14,7 +14,7 @@ it, talked to it or used it by hand yet.
 | **Output** | Headphones to plug in and out | Changing the output device while the music plays: it should carry on, or say it can't |
 | **Voice** | Say Yes to the mic and speech prompts | Commands from the real mic, hands-free and with Space held; whether the meter and the note display move smoothly (the mic may be delivering 100 ms at a time, as the output did when tapped); switching inputs; unplugging one |
 | **Singing** | The same | That a sung line lands on the beat (the delay allowed for is measured, not tuned), and that its words are caught |
-| **Claude Console** | The app integration made for the right team (see `README.md`) | Any sentence through Claude from the app; "Test the Claude connection"; how long an answer takes |
+| **Provisioning profile** | A Mac one for `ca.gorsky.lumora`, from Apple's developer portal (see `README.md`) | That the app stops attesting at every launch |
 
 ## Starting
 
@@ -23,7 +23,7 @@ it, talked to it or used it by hand yet.
 | Start screen, its examples and keys | done | run |
 | Picks up the last song, says so, plays it on Start | done | test, run |
 | "Start a new song instead" | done | test, run |
-| "Test the Claude connection" | done | run: it says why not; it can't succeed until the Console integration is fixed |
+| "Test the Claude connection" | done | run ("Claude is ready", 3.1 s; and it says why when it can't) |
 | Typing a request before Start starts it | done | test, run |
 | The window opens when launched behind another app | done (web hybrid: no) | run |
 | Asks for the mic and speech permission | done | **untested**: Kory |
@@ -34,7 +34,7 @@ it, talked to it or used it by hand yet.
 |---|---|---|
 | Typed sentences change the song, one at a time, in order | done | test, run |
 | Spoken sentences do too; unfinished words show as the caption | done | test, run (recorded speech); **untested with a voice** |
-| Claude reads sentences, with the model and time in the stream | done | test with a fake Claude; run: Apple attests the app, Claude's service refuses it (wrong team in the Console) |
+| Claude reads sentences, with the model and time in the stream | done | test, run (five typed sentences, 2.6 to 5.4 s each); attests at every launch, not once (see `README.md`) |
 | Offline rules when Claude can't, said once | done | test, run |
 | A sentence meant for a song that was swapped out is skipped | done | test |
 | Every edit reaches the sound without stopping the loop | done | test; **untested by ear** |

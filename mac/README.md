@@ -32,15 +32,16 @@ Sentences go to Claude through App Attest: no key in the app, no proxy. The clie
 `project.yml`; it isn't a secret. When Claude can't be reached the offline rules read the sentence, and the first
 time the stream says why. "Test the Claude connection" on the start screen tells you before you begin.
 
-**It doesn't connect yet (2026-12-22).** Apple attests the app, then Claude's service refuses it (HTTP 401,
-"Authentication failed", from `app-attest/register`). The likely cause is the team. The app is signed by
-`GV92JV3774` (Kory Gorsky), so Apple vouches for `GV92JV3774.ca.gorsky.lumora`. This project's notes said to register
-the Console integration for `2PWADVMHU3`, which is Zurp, Inc.; this Mac's certificates for that team expired in 2023
-and 2024, so the app can't be signed by it. The integration needs team `GV92JV3774` and bundle ID `ca.gorsky.lumora`.
-If that gives a new client ID, put it in `project.yml`.
+**It works (checked 2026-12-22).** Claude Opus 5.5 answered the connection check in 3.1 s and five typed sentences in
+2.6 to 5.4 s. The Console integration has to name the team that signs the app, `GV92JV3774`, and the bundle ID
+`ca.gorsky.lumora`: with another team, Apple attests the app and Claude's service then answers 401.
 
-The App Attest entitlement isn't in the app. Signing with it fails (`"Lumora" requires a provisioning profile`), and
-Apple attests the app without it.
+**It attests again at every launch.** It should do that once per install, but it can't save its key: macOS refuses the
+keychain the package uses (-34018, "A required entitlement is not present"). So every launch asks Apple and Claude's
+service again, which takes a few seconds and may be rate limited. The fix is a Mac provisioning profile for
+`ca.gorsky.lumora`, with the entitlements signed in. The keychain entitlement alone won't do: without a profile macOS
+stops the app from starting. The App Attest entitlement needs the profile too (signing with it fails: `"Lumora"
+requires a provisioning profile`), though Apple attests the app without it.
 
 ## Checking it quietly
 

@@ -56,7 +56,7 @@ targets:
         GENERATE_INFOPLIST_FILE: NO
         # The app's client ID from the Claude Console. Its integration has to name this project's team and the bundle
         # ID above. It isn't a secret. Empty: offline rules only.
-        LUMORA_CLAUDE_CLIENT_ID: clid_01RcEaewmK9TaEfHgR8iwJu2
+        LUMORA_CLAUDE_CLIENT_ID: clid_01XqqRKACiYG32nA18Q7oz3z
   # The web app in a window, with native speech: the spike the native app replaces. Kept until parity.
   LumoraWeb:
     type: application
