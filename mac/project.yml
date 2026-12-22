@@ -8,7 +8,7 @@ options:
 settings:
   base:
     SWIFT_VERSION: "6.0"
-    DEVELOPMENT_TEAM: 2PWADVMHU3
+    DEVELOPMENT_TEAM: GV92JV3774
     CODE_SIGN_STYLE: Manual
     # build.sh passes the certificate's hash: Xcode 27 rejects this name here, asking for "Mac Development". A setting
     # of its own, because overriding CODE_SIGN_IDENTITY would reach the packages' targets too, which have no team.
@@ -50,15 +50,13 @@ targets:
       path: Lumora/Lumora.entitlements
       properties:
         com.apple.security.device.audio-input: true
-        # Claude needs App Attest too, once there's a client ID. It has to come with a provisioning profile that
-        # allows it (see README.md); signing fails without one.
-        # com.apple.developer.devicecheck.appattest-environment: development
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: ca.gorsky.lumora
         GENERATE_INFOPLIST_FILE: NO
-        # The app's client ID from the Claude Console (clid_…). It isn't a secret. Empty: offline rules only.
-        LUMORA_CLAUDE_CLIENT_ID: ""
+        # The app's client ID from the Claude Console. Its integration has to name this project's team and the bundle
+        # ID above. It isn't a secret. Empty: offline rules only.
+        LUMORA_CLAUDE_CLIENT_ID: clid_01RcEaewmK9TaEfHgR8iwJu2
   # The web app in a window, with native speech: the spike the native app replaces. Kept until parity.
   LumoraWeb:
     type: application

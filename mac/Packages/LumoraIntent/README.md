@@ -38,12 +38,13 @@ install attests once (a few seconds), then trades its attestation for one-hour a
 renews. It needs two things set up once:
 
 1. **A Claude Console app integration.** At platform.claude.com/keys/app-integrations (admin role
-   needed), add one for Lumora: Apple Team ID `2PWADVMHU3`, bundle ID `ca.gorsky.lumora`. It gives a client ID
+   needed), add one for Lumora: Apple Team ID `GV92JV3774`, bundle ID `ca.gorsky.lumora`. It gives a client ID
    (`clid_…`), which goes into `ClaudeTransport.Configuration.appAttest(clientID:)`. A client ID is not a
    secret.
-2. **The App Attest capability on the app target**: the
-   `com.apple.developer.devicecheck.appattest-environment` entitlement (`development` while developing,
-   `production` for release) on the Lumora app target in `mac/project.yml`.
+2. **The app signed by that team.** The team in the signature is what Apple vouches for, so it has to be the one in
+   the integration. On this Mac, App Attest works without the
+   `com.apple.developer.devicecheck.appattest-environment` entitlement (checked 2026-12-22; it then attests as
+   production). Adding the entitlement needs a provisioning profile that allows it.
 
 App Attest works only in the signed app on real hardware: not in `swift test`, not in the simulator. So the
 offline tests use a fake transport, and the live tests use the developer's Console sign-in (below).

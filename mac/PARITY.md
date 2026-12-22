@@ -13,7 +13,7 @@ it, talked to it or used it by hand yet.
 | **Ears** | Headphones, a few minutes | Every instrument, effect and the mix against the web app; the dip while singing; that blocks and flashes land on the beat you hear |
 | **Voice** | Say Yes to the mic and speech prompts | Commands from the real mic, hands-free and with Space held; the meter; switching inputs; unplugging one |
 | **Singing** | The same | That a sung line lands on the beat (the delay allowed for is measured, not tuned), and that its words are caught |
-| **Client ID** | One from the Claude Console, and a profile with App Attest (see `README.md`) | Any sentence through Claude from the app; "Test the Claude connection"; how long an answer takes |
+| **Claude Console** | The app integration made for the right team (see `README.md`) | Any sentence through Claude from the app; "Test the Claude connection"; how long an answer takes |
 
 ## Starting
 
@@ -22,7 +22,7 @@ it, talked to it or used it by hand yet.
 | Start screen, its examples and keys | done | run |
 | Picks up the last song, says so, plays it on Start | done | test, run |
 | "Start a new song instead" | done | test, run |
-| "Test the Claude connection" | done | run: it says why not; can only succeed with a client ID |
+| "Test the Claude connection" | done | run: it says why not; it can't succeed until the Console integration is fixed |
 | Typing a request before Start starts it | done | test, run |
 | The window opens when launched behind another app | done (web hybrid: no) | run |
 | Asks for the mic and speech permission | done | **untested**: Kory |
@@ -33,7 +33,7 @@ it, talked to it or used it by hand yet.
 |---|---|---|
 | Typed sentences change the song, one at a time, in order | done | test, run |
 | Spoken sentences do too; unfinished words show as the caption | done | test, run (recorded speech); **untested with a voice** |
-| Claude reads sentences, with the model and time in the stream | done | test with a fake Claude; **untested for real**: client ID |
+| Claude reads sentences, with the model and time in the stream | done | test with a fake Claude; run: Apple attests the app, Claude's service refuses it (wrong team in the Console) |
 | Offline rules when Claude can't, said once | done | test, run |
 | A sentence meant for a song that was swapped out is skipped | done | test |
 | Every edit reaches the sound without stopping the loop | done | test; **untested by ear** |

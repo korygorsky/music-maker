@@ -28,17 +28,19 @@ first time they're used, into `Samples` there; until then (or offline) a synth p
 
 ## Claude
 
-Not connected yet: until it is, every sentence is read by the offline rules, and the first one says so in the stream.
-Two things are missing, and both need Kory:
+Sentences go to Claude through App Attest: no key in the app, no proxy. The client ID is `LUMORA_CLAUDE_CLIENT_ID` in
+`project.yml`; it isn't a secret. When Claude can't be reached the offline rules read the sentence, and the first
+time the stream says why. "Test the Claude connection" on the start screen tells you before you begin.
 
-1. **A client ID** (`clid_…`) for `ca.gorsky.lumora` from the Claude Console. Put it in `LUMORA_CLAUDE_CLIENT_ID` in
-   `project.yml`. It isn't a secret; no API key ever goes in the app.
-2. **App Attest in the signature.** The entitlement is in `project.yml`, commented out, because signing with it fails:
-   `"Lumora" requires a provisioning profile`. This Mac has none for the app. Turn App Attest on for the app's ID in
-   Apple's developer portal, make a macOS development profile, name it in `PROVISIONING_PROFILE_SPECIFIER`, and
-   uncomment the entitlement.
+**It doesn't connect yet (2026-12-22).** Apple attests the app, then Claude's service refuses it (HTTP 401,
+"Authentication failed", from `app-attest/register`). The likely cause is the team. The app is signed by
+`GV92JV3774` (Kory Gorsky), so Apple vouches for `GV92JV3774.ca.gorsky.lumora`. This project's notes said to register
+the Console integration for `2PWADVMHU3`, which is Zurp, Inc.; this Mac's certificates for that team expired in 2023
+and 2024, so the app can't be signed by it. The integration needs team `GV92JV3774` and bundle ID `ca.gorsky.lumora`.
+If that gives a new client ID, put it in `project.yml`.
 
-"Test the Claude connection" on the start screen then says whether it works.
+The App Attest entitlement isn't in the app. Signing with it fails (`"Lumora" requires a provisioning profile`), and
+Apple attests the app without it.
 
 ## Checking it quietly
 
