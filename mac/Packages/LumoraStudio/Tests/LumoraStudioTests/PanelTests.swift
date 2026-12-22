@@ -11,7 +11,7 @@ struct PanelTests {
 
     @Test("an entry prints as the web app's stream does")
     func streamPrinting() {
-        let log = StreamLog(scheduler: scheduler)
+        let log = StreamLog(scheduler: scheduler, clock: { scheduler.now })
         let id = log.push(StreamField("t", .raw("1.50s")), StreamField("event", "voice.prompt"), StreamField("intent", .raw("…")))
         #expect(log.entries[0].text == "{\n  \"t\": 1.50s,\n  \"event\": \"voice.prompt\",\n  \"intent\": …\n}")
         // Filling in keeps a field's place; new ones go last.
@@ -45,7 +45,7 @@ struct PanelTests {
 
     @Test("the stream keeps the newest 18 entries, each highlighted for a moment")
     func streamLimit() {
-        let log = StreamLog(scheduler: scheduler)
+        let log = StreamLog(scheduler: scheduler, clock: { scheduler.now })
         for i in 0..<25 { log.push(StreamField("i", .number(i))) }
         #expect(log.entries.count == 18)
         #expect(log.entries.first?.fields == [StreamField("i", .number(7))])
@@ -56,8 +56,9 @@ struct PanelTests {
 
     @Test("the header shows the song and the last eight seconds")
     func streamHeader() {
-        let log = StreamLog(scheduler: scheduler)
-        log.showSession(.empty(), elapsed: 75.9)
+        let log = StreamLog(scheduler: scheduler, clock: { scheduler.now })
+        scheduler.advance(by: 75.9)
+        log.showSession(.empty())
         #expect(log.header.map(\.text).joined() == #"{ "session": "C minor", "bpm": 120, "style": "none", "window": "00:01:07-00:01:15", "stream": "live" }"#)
     }
 
@@ -171,18 +172,23 @@ struct ShortcutTests {
 @Suite("Launch options")
 struct LaunchOptionsTests {
     @Test("the plain launch plays through the speakers, listens to the mic and keeps songs in the usual place")
-    func defaults() {
-        let options = LaunchOptions(["-NSDocumentRevisionsDebugMode", "YES"])
+    func defaults() throws {
+        let options = try LaunchOptions(["-NSDocumentRevisionsDebugMode", "YES"])
         #expect(!options.isSilent && options.mic == .system && options.dataFolder == nil && options.report == nil)
     }
 
     @Test("the checking flags")
-    func flags() {
-        let options = LaunchOptions(["--silent", "--data", "/tmp/songs", "--mic-file", "/tmp/a.wav", "--report", "/tmp/r.json"])
+    func flags() throws {
+        let options = try LaunchOptions(["--silent", "--data", "/tmp/songs", "--mic-file", "/tmp/a.wav", "--report", "/tmp/r.json"])
         #expect(options.isSilent)
         #expect(options.mic == .file(URL(filePath: "/tmp/a.wav")))
         #expect(options.dataFolder == URL(filePath: "/tmp/songs"))
         #expect(options.report == URL(filePath: "/tmp/r.json"))
-        #expect(LaunchOptions(["--no-mic", "--data"]).mic == .none)
+        #expect(try LaunchOptions(["--no-mic"]).mic == .none)
+        // Without its path a flag can't be guessed at: the app would use the real mic or the real songs.
+        for flag in ["--data", "--mic-file", "--report"] {
+            #expect(throws: LaunchOptions.MissingPath(flag: flag)) { try LaunchOptions(["--silent", flag]) }
+            #expect(throws: LaunchOptions.MissingPath(flag: flag)) { try LaunchOptions([flag, "--silent"]) }
+        }
     }
 }

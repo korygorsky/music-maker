@@ -1,6 +1,7 @@
 // One track's sound on the render thread: its instrument, played at the exact frame of each event, then
 // its insert effects, volume, mute and the ducking gain. It is the render block of the track's
 // AVAudioSourceNode; sends to the reverb and delay are that node's mixer connections.
+import LumoraCore
 import AVFoundation
 import os
 import Synchronization
@@ -46,7 +47,7 @@ struct Ducker {
 
 /// What the main side hands the render thread, picked up with a try-lock once per block.
 struct TrackInbox {
-    var fx = Fx.dry
+    var fx = Fx()
     var gain = 1.0           // volume^1.6, 0 when muted or removed
     var instrument: (dsp: InstrumentDSP, generation: Int)?
 }

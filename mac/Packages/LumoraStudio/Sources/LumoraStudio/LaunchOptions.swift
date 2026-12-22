@@ -19,16 +19,25 @@ public struct LaunchOptions: Equatable, Sendable {
     /// `--report <file>`: write what the app is doing there, as JSON, twice a second.
     public var report: URL?
 
-    public init(_ arguments: [String] = []) {
+    /// A flag came without its path. Going on regardless could open the real mic or the real songs.
+    public struct MissingPath: Error, Equatable, CustomStringConvertible {
+        public let flag: String
+        public var description: String { "\(flag) needs a path after it" }
+    }
+
+    public init(_ arguments: [String] = []) throws(MissingPath) {
         var rest = arguments[...]
-        func path() -> URL? { rest.popFirst().map { URL(filePath: $0) } }
+        func path(for flag: String) throws(MissingPath) -> URL {
+            guard let value = rest.popFirst(), !value.hasPrefix("--") else { throw MissingPath(flag: flag) }
+            return URL(filePath: value)
+        }
         while let argument = rest.popFirst() {
             switch argument {
             case "--silent": isSilent = true
             case "--no-mic": mic = .none
-            case "--mic-file": if let file = path() { mic = .file(file) }
-            case "--data": dataFolder = path()
-            case "--report": report = path()
+            case "--mic-file": mic = .file(try path(for: argument))
+            case "--data": dataFolder = try path(for: argument)
+            case "--report": report = try path(for: argument)
             default: break // AppKit's own arguments (-NSDocumentRevisionsDebugMode and the like)
             }
         }

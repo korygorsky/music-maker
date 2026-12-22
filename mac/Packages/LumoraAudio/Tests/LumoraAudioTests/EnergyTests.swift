@@ -1,4 +1,5 @@
 import AVFoundation
+import LumoraCore
 import Synchronization
 import Foundation
 import os
@@ -59,14 +60,31 @@ struct SpectrumEnergyTests {
         let plan = OSAllocatedUnfairLock(initialState: DuckPlan())
         let meter = try EnergyMeter(sampleRate: 48_000, duck: plan)
         let tone = (0..<48_000).map { Float(0.2 * sin(Double($0) * 0.05)) }
-        meter.hear(tone, start: 0)
+        meter.hear(Array(tone[..<24_000]), start: 24_000)
         let before = meter.value
         plan.withLock { $0 = DuckPlan(on: true, at: 48_000) }
         // The bus as the tracks' own ducking leaves it.
         var ducker = Ducker(sampleRate: 48_000)
         ducker.plan = DuckPlan(on: true, at: 48_000)
-        meter.hear(tone.enumerated().map { $1 * Float(ducker.next(at: 48_000 + Int64($0))) }, start: 48_000)
+        meter.hear(tone[..<24_000].enumerated().map { $1 * Float(ducker.next(at: 48_000 + Int64($0))) }, start: 48_000)
         #expect(abs(meter.value - before) < 0.001)
+    }
+}
+
+@Suite("Scheduler, after a stop")
+struct SchedulerCatchUpTests {
+    @Test("steps missed while the sound was stopped are skipped, and the beat carries on where it would have been")
+    func skipsMissed() {
+        let scheduler = Scheduler(sampleRate: 48_000)
+        scheduler.bpm = 120 // a step is 6000 samples
+        scheduler.setSource { _, _ in [.hit(HitEvent(hit: .kick, velocity: 1))] }
+        scheduler.setTracks([.init(settings: TrackSettings(id: "drums", role: .drums, instrument: .kit909), queue: EventQueue(capacity: 64))])
+        scheduler.play(now: 0)
+        #expect(scheduler.pump(now: 0).map(\.absStep) == [0])
+        // Ten seconds later, 80 steps have gone by; the first is 50 ms after play.
+        let played = scheduler.pump(now: 480_000)
+        #expect(played.map(\.absStep) == [80])
+        #expect(played.map(\.time) == [10.05])
     }
 }
 
@@ -74,7 +92,7 @@ struct SpectrumEnergyTests {
 @MainActor
 struct EngineForAppTests {
     @Test("the energy rises with the music and falls back when it stops, and a silent engine still has it")
-    func energy() async throws {
+    func energy() throws {
         let loud = try offlineEngine(DiscoLoop.tracks, bpm: DiscoLoop.bpm, source: DiscoLoop.source)
         let silent = try AudioEngine(mode: .offline, library: nil, silent: true)
         silent.setStepSource(DiscoLoop.source)
@@ -83,18 +101,22 @@ struct EngineForAppTests {
 
         for engine in [loud, silent] {
             _ = try engine.render(seconds: 0.2)
-            try await Task.sleep(for: .milliseconds(100)) // the tap reports from its own queue
             #expect(engine.energy == 0)
             engine.play()
             let out = try engine.render(seconds: 2)
-            try await Task.sleep(for: .milliseconds(100))
             #expect(engine.energy > 0.2, "energy while playing: \(engine.energy)")
             let peak = Measure.peak(out.mono[...])
             if engine === silent { #expect(peak == 0) } else { #expect(peak > 0.1) }
+            // It moves with the music, not in jumps: about 60 readings a second.
+            var readings: Set<Double> = []
+            for _ in 0..<60 {
+                _ = try engine.render(seconds: 1 / 60)
+                readings.insert(engine.energy)
+            }
+            #expect(readings.count >= 55, "\(readings.count) different readings in a second")
             let playing = engine.energy
             engine.stop()
             _ = try engine.render(seconds: 8)
-            try await Task.sleep(for: .milliseconds(100))
             #expect(engine.energy < playing / 2, "energy after stopping: \(engine.energy)")
         }
     }

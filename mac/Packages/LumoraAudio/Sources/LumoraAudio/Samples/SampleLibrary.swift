@@ -1,5 +1,6 @@
 // Which instruments play recordings, where those come from, and how each library's files become a
 // SampleBank. The sources and levels are samples.ts's; the URL layouts are smplr 1.3's.
+import LumoraCore
 import Foundation
 import os
 
@@ -56,9 +57,9 @@ private func kit(_ machine: String, _ level: Double) -> SampledPart {
         case .clap: DrumSound(group: "Clap")
         case .chh: DrumSound(group: "Hi-Hat Closed")
         case .ohh: DrumSound(group: "Hi-Hat Open")
-        case .tom_low: DrumSound(group: "Tom", detune: -500, accentDetune: -500)
-        case .tom_mid: DrumSound(group: "Tom")
-        case .tom_high: DrumSound(group: "Tom", detune: 400, accentDetune: 400)
+        case .tomLow: DrumSound(group: "Tom", detune: -500, accentDetune: -500)
+        case .tomMid: DrumSound(group: "Tom")
+        case .tomHigh: DrumSound(group: "Tom", detune: 400, accentDetune: 400)
         case .perc: nil
         }
     }
@@ -74,21 +75,21 @@ private func one(_ machine: String, _ group: String, _ level: Double, accentDetu
 /// can't sing your words.
 func sampledPart(_ instrument: Instrument) -> SampledPart? {
     switch instrument {
-    case .house_piano: SampledPart(source: .grandPiano, level: 0.47)
-    case .electric_piano: SampledPart(source: .wurlitzer, level: 0.46)
+    case .housePiano: SampledPart(source: .grandPiano, level: 0.47)
+    case .electricPiano: SampledPart(source: .wurlitzer, level: 0.46)
     case .organ: SampledPart(source: .soundfont("drawbar_organ", .published), level: 2.4)
     case .strings: SampledPart(source: .soundfont("string_ensemble_1", .ours), level: 0.4)
     case .brass: SampledPart(source: .soundfont("brass_section", .published), level: 2.1)
     case .bell: SampledPart(source: .soundfont("celesta", .decays), level: 0.93)
-    case .live_bass: SampledPart(source: .soundfont("electric_bass_finger", .decays), level: 1.5)
-    case .slap_bass: SampledPart(source: .soundfont("slap_bass_1", .decays), level: 3.5)
+    case .liveBass: SampledPart(source: .soundfont("electric_bass_finger", .decays), level: 1.5)
+    case .slapBass: SampledPart(source: .soundfont("slap_bass_1", .decays), level: 3.5)
     case .flute: SampledPart(source: .soundfont("flute", .published), level: 4)
     case .whistle: SampledPart(source: .soundfont("whistle", .published), level: 4)
 
-    case .kit_909: kit("roland-tr-909", 1.0)
-    case .kit_808: kit("roland-tr-808", 1.3)
-    case .kit_live: kit("linn-lm-2", 0.75) // LinnDrum: recorded acoustic drums
-    case .kit_disco: kit("linn-lm-1", 0.9)
+    case .kit909: kit("roland-tr-909", 1.0)
+    case .kit808: kit("roland-tr-808", 1.3)
+    case .kitLive: kit("linn-lm-2", 0.75) // LinnDrum: recorded acoustic drums
+    case .kitDisco: kit("linn-lm-1", 0.9)
 
     case .tambourine: one("linn-lm-2", "Tambourine", 0.9)
     case .shaker: one("linn-lm-2", "Cabasa", 0.55)
@@ -96,7 +97,7 @@ func sampledPart(_ instrument: Instrument) -> SampledPart? {
     case .conga: one("linn-lm-2", "Conga", 1.4, accentDetune: 500)
     case .clap: one("linn-lm-2", "Clap", 0.32)
     case .rimshot: one("roland-tr-909", "Rim", 0.57)
-    case .open_hat: one("linn-lm-2", "Hi-Hat Open", 0.75)
+    case .openHat: one("linn-lm-2", "Hi-Hat Open", 0.75)
 
     default: nil
     }

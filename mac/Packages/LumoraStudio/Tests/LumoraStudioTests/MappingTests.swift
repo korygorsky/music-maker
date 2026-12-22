@@ -9,57 +9,45 @@ import Testing
 @MainActor
 @Suite("Mapping between the packages")
 struct MappingTests {
-    @Test("every role, instrument and drum has the same case in the packages that play and draw it")
+    @Test("every role and drum has the same case in the tunnel, which has its own copy")
     func enums() {
-        #expect(LumoraCore.Role.allCases.map(\.rawValue).sorted() == LumoraAudio.Role.allCases.map(\.rawValue).sorted())
-        #expect(LumoraCore.Instrument.allCases.map(\.rawValue).sorted() == LumoraAudio.Instrument.allCases.map(\.rawValue).sorted())
-        #expect(LumoraCore.DrumHit.allCases.map(\.rawValue).sorted() == LumoraAudio.DrumHit.allCases.map(\.rawValue).sorted())
-        #expect(LumoraAudio.Role.allCases.map(\.rawValue).sorted() == TunnelRole.allCases.map(\.rawValue).sorted())
-        #expect(LumoraAudio.DrumHit.allCases.map(\.rawValue).sorted() == TunnelHit.allCases.map(\.rawValue).sorted())
-        #expect(LumoraCore.stepsPerBar == LumoraAudio.stepsPerBar)
+        #expect(Role.allCases.map(\.rawValue).sorted() == TunnelRole.allCases.map(\.rawValue).sorted())
+        #expect(DrumHit.allCases.map(\.rawValue).sorted() == TunnelHit.allCases.map(\.rawValue).sorted())
     }
 
     @Test("a track's settings carry over, its words from the take it sings")
     func track() {
-        var track = LumoraCore.Track(.vocal, id: "voice")
+        var track = Track(.vocal, id: "voice")
         track.instrument = .maleVocal
         track.volume = 0.42
         track.muted = true
-        track.fx = LumoraCore.Fx(reverb: 0.1, delay: 0.2, phaser: 0.3, leslie: 0.4, chorus: 0.5, distortion: 0.6, filter: 0.7)
+        track.fx = Fx(reverb: 0.1, delay: 0.2, phaser: 0.3, leslie: 0.4, chorus: 0.5, distortion: 0.6, filter: 0.7)
         track.melodyId = "take1"
         track.lyrics = nil
         let take = MelodyTake(id: "take1", bars: 4, startBar: 0, notes: [], lyrics: "shine on")
         let settings = TrackSettings(track, takes: [take])
         #expect(settings == TrackSettings(
-            id: "voice", role: .vocal, instrument: .male_vocal, volume: 0.42, muted: true,
-            fx: LumoraAudio.Fx(reverb: 0.1, delay: 0.2, phaser: 0.3, leslie: 0.4, chorus: 0.5, distortion: 0.6, filter: 0.7),
+            id: "voice", role: .vocal, instrument: .maleVocal, volume: 0.42, muted: true,
+            fx: Fx(reverb: 0.1, delay: 0.2, phaser: 0.3, leslie: 0.4, chorus: 0.5, distortion: 0.6, filter: 0.7),
             lyrics: "shine on"
         ))
     }
 
     @Test("the engine is given exactly the notes the song has, step for step")
     func events() throws {
-        var lead = LumoraCore.Track(.lead)
+        var lead = Track(.lead)
         lead.melodyId = "take1"
         let take = MelodyTake(id: "take1", bars: 1, startBar: 0, notes: [MelodyNote(step: 2, len: 3, midi: 69, velocity: 0.8), MelodyNote(step: 8, len: 4, midi: 71, velocity: 0.6)], lyrics: "")
         let song = Song(bpm: 122, key: "D minor", style: "disco", progression: [ChordSlot(chord: "Dm7", bars: 2), ChordSlot(chord: "G", bars: 1)],
-                        tracks: [LumoraCore.Track(.chords), LumoraCore.Track(.bass), LumoraCore.Track(.drums), lead], playing: true)
+                        tracks: [Track(.chords), Track(.bass), Track(.drums), lead], playing: true)
         let source = SongSound(song: song, takes: [take]).source
         let arrangement = Arrangement(song: song, takes: [take])
         var count = 0
         for step in 0..<(song.loopBars * 16 * 2) {
             for track in song.tracks {
-                let core = arrangement.events(for: track, at: step), audio = source(track.id, step)
-                try #require(core.count == audio.count)
-                for (c, a) in zip(core, audio) {
-                    count += 1
-                    #expect(c.velocity == a.velocity && c.offset == a.offset)
-                    switch (c, a) {
-                    case (.note(let c), .note(let a)): #expect(c.midis == a.midis && c.len == a.len && c.index == a.index)
-                    case (.hit(let c), .hit(let a)): #expect(c.hit.rawValue == a.hit.rawValue)
-                    default: Issue.record("a note became a hit")
-                    }
-                }
+                let events = source(track.id, step)
+                #expect(events == arrangement.events(for: track, at: step))
+                count += events.count
             }
         }
         #expect(count > 50)
@@ -68,7 +56,7 @@ struct MappingTests {
 
     @Test("a song that repeats a track id plays the first, instead of stopping the app")
     func repeatedID() {
-        let song = Song(bpm: 120, key: "C minor", style: "none", progression: [], tracks: [LumoraCore.Track(.bass, id: "a"), LumoraCore.Track(.drums, id: "a")], playing: true)
+        let song = Song(bpm: 120, key: "C minor", style: "none", progression: [], tracks: [Track(.bass, id: "a"), Track(.drums, id: "a")], playing: true)
         #expect(SongSound(song: song, takes: []).tracks.map(\.role) == [.bass])
         let chips = TrackChips()
         chips.show(song)
@@ -81,7 +69,7 @@ struct MappingTests {
         var played: [PlayedNote] = []
         let token = rig.engine.onSchedule { note, _ in played.append(note) }
         rig.studio.session.load(Song(bpm: 120, key: "C minor", style: "none", progression: [ChordSlot(chord: "Cm", bars: 1)],
-                                     tracks: [LumoraCore.Track(.chords), LumoraCore.Track(.drums)], playing: true), takes: [])
+                                     tracks: [Track(.chords), Track(.drums)], playing: true), takes: [])
         rig.studio.start()
         _ = try rig.engine.render(seconds: 1)
         #expect(!played.isEmpty && rig.studio.playback.notesDrawn == played.count)

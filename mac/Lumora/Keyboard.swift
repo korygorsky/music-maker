@@ -35,12 +35,13 @@ final class Keyboard {
 
     /// Returns whether the event should go on to the window. Keys for a sheet or a menu aren't ours.
     private func handle(_ event: NSEvent) -> Bool {
-        guard event.window === window, event.modifierFlags.isDisjoint(with: [.command, .control, .option]) else { return true }
-        guard let key = KeyPress.Key(event) else { return true }
+        let key = KeyPress.Key(event)
         if event.type == .keyUp {
+            // Wherever the focus went and whatever else is held down meanwhile, letting go of Space ends the talking.
             if key == .space { studio.holdToTalk(false) }
             return true
         }
+        guard let key, event.window === window, event.modifierFlags.isDisjoint(with: [.command, .control, .option]) else { return true }
         let press = KeyPress(key, shift: event.modifierFlags.contains(.shift), isRepeat: event.isARepeat)
         guard let shortcut = Shortcut(press, focus: focus) else { return true }
         perform(shortcut, at: event.timestamp)

@@ -1,5 +1,6 @@
 // The synthesized drum kits and percussion: Tone's MembraneSynth, NoiseSynth and MetalSynth, and the kits
 // and percussion instruments instruments.ts builds from them.
+import LumoraCore
 import Foundation
 
 /// Tone's `MembraneSynth`: a sine whose pitch falls from `octaves` times the note to the note over
@@ -239,9 +240,9 @@ private struct KitParams {
 
 private func kitParams(_ kit: Instrument) -> KitParams {
     switch kit {
-    case .kit_808: KitParams(kickOctaves: 7, kickDecay: 1.2, kickPitch: 38, snareTone: 170, snareDecay: 0.14, hatDecay: 0.04, roomy: false)
-    case .kit_disco: KitParams(kickOctaves: 4, kickDecay: 0.3, kickPitch: 52, snareTone: 210, snareDecay: 0.16, hatDecay: 0.06, roomy: false)
-    case .kit_live: KitParams(kickOctaves: 3.5, kickDecay: 0.35, kickPitch: 55, snareTone: 200, snareDecay: 0.28, hatDecay: 0.08, roomy: true)
+    case .kit808: KitParams(kickOctaves: 7, kickDecay: 1.2, kickPitch: 38, snareTone: 170, snareDecay: 0.14, hatDecay: 0.04, roomy: false)
+    case .kitDisco: KitParams(kickOctaves: 4, kickDecay: 0.3, kickPitch: 52, snareTone: 210, snareDecay: 0.16, hatDecay: 0.06, roomy: false)
+    case .kitLive: KitParams(kickOctaves: 3.5, kickDecay: 0.35, kickPitch: 55, snareTone: 200, snareDecay: 0.28, hatDecay: 0.08, roomy: true)
     default: KitParams(kickOctaves: 5, kickDecay: 0.45, kickPitch: 45, snareTone: 190, snareDecay: 0.18, hatDecay: 0.05, roomy: false)
     }
 }
@@ -291,9 +292,9 @@ final class DrumKit: InstrumentDSP {
         case .clap: clap.trigger(velocity: v, sampleRate: sr)
         case .chh: hat.trigger(hz: 300, velocity: v, hold: 0.03, sampleRate: sr)
         case .ohh: openHat.trigger(hz: 300, velocity: v, hold: 0.25, sampleRate: sr)
-        case .tom_high: toms.trigger(hz: 190, velocity: v, hold: 0.2, sampleRate: sr)
-        case .tom_mid: toms.trigger(hz: 140, velocity: v, hold: 0.2, sampleRate: sr)
-        case .tom_low: toms.trigger(hz: 100, velocity: v, hold: 0.25, sampleRate: sr)
+        case .tomHigh: toms.trigger(hz: 190, velocity: v, hold: 0.2, sampleRate: sr)
+        case .tomMid: toms.trigger(hz: 140, velocity: v, hold: 0.2, sampleRate: sr)
+        case .tomLow: toms.trigger(hz: 100, velocity: v, hold: 0.25, sampleRate: sr)
         case .perc: break
         }
     }

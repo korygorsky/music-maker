@@ -1,5 +1,6 @@
 // A 4-bar disco loop for listening and for tests: Dm7 - Fmaj7 - G (two bars) with bass, drums and an arp.
 // A stand-in for Core's patterns until LumoraCore lands; the rhythms are the web app's tables.
+import LumoraCore
 import LumoraAudio
 
 public enum DiscoLoop {
@@ -11,10 +12,10 @@ public enum DiscoLoop {
     static let roots = [38, 41, 43, 43]
 
     public static let tracks: [TrackSettings] = [
-        TrackSettings(id: "chords", role: .chords, instrument: .electric_piano, volume: 0.7,
+        TrackSettings(id: "chords", role: .chords, instrument: .electricPiano, volume: 0.7,
                       fx: Fx(reverb: 0.3, chorus: 0.35, filter: 0.85)),
-        TrackSettings(id: "bass", role: .bass, instrument: .live_bass, volume: 0.8, fx: Fx(reverb: 0.05)),
-        TrackSettings(id: "drums", role: .drums, instrument: .kit_disco, volume: 0.8, fx: Fx(reverb: 0.1)),
+        TrackSettings(id: "bass", role: .bass, instrument: .liveBass, volume: 0.8, fx: Fx(reverb: 0.05)),
+        TrackSettings(id: "drums", role: .drums, instrument: .kitDisco, volume: 0.8, fx: Fx(reverb: 0.1)),
         TrackSettings(id: "arp", role: .arp, instrument: .sparkle, volume: 0.5, fx: Fx(reverb: 0.25, delay: 0.3)),
     ]
 

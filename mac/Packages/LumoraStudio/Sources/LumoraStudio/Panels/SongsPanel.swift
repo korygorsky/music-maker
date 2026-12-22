@@ -2,6 +2,7 @@
 // drafts), or start a new one.
 import Foundation
 import LumoraCore
+import LumoraIntent
 import Observation
 
 @MainActor
@@ -17,8 +18,8 @@ public final class SongsPanel {
 
     /// What the panel asks the studio to do; the studio logs it and answers on the status line too.
     struct Actions {
-        var save: (String) -> NameResult
-        var open: (String) -> NameResult
+        var save: (String) -> SongOutcome
+        var open: (String) -> SongOutcome
         var startNew: () -> Void
     }
 
@@ -50,8 +51,8 @@ public final class SongsPanel {
 
     public func save() {
         switch actions.save(name) {
-        case .ok(let name):
-            note = "Saved “\(name)”"
+        case .done:
+            note = "Saved “\(document.name)”"
             refresh()
         case .failed(let error): note = error
         }
@@ -59,7 +60,7 @@ public final class SongsPanel {
 
     public func open(_ row: Row) {
         switch actions.open(row.id) {
-        case .ok: close()
+        case .done: close()
         case .failed(let error):
             note = error
             refresh()

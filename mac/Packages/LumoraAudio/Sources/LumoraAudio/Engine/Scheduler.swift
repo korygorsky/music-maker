@@ -3,6 +3,7 @@
 // the main thread, the timer's wake-ups or whether the app is in front (in the web view, timers dropped
 // to 7/s when minimized). Tempo changes take effect from the next unscheduled step; step times add up as
 // doubles, so nothing drifts.
+import LumoraCore
 import Foundation
 import Synchronization
 
@@ -105,6 +106,14 @@ final class Scheduler: Sendable {
             // The audio clock went backwards (the device changed and the engine restarted): pick the beat
             // up again from here rather than scheduling into the past.
             if now < s.lastNow { s.nextStepTime = Double(now) + startLead * sampleRate }
+            // Or it went on without us (the sound was stopped for a while): skip the steps missed, on the beat,
+            // rather than playing them all at once.
+            let behind = Double(now) - s.nextStepTime
+            if behind > lookahead * sampleRate {
+                let missed = (behind / stepFrames(s.bpm)).rounded(.up)
+                s.nextStep += Int(missed)
+                s.nextStepTime += missed * stepFrames(s.bpm)
+            }
             s.lastNow = now
             return s.nextStepTime < horizon ? s : nil
         }) else { return [] }

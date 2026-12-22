@@ -40,22 +40,27 @@ struct SpectrumEnergy {
     }
 }
 
-/// Follows the bus through a tap. The dip while someone sings is taken back out, since the visuals follow the
-/// full mix (the web app measured ahead of its ducking).
+/// Follows the bus. The render thread copies every block it plays into a ring, and whoever asks for the energy
+/// works out the readings since the last time. (A tap would be simpler, but it delivers 100 ms at a time however
+/// little is asked for, so the energy would only move ten times a second.) The dip while someone sings is taken
+/// back out, since the visuals follow the full mix (the web app measured ahead of its ducking).
 final class EnergyMeter: Sendable {
     private struct State {
         var spectrum: SpectrumEnergy
         var ducker: Ducker
         /// The latest `fftSize` samples; `next` is the oldest, and the next to be replaced.
-        var ring = [Float](repeating: 0, count: SpectrumEnergy.fftSize)
+        var latest = [Float](repeating: 0, count: SpectrumEnergy.fftSize)
         var next = 0
         var untilReading: Int
+        var energy = 0.0
+        /// How far into the ring it has got.
+        var heardTo: Int64 = 0
     }
 
+    private let ring = SampleRing()
     private let state: Mutex<State>
     private let duck: OSAllocatedUnfairLock<DuckPlan>
     private let samplesPerReading: Int
-    private let energy = Atomic<UInt64>(0) // a Double's bits
 
     init(sampleRate: Double, duck: OSAllocatedUnfairLock<DuckPlan>) throws {
         let samplesPerReading = max(1, Int(sampleRate / 60))
@@ -64,28 +69,75 @@ final class EnergyMeter: Sendable {
         state = Mutex(State(spectrum: try SpectrumEnergy(), ducker: Ducker(sampleRate: sampleRate), untilReading: samplesPerReading))
     }
 
-    var value: Double { Double(bitPattern: energy.load(ordering: .relaxed)) }
-
-    /// One buffer from the bus. `start` is its first sample's time on the audio clock.
-    func hear(_ samples: [Float], start: Int64) {
+    /// The energy now, 0-1. Not for the render thread: it takes a lock and allocates.
+    var value: Double {
         let plan = duck.withLock { $0 }
-        state.withLock { s in
+        return state.withLock { s in
+            let end = ring.end
+            // After a long time without being asked, only the latest stretch matters. The audio clock can also
+            // start over, on another device.
+            if end < s.heardTo || end - s.heardTo > SampleRing.readable { s.heardTo = max(0, end - SampleRing.readable) }
             s.ducker.plan = plan
-            for (i, sample) in samples.enumerated() {
-                s.ring[s.next] = sample / Float(s.ducker.next(at: start + Int64(i)))
+            for time in s.heardTo..<end {
+                s.latest[s.next] = ring[time] / Float(s.ducker.next(at: time))
                 s.next = (s.next + 1) % SpectrumEnergy.fftSize
                 s.untilReading -= 1
                 guard s.untilReading == 0 else { continue }
                 s.untilReading = samplesPerReading
-                let reading = s.spectrum.read(Array(s.ring[s.next...] + s.ring[..<s.next]))
-                energy.store(reading.bitPattern, ordering: .relaxed)
+                s.energy = s.spectrum.read(Array(s.latest[s.next...] + s.latest[..<s.next]))
             }
+            s.heardTo = end
+            return s.energy
         }
     }
 
-    /// The tap's buffers, averaged down to mono as an AnalyserNode does.
-    func hear(_ buffer: AVReadOnlyAudioPCMBuffer, at time: AVAudioTime) {
-        guard time.isSampleTimeValid, case .float(let left) = buffer.channelData(0), case .float(let right) = buffer.channelData(1) else { return }
-        hear((0..<buffer.frameLength).map { (left[$0] + right[$0]) / 2 }, start: time.sampleTime)
+    /// Hears everything `unit` puts out, from now on.
+    func listen(to unit: AVAudioUnit) throws {
+        let status = unit.withAudioUnit { (au: borrowing AudioUnit) in
+            AudioUnitAddRenderNotify(au, Self.rendered, Unmanaged.passUnretained(ring).toOpaque())
+        }
+        guard status == noErr else { throw AudioEngineError.meter(status) }
+        // The unit can outlive this meter by a block or two; the ring has to live as long as it does.
+        objc_setAssociatedObject(unit, Unmanaged.passUnretained(ring).toOpaque(), ring, .OBJC_ASSOCIATION_RETAIN)
+    }
+
+    /// Called on the render thread before and after each block.
+    private static let rendered: AURenderCallback = { ring, flags, timestamp, _, frames, data in
+        guard flags.pointee.contains(.unitRenderAction_PostRender), let data else { return noErr }
+        let channels = UnsafeMutableAudioBufferListPointer(data)
+        guard channels.count == 2, let left = channels[0].mData, let right = channels[1].mData else { return noErr }
+        Unmanaged<SampleRing>.fromOpaque(ring).takeUnretainedValue().write(
+            left.assumingMemoryBound(to: Float.self), right.assumingMemoryBound(to: Float.self),
+            count: Int(frames), at: Int64(timestamp.pointee.mSampleTime))
+        return noErr
+    }
+
+    /// Mono samples straight in, as the render thread would write them.
+    func hear(_ samples: [Float], start: Int64) {
+        samples.withUnsafeBufferPointer { ring.write($0.baseAddress!, $0.baseAddress!, count: $0.count, at: start) }
+    }
+}
+
+/// The latest second or so of the bus, kept by sample time: written by the render thread, read by another,
+/// without a lock. Averaged down to mono, as an AnalyserNode does.
+final class SampleRing: @unchecked Sendable {
+    static let capacity = 1 << 16
+    /// How far back a reader may go without running into the writer.
+    static let readable = Int64(capacity / 2)
+
+    private let samples = UnsafeMutablePointer<Float>.allocate(capacity: capacity)
+    private let written = Atomic<Int64>(0)
+
+    init() { samples.initialize(repeating: 0, count: Self.capacity) }
+    deinit { samples.deallocate() }
+
+    /// The time just after the newest sample.
+    var end: Int64 { written.load(ordering: .acquiring) }
+
+    subscript(time: Int64) -> Float { samples[Int(time) & (Self.capacity - 1)] }
+
+    func write(_ left: UnsafePointer<Float>, _ right: UnsafePointer<Float>, count: Int, at start: Int64) {
+        for i in 0..<count { samples[(Int(start) + i) & (Self.capacity - 1)] = (left[i] + right[i]) / 2 }
+        written.store(start + Int64(count), ordering: .releasing)
     }
 }

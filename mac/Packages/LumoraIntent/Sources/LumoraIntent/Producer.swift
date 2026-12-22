@@ -27,43 +27,27 @@ public struct Turn: Sendable {
     public var record: RecordRequest?
 }
 
-/// A song command that went through, with the name of the song that's now open.
-public enum SongEvent: Equatable, Sendable {
-    case saved(name: String)
-    case opened(name: String)
-    case started(name: String)
-}
-
 @MainActor
 public final class Producer {
     private let interpreter: IntentInterpreter
     private let session: Session
     private let document: SongDocument
     private let library: SongLibrary
+    /// Saving, opening and starting songs, for the app's own buttons too.
+    public let songs: SongCommands
     private var warnedOffline = false
-    /// The sentence being handled, which the next one waits for.
-    private var queue: Task<Turn, Never>?
 
     public init(interpreter: IntentInterpreter, session: Session, document: SongDocument, library: SongLibrary) {
         self.interpreter = interpreter
         self.session = session
         self.document = document
         self.library = library
+        songs = SongCommands(document: document, library: library)
     }
 
-    /// Reads and applies a sentence. Sentences are taken one at a time, in order, each read against the song
-    /// as the previous one left it.
+    /// Reads and applies a sentence. Wait for each turn before the next: a sentence is read against the song as
+    /// the one before it left it, and the app shows them in that order too.
     public func say(_ text: String) async -> Turn {
-        let previous = queue
-        let turn = Task { @MainActor in
-            _ = await previous?.value
-            return await self.handle(text)
-        }
-        queue = turn
-        return await turn.value
-    }
-
-    private func handle(_ text: String) async -> Turn {
         let generation = session.generation
         let context = SpeechContext(
             song: session.song,
@@ -88,9 +72,9 @@ public final class Producer {
         var answer = interpretation.intent.reply
         var songEvent: SongEvent?
         if let command = interpretation.intent.songCommand {
-            let result = run(command)
-            answer = result.answer ?? answer
-            songEvent = result.event
+            let outcome = songs.run(command)
+            answer = outcome.answer ?? answer
+            songEvent = outcome.event
         }
         // Opening or starting a song replaces this one: a recording asked for in the same breath has no track left.
         let record = session.generation == generation ? applied.result.record : nil
@@ -105,25 +89,4 @@ public final class Producer {
         )
     }
 
-    /// Carries out "save this as …", "load …", "new song". `answer` is what to show instead of Claude's reply when
-    /// the command says something of its own.
-    private func run(_ command: SongCommand) -> (answer: String?, event: SongEvent?) {
-        switch command.action {
-        case .save:
-            switch document.save(command.name) {
-            case .ok(let name): return (nil, .saved(name: name))
-            case .failed(let error): return (error, nil)
-            }
-        case .load:
-            guard let name = command.name else { return ("Which song?", nil) }
-            guard let stored = library.find(named: name) else { return ("No song called “\(name)”", nil) }
-            switch document.open(stored.id) {
-            case .ok(let opened): return ("“\(opened)”", .opened(name: opened))
-            case .failed(let error): return (error, nil)
-            }
-        case .new:
-            document.startNew()
-            return ("New song", .started(name: document.name))
-        }
-    }
 }

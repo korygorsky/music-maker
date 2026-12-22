@@ -20,9 +20,7 @@ struct TakeTests {
         return rig
     }
 
-    @Test("a sung line becomes a take on its track, with its words")
-    func sing() async throws {
-        let rig = try await countingIn()
+    private func singAnA(_ rig: Rig) async {
         let bar = rig.engine.barSeconds()
         let (start, _) = rig.engine.nextBar(minLead: bar / 4 * 2.5)
         // An A (220 Hz) held for the second to the fourth beat of the first bar, heard as late as a singer hears it.
@@ -35,12 +33,24 @@ struct TakeTests {
         rig.mic.deliver?(MicSamples(samples: samples, sampleRate: rate, hostTime: hostSeconds()))
         await rig.settle { rig.studio.hud.display.letter == "A" }
         #expect(rig.studio.hud.display.octave == "3" && rig.studio.hud.display.midi == "#57")
+    }
 
-        rig.recognizer.hear("shine on") // while a take is sung, words are lyrics
-        for _ in 0..<400 where rig.studio.session.takes.isEmpty {
+    /// Plays on until the notes are kept.
+    private func playToTheEnd(_ rig: Rig) async throws {
+        let before = rig.studio.session.takes.count
+        for _ in 0..<400 where rig.studio.session.takes.count == before {
             try rig.play(0.1)
             await Task.yield()
         }
+    }
+
+    @Test("a sung line becomes a take on its track, with its words")
+    func sing() async throws {
+        let rig = try await countingIn()
+        await singAnA(rig)
+
+        rig.recognizer.hear("shine on") // while a take is sung, words are lyrics
+        try await playToTheEnd(rig)
         let take = try #require(rig.studio.session.takes.first)
         // Its step isn't checked: the music's clock stands still here while the notes are worked out. The recorder's
         // own tests check timing.
@@ -82,5 +92,56 @@ struct TakeTests {
         await rig.settle { rig.studio.status.answer?.text == "The mic is muted. Unmute it to sing." }
         #expect(rig.studio.status.answer?.text == "The mic is muted. Unmute it to sing.")
         #expect(rig.studio.status.text == "MIC MUTED · SHIFT+M")
+    }
+
+    @Test("singing again while the last words are still coming keeps each take's words, and the second take's display")
+    func again() async throws {
+        let rig = try await countingIn()
+        await singAnA(rig)
+        rig.recognizer.hear("shine on")
+        try await playToTheEnd(rig)
+        #expect(rig.studio.session.takes.count == 1)
+        let takesAsked = { rig.studio.stream.entries.filter { $0.event == "vocal.record_topline" }.count }
+        rig.studio.sing()
+        await rig.settle { takesAsked() == 2 && rig.studio.status.kind == .recording }
+        #expect(rig.studio.session.takes.first?.lyrics == "shine on")
+
+        // The first take's wait for words runs out while the second is sung.
+        rig.scheduler.advance(by: 2.6)
+        try await Task.sleep(for: .milliseconds(30))
+        rig.scheduler.advance(by: 0.01)
+        #expect(rig.studio.hud.isVisible)
+        #expect(rig.studio.status.kind == .recording)
+        rig.recognizer.hear("bring in a bass line") // sung, so not a command
+        try await Task.sleep(for: .milliseconds(30))
+        #expect(!rig.studio.session.song.tracks.contains { $0.role == .bass })
+        try await playToTheEnd(rig)
+        #expect(rig.studio.session.takes.count == 2)
+        rig.scheduler.advance(by: 2.6)
+        await rig.settle { rig.studio.session.takes.last?.lyrics.isEmpty == false }
+        #expect(rig.studio.session.takes.map(\.lyrics) == ["shine on", "bring in a bass line"])
+    }
+
+    @Test("a take can be dropped while the mic is still opening, by Escape or by another song", arguments: [true, false])
+    func cancelWhileOpening(byEscape: Bool) async throws {
+        let rig = try Rig()
+        rig.mic.isOpening = true
+        await rig.say("add some drums")
+        await rig.say(ask)
+        await rig.settle { rig.studio.hud.isVisible }
+        #expect(rig.studio.hud.isVisible && rig.mic.deliver == nil)
+        if byEscape { #expect(rig.studio.cancelTake()) } else { rig.studio.startNewSong() }
+        #expect(!rig.studio.cancelTake())
+        rig.scheduler.advance(by: 0.01)
+        #expect(!rig.studio.hud.isVisible)
+
+        rig.mic.isOpening = false
+        await rig.settle { rig.mic.deliver != nil }
+        try await Task.sleep(for: .milliseconds(30))
+        #expect(rig.studio.status.kind == .listening && !rig.studio.hud.isVisible)
+        #expect(rig.studio.session.takes.isEmpty)
+        rig.recognizer.hear("bring in a bass line") // speech is for commands again
+        await rig.settle { rig.studio.session.song.tracks.contains { $0.role == .bass } }
+        #expect(rig.studio.session.song.tracks.contains { $0.role == .bass })
     }
 }

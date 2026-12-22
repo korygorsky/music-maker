@@ -18,7 +18,8 @@ cd mac/Packages/LumoraIntent && swift test       # offline: no network, no crede
 | `IntentTransport.swift` | (none) | The `IntentTransport` protocol (one request in, `IntentAnswer` or `IntentFailure` out), `TokenUsage`, and the failure messages the app shows |
 | `ClaudeTransport.swift` | `server/intent.ts` | The real transport: `ClaudeLanguageModel` from the Claude for Foundation Models package, Claude Opus 5.5 at low effort, server-side refusal fallbacks (`fallbacks: "default"`), max 8000 tokens. `prepare()` runs App Attest's first-run attestation early |
 | `IntentInterpreter.swift` | `src/intent/client.ts` | `interpret(sentence, context:)` → `Interpretation` (the intent, who answered, how long it took, why Claude's answer wasn't used); `check()`, the web app's Check button. Claude first with the rules as fallback (`.claudeFirst`, the web app's order) or rules first (`.rulesFirst`); a 20 s limit on the whole wait |
-| `Producer.swift` | the `handleSpeech` path of `src/main.ts` | `@MainActor Producer`: `say(sentence)` interprets, applies the ops to the `Session`, runs save / load / new against `SongDocument` and `SongLibrary`, and returns a `Turn` (what to show, the "Claude unavailable" notice once, a record request). Sentences are handled one at a time, in order; edits read against a song that has since been replaced are skipped |
+| `Producer.swift` | the `handleSpeech` path of `src/main.ts` | `@MainActor Producer`: `say(sentence)` interprets, applies the ops to the `Session`, runs save / load / new against `SongDocument` and `SongLibrary`, and returns a `Turn` (what to show, the "Claude unavailable" notice once, a record request). The caller waits for each sentence before the next; edits read against a song that has since been replaced are skipped |
+| `SongCommands.swift` | `saveSong`, `openSong`, `startNewSong` in `src/main.ts` | Save, open and start songs, whether said or clicked: what happened (`SongEvent`) and what to say about it |
 | `OrderedJSON.swift` | (none) | An `Encoder` to LumoraCore's `JSONValue` that keeps keys in encoding order, as `JSON.stringify` does |
 
 ```swift
@@ -60,7 +61,7 @@ offline tests use a fake transport, and the live tests use the developer's Conso
   and that an over-long request is refused before it is sent. Regenerate after changing the web app's prompt
   or schema: `npm ci && node scripts/intent-golden.ts` from the repository root.
 - *Behaviour.* `ReplayTransport` returns given answers, failures or delays: the interpreter's fallback,
-  timeout and both orders; the producer's queue, notice, stale-edit skip and song commands; the transport's
+  timeout and both orders; the producer's notice, stale-edit skip and song commands; the transport's
   error mapping (401, 429, 500, unreachable) through the loopback server.
 - *Recorded answers.* `Golden/answers.json` holds Claude's answers to the live tests' ten commands, as they
   arrived. Each is played back through the loopback server into the real `ClaudeTransport`, so the package's

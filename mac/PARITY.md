@@ -11,7 +11,8 @@ it, talked to it or used it by hand yet.
 | | What's needed | What to check |
 |---|---|---|
 | **Ears** | Headphones, a few minutes | Every instrument, effect and the mix against the web app; the dip while singing; that blocks and flashes land on the beat you hear |
-| **Voice** | Say Yes to the mic and speech prompts | Commands from the real mic, hands-free and with Space held; the meter; switching inputs; unplugging one |
+| **Output** | Headphones to plug in and out | Changing the output device while the music plays: it should carry on, or say it can't |
+| **Voice** | Say Yes to the mic and speech prompts | Commands from the real mic, hands-free and with Space held; whether the meter and the note display move smoothly (the mic may be delivering 100 ms at a time, as the output did when tapped); switching inputs; unplugging one |
 | **Singing** | The same | That a sung line lands on the beat (the delay allowed for is measured, not tuned), and that its words are caught |
 | **Claude Console** | The app integration made for the right team (see `README.md`) | Any sentence through Claude from the app; "Test the Claude connection"; how long an answer takes |
 
@@ -49,7 +50,7 @@ it, talked to it or used it by hand yet.
 | Live note display: note, length, frequency, level, tuning | done | test, run |
 | Music dips while singing | done | test (LumoraAudio); **untested by ear** |
 | Sung words become the take's lyrics | done | test; **untested with a voice** |
-| Escape, muting or switching songs drops the take | done | test for Escape; run for Escape |
+| Escape, muting or switching songs drops the take, even while the mic is still opening (the web app: not then) | done | test, run (Escape) |
 | Sung lines line up with the music heard | done | arithmetic tested; **untested for real** |
 
 ## On screen

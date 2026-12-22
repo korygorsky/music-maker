@@ -49,17 +49,17 @@ StepSource ──> Scheduler (100 ms look-ahead, audio clock) ──> EventQueue
   actor, at the time each note is heard: its audio-clock time plus the master chain's and the
   device's latency (offline: as the render passes it). Muted tracks report nothing.
 - **`energy`** (0 to 1) is what the web app's analyser fed the tunnel: the same 128-sample FFT, Blackman
-  window, smoothing and scale, read from a tap on the bus (`EnergyMeter`). The web's analyser sits before
-  the ducking and this bus after it, so the meter divides the ducking back out.
+  window, smoothing and scale (`EnergyMeter`). The render thread copies the bus into a ring and whoever asks
+  works out the readings since, one per 1/60 s of sound. A tap won't do: it delivers 100 ms at a time even
+  when asked for 10 (measured 2026-12-22). The web's analyser sits before the ducking and this bus after it,
+  so the meter divides the ducking back out.
 - **Host time.** Each render notes which host time its first sample had, so a time on the audio clock turns
   into a host time and back without drifting: that's how sung notes and drawn notes line up with the music.
 - **Ducking** (`duck(true, at:)`) dips every track by 10 dB over 0.15 s from the time given, for
   when someone sings.
 
-Core isn't ready yet, so `Model/Events.swift` defines the small types this package needs: `Role`,
-`Instrument`, `DrumHit`, `NoteEvent` / `HitEvent` / `StepEvent`, `Fx`, `TrackSettings` and
-`PlayedNote`. The raw values match the web schema, so mapping Core's types onto these should be
-one-to-one. `StepSource` is a closure `(trackID, absStep) -> [StepEvent]`: the web's `eventsAt`.
+Roles, instruments, effects and events are LumoraCore's. `Model/Events.swift` adds what only the engine
+needs: `TrackSettings`, `PlayedNote` and `StepSource`. `StepSource` is a closure `(trackID, absStep) -> [StepEvent]`: the web's `eventsAt`.
 
 ## What each Tone.js piece became
 
@@ -145,12 +145,11 @@ offline renders, not by ear.
   missing is played by its nearest neighbour.
 - **Memory.** Samples are stored as Float16, cut at 6 s with a 50 ms fade. That's about 55 MB on
   disk for everything and less in memory, but long piano notes lose their very end.
-- **Not done from the code review** (thermo-nuclear, on the first draft): one note-feed mechanism
-  for both modes in place of the realtime `asyncAfter` fan-out; loaded banks arriving as an
+- **Not done from the code review** (thermo-nuclear, on the first draft): loaded banks arriving as an
   ordinary instrument swap instead of their own slot; `Percussion` as one small type per sound;
   `DelayLine` as a `~Copyable` type that frees itself; one table per instrument instead of
   switches in four files; and splitting the master bus out of `AudioEngine.swift`. None changes
-  what you hear. They're cleanups for when Core lands and the engine gets wired into the app.
+  what you hear. They're cleanups.
 - **Realtime path untested by ear.** The app has run it silenced (the 10 ms timer, the note feed, the
   energy and the clock all worked). Nobody has listened to it yet, and changing the output device or
   App Nap while it plays hasn't been tried.
@@ -160,7 +159,8 @@ offline renders, not by ear.
 - **Timing:** sample-accurate onsets with no drift at 120 bpm, at an odd tempo (137), across a tempo
   change, bar-aligned `nextBar`, and stop/replay from bar 0.
 - **Energy:** the meter against a slow, literal version of the web's analyser; the ducking divided out;
-  up with the music and down after it; a silent engine renders zeros; the early feed and the clock anchor.
+  up with the music and down after it, 60 readings a second; a silent engine renders zeros; the early feed and
+  the clock anchor; steps missed while the sound was stopped are skipped.
 - **Mixing:** ducking depth and timing, volume and mute, the played-note feed, live track changes,
   and the disco loop rendering cleanly.
 - **Instruments:** every instrument's synth patch sounds, stays finite and doesn't clip; drum kits

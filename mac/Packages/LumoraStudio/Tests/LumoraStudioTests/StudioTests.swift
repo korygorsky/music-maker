@@ -3,6 +3,7 @@ import LumoraAudio
 import LumoraCore
 import LumoraInput
 import LumoraIntent
+@testable import LumoraVisuals
 import Testing
 @testable import LumoraStudio
 
@@ -61,7 +62,7 @@ struct StudioTests {
 
     @Test("a sentence Claude was still reading when another song was opened is skipped")
     func skipped() async throws {
-        let claude = FakeClaude(["add chords": Intent(reply: "ok", ops: [Op(.addTrack, track: LumoraCore.Track(.chords))])], waits: true)
+        let claude = FakeClaude(["add chords": Intent(reply: "ok", ops: [Op(.addTrack, track: Track(.chords))])], waits: true)
         let rig = try Rig(claude: claude)
         rig.studio.submit("add chords")
         await rig.settle { rig.studio.status.kind == .thinking }
@@ -72,6 +73,24 @@ struct StudioTests {
         #expect(rig.studio.session.song.tracks.isEmpty)
         #expect(rig.studio.stream.entries.contains { $0.text.contains(#""skipped": "another song was opened meanwhile""#) })
         #expect(rig.studio.status.kind != .thinking)
+    }
+
+    @Test("sentences are read one at a time, in order, each against the song the last one left")
+    func inOrder() async throws {
+        let claude = FakeClaude([
+            "add chords": Intent(reply: "", ops: [Op(.addTrack, track: Track(.chords))]),
+            "lose the chords": Intent(reply: "", ops: [Op(.removeTrack, trackId: "chords")]),
+        ], waits: true)
+        let rig = try Rig(claude: claude)
+        rig.studio.submit("add chords")
+        rig.studio.submit("lose the chords")
+        await rig.settle { rig.studio.status.kind == .thinking }
+        try await Task.sleep(for: .milliseconds(30))
+        // The second hasn't been looked at yet.
+        #expect(rig.studio.stream.entries.filter { $0.event == "voice.prompt" }.count == 1)
+        claude.release()
+        await rig.settle { rig.studio.stream.entries.contains { $0.isAnswer(to: "lose the chords") } }
+        #expect(rig.studio.session.song.tracks.isEmpty) // the other way round, they'd still be there
     }
 
     @Test("spoken commands go the same way as typed ones; words not finished yet are the caption")
@@ -157,6 +176,28 @@ struct StudioTests {
         #expect(rig.engine.isPlaying && rig.studio.isPlaying)
     }
 
+    @Test("when the sound has stopped, P brings it back and the song plays on")
+    func soundLost() async throws {
+        struct Gone: Error {}
+        let rig = try Rig()
+        await rig.say("add some drums")
+        rig.engine.shutdown()
+        #expect(!rig.studio.playback.isRunning)
+        rig.engine.onSoundLost?(Gone())
+        #expect(rig.studio.status.answer?.text == "No sound: couldn't open the output")
+        #expect(rig.studio.stream.entries.last?.text.contains("Press P to try again") == true)
+        await rig.say("I want to put in a lead line, I'll sing it to you")
+        #expect(rig.studio.status.answer?.text == "No sound, so there's no beat to sing to")
+
+        rig.studio.togglePlaying()
+        #expect(rig.studio.playback.isRunning && rig.studio.isPlaying && rig.engine.isPlaying)
+        rig.studio.togglePlaying() // and now it pauses, as ever
+        #expect(!rig.studio.isPlaying)
+        rig.engine.shutdown()
+        rig.studio.togglePlaying() // paused with the sound gone: P means play
+        #expect(rig.studio.playback.isRunning && rig.studio.isPlaying)
+    }
+
     @Test("tapping sets the song's tempo and logs the run")
     func tap() throws {
         let rig = try Rig()
@@ -175,10 +216,8 @@ struct StudioTests {
         let rig = try Rig()
         await rig.say("give me some disco drums and a bass line")
         _ = try rig.engine.render(seconds: 1)
-        try await Task.sleep(for: .milliseconds(50))
-        rig.scheduler.advance(by: 0.1)
         #expect(rig.engine.energy > 0.1)
-        #expect(rig.studio.playback.tunnelEnergy == rig.engine.energy)
+        #expect(rig.studio.playback.tunnel.take(dueBy: 0).energy == Float(rig.engine.energy))
     }
 }
 
@@ -263,7 +302,7 @@ struct KeepingSongsTests {
     @Test("songs saved, opened and started out loud are logged")
     func spokenCommands() async throws {
         let rig = try Rig(claude: FakeClaude([
-            "drums": Intent(reply: "", ops: [Op(.addTrack, track: LumoraCore.Track(.drums))]),
+            "drums": Intent(reply: "", ops: [Op(.addTrack, track: Track(.drums))]),
             "save this as Night Drive": Intent(reply: "Saved", ops: [], songCommand: SongCommand(.save, name: "Night Drive")),
             "new song": Intent(reply: "", ops: [], songCommand: SongCommand(.new)),
             "load night drive": Intent(reply: "", ops: [], songCommand: SongCommand(.load, name: "night drive")),

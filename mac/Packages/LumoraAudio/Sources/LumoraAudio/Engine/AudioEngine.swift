@@ -7,6 +7,7 @@
 //                                                       └─> delay send ─> delay ─────┼─> bus (0.8) ─> compressor ─> limiter ─> out
 //                                                                          └ 0.25 ─> reverb send
 @preconcurrency import AVFoundation
+import LumoraCore
 import os
 import Synchronization
 
@@ -32,6 +33,8 @@ public final class AudioEngine {
         componentType: kAudioUnitType_Effect, componentSubType: kAudioUnitSubType_Reverb2,
         componentManufacturer: kAudioUnitManufacturer_Apple, componentFlags: 0, componentFlagsMask: 0))
     private let delay = AVAudioUnitDelay()
+    /// Changes nothing: it's where the energy meter listens to the bus.
+    private let listeningPost = AVAudioUnitEQ(numberOfBands: 1)
     private let compressor: AVAudioUnitEffect
     private let limiter: AVAudioUnitEffect
     private let clock: AVAudioSourceNode
@@ -42,10 +45,9 @@ public final class AudioEngine {
     private let outputGain: Double
     private var tracks: [String: TrackHandle] = [:]
     private var order: [String] = []
-    private var listeners: [UUID: @MainActor (PlayedNote) -> Void] = [:]
-    private var scheduleListeners: [UUID: @MainActor (PlayedNote, Double) -> Void] = [:]
-    /// Offline: notes scheduled but not yet rendered, delivered once the render passes them.
-    private var unheard: [PlayedNote] = []
+    private var listeners: [UUID: @MainActor (PlayedNote, Double) -> Void] = [:]
+    /// Offline: what to do once the render passes these times.
+    private var waiting: [(time: Double, work: @MainActor () -> Void)] = []
     private var pumpTimer: DispatchSourceTimer?
     private var activity: NSObjectProtocol?
     private var loads: [Task<Void, Never>] = []
@@ -89,7 +91,6 @@ public final class AudioEngine {
             try engine.enableManualRenderingMode(.offline, format: format, maximumFrameCount: AVAudioFrameCount(TrackRenderer.maxFrames))
         }
         try buildMasterBus()
-        try Self.tap(bus, into: meter)
         bpm = 120
         if mode == .offline {
             try engine.start()
@@ -97,7 +98,7 @@ public final class AudioEngine {
             configObserver = NotificationCenter.default.addObserver(
                 forName: .AVAudioEngineConfigurationChange, object: engine, queue: .main
             ) { [weak self] _ in
-                MainActor.assumeIsolated { try? self?.engine.start() }
+                MainActor.assumeIsolated { self?.deviceChanged() }
             }
         }
     }
@@ -105,7 +106,7 @@ public final class AudioEngine {
     // MARK: The master bus
 
     private func buildMasterBus() throws {
-        for node in [dry, reverbSend, delaySend, delayToReverb, bus, reverb, delay, compressor, limiter] as [AVAudioNode] {
+        for node in [dry, reverbSend, delaySend, delayToReverb, bus, reverb, delay, listeningPost, compressor, limiter] as [AVAudioNode] {
             engine.attach(node)
         }
         engine.attach(clock)
@@ -142,7 +143,9 @@ public final class AudioEngine {
         try engine.connectNode(delayToReverb, to: reverbSend, fromBus: 0, toBus: 0, format: format)
         delayToReverb.outputVolume = 0.25
         bus.outputVolume = 0.8
-        try engine.connectNode(bus, to: compressor, format: format)
+        try engine.connectNode(bus, to: listeningPost, format: format)
+        try meter.listen(to: listeningPost)
+        try engine.connectNode(listeningPost, to: compressor, format: format)
         try engine.connectNode(compressor, to: limiter, format: format)
         try engine.connectNode(limiter, to: engine.mainMixerNode, format: format)
         try engine.connectNode(clock, to: engine.mainMixerNode, fromBus: 0, toBus: 1, format: format)
@@ -158,11 +161,23 @@ public final class AudioEngine {
 
     // MARK: Transport
 
-    /// Starts the audio device (realtime mode). Call once; playing starts with `play()`.
+    /// Starts the audio device, or starts it again after it stopped. Playing starts with `play()`.
     public func start() throws {
-        guard mode == .realtime else { return }
         if !engine.isRunning { try engine.start() }
-        startPump()
+        if mode == .realtime { startPump() }
+    }
+
+    /// Whether the audio clock is moving. False until `start()` (offline engines start themselves), and once
+    /// the sound has stopped for good.
+    public var isRunning: Bool { engine.isRunning }
+
+    /// The output device changed and the sound couldn't be started on the new one.
+    public var onSoundLost: (@MainActor (any Error) -> Void)?
+
+    /// Another output device, or new settings on this one: that stops the engine.
+    private func deviceChanged() {
+        guard pumpTimer != nil else { return } // not started yet
+        do { try start() } catch { onSoundLost?(error) }
     }
 
     /// Stops the audio device (realtime mode).
@@ -203,8 +218,9 @@ public final class AudioEngine {
     }
 
     /// How loud the music is, 0-1, for the visuals: the web app's average over its analyser's 64 bins, before
-    /// the compressor and without the dip while someone sings. Updated about 60 times a second.
-    public var energy: Double { meter.value }
+    /// the compressor and without the dip while someone sings. It moves with every 1/60 s of sound. Ask from any
+    /// thread but the audio one.
+    public nonisolated var energy: Double { meter.value }
 
     /// Starts the loop from bar 0, 50 ms from now.
     public func play() {
@@ -237,37 +253,46 @@ public final class AudioEngine {
 
     // MARK: Played notes
 
-    /// Calls `listener` on the main actor for each event as it sounds. Returns a token: drop it to stop.
-    public func onNote(_ listener: @escaping @MainActor (PlayedNote) -> Void) -> NoteSubscription {
-        let id = UUID()
-        listeners[id] = listener
-        return NoteSubscription { [weak self] in Task { @MainActor in _ = self?.listeners.removeValue(forKey: id) } }
-    }
-
     /// Calls `listener` on the main actor for each event as soon as it's scheduled, about 100 ms early, with the
     /// moment it will be heard: host-clock seconds (offline, where there's no host clock, audio-clock seconds).
     /// For drawing, which wants to know in time for the right frame. Returns a token: drop it to stop.
     public func onSchedule(_ listener: @escaping @MainActor (PlayedNote, _ heardAt: Double) -> Void) -> NoteSubscription {
+        subscribe(UUID(), listener)
+    }
+
+    /// Calls `listener` on the main actor for each event as it's heard. Returns a token: drop it to stop.
+    public func onNote(_ listener: @escaping @MainActor (PlayedNote) -> Void) -> NoteSubscription {
         let id = UUID()
-        scheduleListeners[id] = listener
-        return NoteSubscription { [weak self] in Task { @MainActor in _ = self?.scheduleListeners.removeValue(forKey: id) } }
+        return subscribe(id) { [weak self] note, heardAt in
+            self?.wait(until: heardAt) { [weak self] in
+                if self?.listeners[id] != nil { listener(note) }
+            }
+        }
+    }
+
+    private func subscribe(_ id: UUID, _ listener: @escaping @MainActor (PlayedNote, Double) -> Void) -> NoteSubscription {
+        listeners[id] = listener
+        return NoteSubscription { [weak self] in Task { @MainActor in _ = self?.listeners.removeValue(forKey: id) } }
     }
 
     private func deliver(_ notes: [PlayedNote]) {
         guard !notes.isEmpty else { return }
-        let hostNow = AVAudioTime.seconds(forHostTime: mach_absolute_time())
-        for note in notes {
-            let heard = heardAt(note.time) ?? note.time + masterLatency
-            scheduleListeners.values.forEach { $0(note, heard) }
-            if mode == .offline {
-                unheard.append(note)
-                continue
-            }
-            let wait = max(0, heard - hostNow)
-            DispatchQueue.main.asyncAfter(deadline: .now() + wait) { [weak self] in
-                MainActor.assumeIsolated { self?.listeners.values.forEach { $0(note) } }
-            }
-        }
+        let toHeard = heardAt(0) ?? masterLatency // asks the device, so once for them all
+        for note in notes { listeners.values.forEach { $0(note, note.time + toHeard) } }
+    }
+
+    /// Runs `work` at `time`: host-clock seconds, or offline once the render has passed it on the audio clock.
+    private func wait(until time: Double, _ work: @escaping @MainActor () -> Void) {
+        guard mode == .realtime else { return waiting.append((time, work)) }
+        let delay = max(0, time - AVAudioTime.seconds(forHostTime: mach_absolute_time()))
+        DispatchQueue.main.asyncAfter(deadline: .now() + delay) { MainActor.assumeIsolated(work) }
+    }
+
+    private func runWaiting(upTo time: Double) {
+        guard waiting.contains(where: { $0.time < time }) else { return }
+        let due = waiting.filter { $0.time < time }.sorted { $0.time < $1.time }
+        waiting.removeAll { $0.time < time }
+        due.forEach { $0.work() }
     }
 
     // MARK: Tracks
@@ -404,14 +429,6 @@ public final class AudioEngine {
         }
     }
 
-    /// Buffers of about 10 ms, so the energy keeps up with the beat.
-    private nonisolated static func tap(_ bus: AVAudioNode, into meter: EnergyMeter) throws {
-        let rate = bus.outputFormat(forBus: 0).sampleRate
-        try bus.installAudioTap(onBus: 0, bufferSize: AVAudioFrameCount(rate / 100), format: nil) { buffer, time in
-            meter.hear(buffer, at: time)
-        }
-    }
-
     private nonisolated static func makeTrackNode(format: AVAudioFormat, renderer: TrackRenderer) -> AVAudioSourceNode {
         AVAudioSourceNode(format: format) { _, timestamp, frames, output in
             renderer.render(timestamp, frames: frames, output)
@@ -452,17 +469,10 @@ public final class AudioEngine {
             out.frameLength += chunk.frameLength
             renderedFrames += Int64(chunk.frameLength)
             clockTime.value.store(engine.manualRenderingSampleTime, ordering: .releasing)
-            deliverHeard(upTo: Double(engine.manualRenderingSampleTime) / sampleRate - masterLatency)
+            runWaiting(upTo: now)
         }
         try file?.write(from: out)
         return out
-    }
-
-    private func deliverHeard(upTo time: Double) {
-        guard unheard.contains(where: { $0.time < time }) else { return }
-        let due = unheard.filter { $0.time < time }.sorted { $0.time < $1.time }
-        unheard.removeAll { $0.time < time }
-        for note in due { listeners.values.forEach { $0(note) } }
     }
 
     /// The latency of the master chain (compressor and limiter look ahead), in seconds.
@@ -480,7 +490,10 @@ public final class NoteSubscription: Sendable {
     deinit { cancelAction() }
 }
 
-public enum AudioEngineError: Error { case render(Int) }
+public enum AudioEngineError: Error {
+    case render(Int)
+    case meter(OSStatus)
+}
 
 /// The audio clock, written by the clock node on the render thread.
 final class ClockTime: Sendable {

@@ -1,3 +1,4 @@
+import LumoraCore
 import Testing
 @testable import LumoraAudio
 
@@ -34,7 +35,7 @@ struct InstrumentTests {
         #expect(after < held / 100)
     }
 
-    @Test("pitched voices play the pitch asked for", arguments: [Instrument.pluck, .sub_bass, .flute, .organ])
+    @Test("pitched voices play the pitch asked for", arguments: [Instrument.pluck, .subBass, .flute, .organ])
     func pitch(instrument: Instrument) {
         let out = renderDSP(makeSynth(instrument, sampleRate: 48_000), seconds: 0.6) { dsp in
             dsp.note(midi: 57, velocity: 1, durationFrames: 28_000, index: 0) // A3, 220 Hz
@@ -84,8 +85,8 @@ struct EffectTests {
     @Test("every insert effect changes the sound and keeps it finite",
           arguments: ["distortion", "filter", "phaser", "chorus", "leslie"])
     func inserts(name: String) throws {
-        let dry = try render(.dry)
-        var fx = Fx.dry
+        let dry = try render(Fx())
+        var fx = Fx()
         switch name {
         case "distortion": fx.distortion = 0.8
         case "filter": fx.filter = 0.2
@@ -110,9 +111,9 @@ struct EffectTests {
 
     @Test("the reverb and delay sends ring on after the note", arguments: ["reverb", "delay"])
     func sends(name: String) throws {
-        var fx = Fx.dry
+        var fx = Fx()
         if name == "reverb" { fx.reverb = 0.8 } else { fx.delay = 0.8 }
-        let dry = try render(.dry, seconds: 3.5)
+        let dry = try render(Fx(), seconds: 3.5)
         let wet = try render(fx, seconds: 3.5)
         // The chord is held 8 steps (1 s at 120 bpm) and has died away by about 1.4 s.
         let tail = 76_000..<100_000
@@ -123,7 +124,7 @@ struct EffectTests {
 
     @Test("effects switched off are left out: the sound returns to dry")
     func offIsDry() throws {
-        let dry = try render(.dry)
+        let dry = try render(Fx())
         let off = try render(Fx(phaser: 0.005, leslie: 0.005, chorus: 0.005, distortion: 0.005, filter: 1))
         #expect(difference(dry.left, off.left, 12_000..<48_000) < 0.001)
     }

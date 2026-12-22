@@ -41,21 +41,6 @@ import Testing
         #expect(result.song == session.song)
     }
 
-    @Test func `sentences are read one at a time, each against the song the last one left`() async {
-        let transport = ReplayTransport([
-            "add some chords": .slow(.milliseconds(80), .reply("", [chords])),
-            "faster": .answer(.reply("", [Op(.setTempo, bpm: 130)])),
-        ])
-        let producer = producer(transport)
-        // Both are said before either is answered; tasks made on the main actor start in the order they're made.
-        let first = Task { await producer.say("add some chords") }
-        let second = Task { await producer.say("faster") }
-        _ = await (first.value, second.value)
-        #expect(transport.requests.map(\.transcript) == ["add some chords", "faster"])
-        #expect(transport.requests.last?.song.tracks.map(\.id) == ["chords"])
-        #expect(session.song.bpm == 130)
-    }
-
     @Test func `the offline notice shows once`() async {
         let producer = producer(ReplayTransport(otherwise: .failure(.rateLimited)))
         let first = await producer.say("make it disco")

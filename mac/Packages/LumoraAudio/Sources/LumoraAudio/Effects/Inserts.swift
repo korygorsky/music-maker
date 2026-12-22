@@ -2,6 +2,7 @@
 // after it. Each is custom DSP: macOS has no built-in chorus, phaser, tremolo or auto-pan unit, and the
 // drive and filter need Tone's exact curves to sound the same. Reverb and delay are sends to shared AU
 // built-ins on the master bus (AudioEngine.buildMasterBus).
+import LumoraCore
 import Foundation
 
 /// At or below this amount an effect is left out of the chain (`OFF` in engine.ts).

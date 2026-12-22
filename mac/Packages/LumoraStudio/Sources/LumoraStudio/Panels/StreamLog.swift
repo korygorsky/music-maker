@@ -53,11 +53,20 @@ public final class StreamLog {
     @ObservationIgnored private var nextID = 0
     @ObservationIgnored private let scheduler: Scheduler
     @ObservationIgnored private var fading: [Int: ScheduledWork] = [:]
+    @ObservationIgnored private let stopwatch: Stopwatch
 
-    init(scheduler: Scheduler) { self.scheduler = scheduler }
+    /// `clock` is seconds, on any clock that only goes forward.
+    init(scheduler: Scheduler, clock: @escaping () -> Double) {
+        self.scheduler = scheduler
+        stopwatch = Stopwatch(now: clock)
+    }
+
+    /// The times in the stream count from now.
+    func restartClock() { stopwatch.restart() }
 
     /// The line on top: the song, and the last eight seconds.
-    func showSession(_ song: Song, elapsed: Double) {
+    func showSession(_ song: Song) {
+        let elapsed = stopwatch.elapsed
         header = StreamPrinter.inline(.object([
             StreamField("session", .string(song.key)),
             StreamField("bpm", .number(song.bpm)),
@@ -69,7 +78,15 @@ public final class StreamLog {
 
     /// Adds an entry. Returns its id, to fill it in once more is known.
     @discardableResult
-    func push(_ fields: StreamField...) -> Int {
+    func push(_ fields: StreamField...) -> Int { add(fields) }
+
+    /// Adds an entry for something that happened just now.
+    @discardableResult
+    func log(_ event: String, _ fields: StreamField...) -> Int {
+        add([StreamField("t", stopwatch.stamp), StreamField("event", .string(event))] + fields)
+    }
+
+    private func add(_ fields: [StreamField]) -> Int {
         nextID += 1
         entries.append(Entry(id: nextID, fields: fields))
         if entries.count > Self.maxEntries { entries.removeFirst(entries.count - Self.maxEntries) }

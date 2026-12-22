@@ -1,5 +1,6 @@
 // What a track's instrument is to the render thread, and which DSP plays each schema instrument
 // (the native `VOICES` table from instruments.ts).
+import LumoraCore
 
 /// One track's instrument. Lives on the render thread once handed over: every call comes from there.
 /// Events arrive at the exact frame they start; `render` adds the next block of sound into the buffers.
@@ -29,11 +30,11 @@ func makeSynth(_ instrument: Instrument, sampleRate sr: Double) -> InstrumentDSP
         // Drawbar-style: fundamental plus a stack of upper harmonics, near-instant attack, no decay.
         PolySynth(.synth(osc: .custom(Wavetable(partials: [1, 0.75, 0.55, 0, 0.35, 0, 0.2, 0, 0.12])),
                          env: Env(0.006, 0.05, 0.95, 0.06)), level: 0.2, sampleRate: sr)
-    case .house_piano:
+    case .housePiano:
         // M1-style: bright FM attack that decays fast into a thinner body.
         PolySynth(.fm(harmonicity: 2, modulationIndex: 4, carrier: .sine, modulator: .triangle,
                       env: Env(0.002, 1.1, 0.08, 0.5), modEnv: Env(0.002, 0.35, 0.05, 0.3)), level: 0.32, sampleRate: sr)
-    case .electric_piano:
+    case .electricPiano:
         PolySynth(.fm(harmonicity: 1, modulationIndex: 2.2, carrier: .sine, modulator: .square,
                       env: Env(0.003, 1.6, 0.25, 0.7), modEnv: Env(0.002, 0.5, 0.1, 0.4)), level: 0.3, sampleRate: sr)
     case .strings:
@@ -52,32 +53,32 @@ func makeSynth(_ instrument: Instrument, sampleRate sr: Double) -> InstrumentDSP
         PolySynth(.fm(harmonicity: 3.01, modulationIndex: 10, carrier: .sine, modulator: .square,
                       env: Env(0.001, 0.9, 0, 0.8), modEnv: Env(0.001, 0.4, 0, 0.4)), level: 0.25, sampleRate: sr)
 
-    case .synth_bass:
+    case .synthBass:
         MonoSynth(MonoPatch(osc: .sawtooth, q: 2, rolloff: -24, env: Env(0.004, 0.25, 0.5, 0.1),
                             filterEnv: FilterEnv(Env(0.002, 0.2, 0.25, 0.2), base: 110, octaves: 3.5)),
                   level: 0.5, sampleRate: sr)
-    case .live_bass:
+    case .liveBass:
         // Finger-style electric: round triangle, quick thump, short release so notes don't smear.
         MonoSynth(MonoPatch(osc: .triangle, q: 1, rolloff: -24, env: Env(0.006, 0.35, 0.55, 0.07),
                             filterEnv: FilterEnv(Env(0.003, 0.16, 0.4, 0.2), base: 180, octaves: 2.6)),
                   level: 0.75, sampleRate: sr)
-    case .sub_bass:
+    case .subBass:
         MonoSynth(MonoPatch(osc: .sine, env: Env(0.01, 0.2, 0.9, 0.15), filterEnv: FilterEnv(base: 300, octaves: 0)),
                   level: 0.7, sampleRate: sr)
-    case .acid_bass:
+    case .acidBass:
         MonoSynth(MonoPatch(osc: .sawtooth, q: 12, rolloff: -24, env: Env(0.002, 0.2, 0.3, 0.05),
                             filterEnv: FilterEnv(Env(0.002, 0.14, 0.05, 0.1), base: 180, octaves: 4.2), portamento: 0.03),
                   level: 0.4, sampleRate: sr)
-    case .slap_bass:
+    case .slapBass:
         MonoSynth(MonoPatch(osc: .square, q: 3, rolloff: -24, env: Env(0.002, 0.15, 0.35, 0.06),
                             filterEnv: FilterEnv(Env(0.001, 0.08, 0.2, 0.1), base: 300, octaves: 4)),
                   level: 0.38, sampleRate: sr)
 
-    case .saw_lead:
+    case .sawLead:
         MonoSynth(MonoPatch(osc: .fatSawtooth(count: 2, spread: 14), env: Env(0.01, 0.2, 0.7, 0.2),
                             filterEnv: FilterEnv(Env(0.01, 0.3, 0.6, 0.3), base: 800, octaves: 2.5), portamento: 0.04,
                             vibrato: true), level: 0.3, sampleRate: sr)
-    case .square_lead:
+    case .squareLead:
         MonoSynth(MonoPatch(osc: .square, env: Env(0.01, 0.15, 0.6, 0.15), filterEnv: FilterEnv(base: 1200, octaves: 2),
                             portamento: 0.03, vibrato: true), level: 0.25, sampleRate: sr)
     case .flute:
@@ -88,14 +89,14 @@ func makeSynth(_ instrument: Instrument, sampleRate sr: Double) -> InstrumentDSP
         MonoSynth(MonoPatch(osc: .sine, env: Env(0.04, 0.1, 0.9, 0.2), filterEnv: FilterEnv(base: 5000, octaves: 0),
                             portamento: 0.06, vibrato: true), level: 0.45, sampleRate: sr)
 
-    case .female_vocal: FormantVoice(.female, sampleRate: sr)
-    case .male_vocal: FormantVoice(.male, sampleRate: sr)
+    case .femaleVocal: FormantVoice(.female, sampleRate: sr)
+    case .maleVocal: FormantVoice(.male, sampleRate: sr)
     case .choir: FormantVoice(.choir, sampleRate: sr)
 
-    case .kit_808: DrumKit(.kit_808, sampleRate: sr)
-    case .kit_909: DrumKit(.kit_909, sampleRate: sr)
-    case .kit_live: DrumKit(.kit_live, sampleRate: sr)
-    case .kit_disco: DrumKit(.kit_disco, sampleRate: sr)
+    case .kit808: DrumKit(.kit808, sampleRate: sr)
+    case .kit909: DrumKit(.kit909, sampleRate: sr)
+    case .kitLive: DrumKit(.kitLive, sampleRate: sr)
+    case .kitDisco: DrumKit(.kitDisco, sampleRate: sr)
 
     case .tambourine: Percussion(.tambourine, sampleRate: sr)
     case .shaker: Percussion(.shaker, sampleRate: sr)
@@ -103,7 +104,7 @@ func makeSynth(_ instrument: Instrument, sampleRate sr: Double) -> InstrumentDSP
     case .cowbell: Percussion(.cowbell, sampleRate: sr)
     case .conga: Percussion(.conga, sampleRate: sr)
     case .rimshot: Percussion(.rimshot, sampleRate: sr)
-    case .open_hat: Percussion(.open_hat, sampleRate: sr)
+    case .openHat: Percussion(.openHat, sampleRate: sr)
     }
 }
 

@@ -12,3 +12,13 @@ extension TunnelNote {
         self.init(role: sameCase(note.role), sound: sound, velocity: Float(note.velocity), duration: note.duration, time: heardAt)
     }
 }
+
+/// The tunnel has its own small copy of the roles and the drums, with the same raw values (the web app's words);
+/// the tests check that every case has its match.
+func sameCase<From: RawRepresentable, To: RawRepresentable>(_ value: From, as: To.Type = To.self) -> To
+where From.RawValue == String, To.RawValue == String {
+    guard let match = To(rawValue: value.rawValue) else {
+        preconditionFailure("\(To.self) has no “\(value.rawValue)”: the packages' types have drifted apart")
+    }
+    return match
+}

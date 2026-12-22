@@ -29,7 +29,7 @@ Three things worth knowing:
 
 - **Time.** The engine says which host time each note will be heard at, about 100 ms ahead. The tunnel holds it until
   the frame that shows it. The recorder goes the other way: a mic buffer's host time becomes a time on the engine's
-  clock. `singerLatency` is the master chain's delay plus the output device's plus 10 ms, as the web app had it.
+  clock. `singerLatency` is the master chain's delay plus the output device's plus 10 ms. (The web app left out the master chain's.)
 - **Enums map by name.** Core, Audio and Visuals each have their own `Role`, `Instrument` and `DrumHit`. A test checks
   that all their cases match, so adding an instrument to one and not the other fails there, not in the app.
 - **One sentence at a time.** Each waits for the one before, and is read against the song that one left.

@@ -40,7 +40,7 @@ final class Report {
         let snapshot = Snapshot(
             started: studio.isStarted, playing: playback.engine.isPlaying,
             windowVisible: window.occlusionState.contains(.visible), active: NSApp.isActive,
-            step: playback.engine.currentStep, notesDrawn: playback.notesDrawn, energy: playback.tunnelEnergy,
+            step: playback.engine.currentStep, notesDrawn: playback.notesDrawn, energy: playback.engine.energy,
             status: studio.status.text, answer: studio.status.answer?.text ?? "",
             focus: window.firstResponder.map { String(describing: type(of: $0)) } ?? "none",
             framesPerSecond: stats?.framesPerSecond,

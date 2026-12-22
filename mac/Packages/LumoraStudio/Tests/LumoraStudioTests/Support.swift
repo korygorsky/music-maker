@@ -65,12 +65,15 @@ final class FakeMicDriver: MicDriver {
     var onDevicesChanged: (@MainActor () -> Void)?
     var sampleRate = 48_000.0
     var error: MicError?
+    /// Holds the mic half open (the permission prompt is up) until set to false.
+    var isOpening = false
     private(set) var deliver: (@Sendable (MicSamples) -> Void)?
 
     func authorize() async -> Bool { true }
     func inputs() -> (defaultName: String?, devices: [MicInput]) { ("Test mic", [MicInput(id: "usb", label: "USB mic")]) }
     func open(_ id: String, deliver: @escaping @Sendable (MicSamples) -> Void,
               events: @escaping @MainActor (any MicConnection, MicEvent) -> Void) async throws -> any MicConnection {
+        while isOpening { try await Task.sleep(for: .milliseconds(1)) }
         if let error { throw error }
         self.deliver = deliver
         return Connection(sampleRate: sampleRate)

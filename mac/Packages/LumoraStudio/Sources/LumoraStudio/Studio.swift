@@ -48,7 +48,7 @@ public final class Studio {
     public let micMeter: MicMeter
     @ObservationIgnored public private(set) lazy var songs = SongsPanel(
         library: library, document: document,
-        actions: .init(save: { [unowned self] in save(as: $0) }, open: { [unowned self] in openSong($0) }, startNew: { [unowned self] in startNewSong() })
+        actions: .init(save: { [unowned self] in save(as: $0) }, open: { [unowned self] in open($0) }, startNew: { [unowned self] in startNewSong() })
     )
 
     /// Start was pressed: the sound and the mic are up. Before that nothing plays or listens.
@@ -73,7 +73,6 @@ public final class Studio {
     @ObservationIgnored private let mic: Microphone
     @ObservationIgnored private let takes: TakeFlow
     @ObservationIgnored private let scheduler: LumoraCore.Scheduler
-    @ObservationIgnored private let stopwatch: Stopwatch
     @ObservationIgnored private var listenState = ListenState.off
     @ObservationIgnored private var micChanges: MicSubscription?
     @ObservationIgnored private var heardNotes: NoteSubscription?
@@ -99,9 +98,8 @@ public final class Studio {
     public init(_ parts: Parts) {
         scheduler = parts.scheduler
         makeRecognizer = parts.recognizer
-        stopwatch = Stopwatch(now: parts.clock)
-        playback = Playback(engine: parts.engine, scheduler: parts.scheduler)
-        let stream = StreamLog(scheduler: parts.scheduler)
+        playback = Playback(engine: parts.engine)
+        let stream = StreamLog(scheduler: parts.scheduler, clock: parts.clock)
         let tapButton = TapButton(scheduler: parts.scheduler)
         let status = status
         self.stream = stream
@@ -115,7 +113,7 @@ public final class Studio {
         }
         let recorder = MelodyRecorder(clock: parts.engine, microphone: mic, scheduler: parts.scheduler)
         let takes = TakeFlow(recorder: recorder, session: session, hud: hud, status: status, stream: stream,
-                             scheduler: parts.scheduler, stopwatch: stopwatch)
+                             scheduler: parts.scheduler)
         self.takes = takes
 
         library = SongLibrary(store: parts.store)
@@ -144,10 +142,10 @@ public final class Studio {
         tapButton.onTempo = { [session] in session.setTempo($0) }
         tapButton.onRunEnd = { [weak self] run in
             guard let self else { return }
-            stream.push(StreamField("t", stopwatch.stamp), StreamField("event", "tempo.tap"),
-                        StreamField("bpm", .number(session.song.bpm)), StreamField("taps", .number(run.taps)))
+            stream.log("tempo.tap", StreamField("bpm", .number(session.song.bpm)), StreamField("taps", .number(run.taps)))
             status.answer("\(numberText(session.song.bpm)) BPM")
         }
+        playback.engine.onSoundLost = { [weak self] in self?.soundLost($0) }
         heardNotes = playback.engine.onNote { [chips] in chips.flash($0.trackID) }
         // Mute lives in one place, the mic; voice commands and the button follow it.
         micChanges = mic.subscribe { [weak self] status in
@@ -162,29 +160,32 @@ public final class Studio {
     public func start() {
         guard !isStarted else { return }
         isStarted = true
-        stopwatch.restart()
+        stream.restartClock()
         startSound()
         speech.enable()
         // Open the mic now, not at the first recording, so the meter shows whether it hears you before you sing.
         Task { try? await mic.open() } // the meter says when it can't, and why
         sync()
         showListenState()
-        stream.push(StreamField("t", stopwatch.stamp), StreamField("event", "session.start"),
-                    StreamField("hint", "talk to start: 'we want some disco chords'"))
+        stream.log("session.start", StreamField("hint", "talk to start: 'we want some disco chords'"))
         tick()
     }
 
     private func startSound() {
-        do { try playback.start() } catch {
-            Logger.studio.error("The sound didn't start: \(String(describing: error), privacy: .public)")
-            status.answer("No sound: couldn't open the output")
-            stream.notice("Couldn't start the sound (\(error.localizedDescription)). Press P to try again.")
-        }
+        do { try playback.engine.start() } catch { soundLost(error) }
+    }
+
+    /// The sound didn't start, or stopped and wouldn't start again.
+    private func soundLost(_ error: any Error) {
+        Logger.studio.error("No sound: \(String(describing: error), privacy: .public)")
+        takes.cancel() // with no sound there's no beat to finish it on
+        status.answer("No sound: couldn't open the output")
+        stream.notice("Couldn't start the sound (\(error.localizedDescription)). Press P to try again.")
     }
 
     /// Keeps the stream's clock moving.
     private func tick() {
-        stream.showSession(session.song, elapsed: stopwatch.elapsed)
+        stream.showSession(session.song)
         _ = scheduler.schedule(after: .seconds(1)) { [weak self] in self?.tick() }
     }
 
@@ -197,11 +198,11 @@ public final class Studio {
         tapButton.showTempo(song.bpm)
         isPlaying = song.playing
         chips.show(song)
-        stream.showSession(song, elapsed: stopwatch.elapsed)
+        stream.showSession(song)
     }
 
     private func showListenState() {
-        if !takes.isRecording { status.show(listenState, started: isStarted) }
+        if !takes.isSinging { status.show(listenState, started: isStarted) }
     }
 
     // MARK: Sentences
@@ -224,8 +225,7 @@ public final class Studio {
     }
 
     private func handle(_ text: String) async {
-        let entry = stream.push(StreamField("t", stopwatch.stamp), StreamField("event", "voice.prompt"),
-                                StreamField("transcript", .string(text)), StreamField("intent", .raw("…")))
+        let entry = stream.log("voice.prompt", StreamField("transcript", .string(text)), StreamField("intent", .raw("…")))
         status.set("THINKING", .thinking)
         let turn = await producer.say(text)
         if let problem = turn.interpretation.problem { Logger.studio.warning("Claude: \(problem, privacy: .public)") }
@@ -254,46 +254,40 @@ public final class Studio {
             status.answer("No sound, so there's no beat to sing to")
             return showListenState()
         }
-        Task { await takes.record(request) }
+        takes.record(request)
     }
 
     /// R: record a lead line, as if it had been asked for out loud.
     public func sing() {
-        if isStarted, !takes.isRecording { say("I want to put in a lead line, I'll sing it to you") }
+        if isStarted, !takes.isSinging { say("I want to put in a lead line, I'll sing it to you") }
     }
 
     /// Escape: drops the take being sung. False if there was none.
     @discardableResult
     public func cancelTake() -> Bool {
-        defer { takes.cancel() }
-        return takes.isRecording
+        guard takes.isSinging else { return false }
+        takes.cancel()
+        return true
     }
 
     // MARK: Songs
 
-    private func save(as name: String) -> NameResult {
-        let result = document.save(name)
-        if case .ok(let name) = result { log(.saved(name: name)) }
-        return result
+    private func save(as name: String) -> SongOutcome { logged(producer.songs.save(as: name)) }
+
+    private func open(_ id: String) -> SongOutcome { switched(producer.songs.open(id: id)) }
+
+    public func startNewSong() { switched(producer.songs.startNew()) }
+
+    @discardableResult
+    private func switched(_ outcome: SongOutcome) -> SongOutcome {
+        if outcome.event != nil { resumeText = nil }
+        if let answer = outcome.answer { status.answer(answer) }
+        return logged(outcome)
     }
 
-    private func openSong(_ id: String) -> NameResult {
-        let result = document.open(id)
-        switch result {
-        case .ok(let name):
-            resumeText = nil
-            log(.opened(name: name))
-            status.answer("“\(name)”")
-        case .failed(let error): status.answer(error)
-        }
-        return result
-    }
-
-    public func startNewSong() {
-        document.startNew()
-        resumeText = nil
-        log(.started(name: document.name))
-        status.answer("New song")
+    private func logged(_ outcome: SongOutcome) -> SongOutcome {
+        if let event = outcome.event { log(event) }
+        return outcome
     }
 
     private func log(_ event: SongEvent) {
@@ -303,7 +297,7 @@ public final class Studio {
         case .opened(let name): ("session.open", name)
         case .started(let name): ("session.new", name)
         }
-        stream.push(StreamField("t", stopwatch.stamp), StreamField("event", .string(action)), StreamField("name", .string(name)))
+        stream.log(action, StreamField("name", .string(name)))
     }
 
     /// Saves now, if anything changed: before quitting, and whenever the app goes to the background.
@@ -313,14 +307,18 @@ public final class Studio {
 
     public func togglePlaying() {
         guard isStarted else { return }
-        if !playback.isRunning { startSound() }
+        if !playback.isRunning {
+            startSound()
+            // P asked for the sound back. It only starts the song too when that was paused.
+            if !playback.isRunning || session.song.playing { return }
+        }
         session.togglePlaying()
     }
 
     /// A chip was clicked: that track goes quiet, or comes back.
     public func toggleTrack(_ id: String) {
         guard let muted = session.toggleTrack(id) else { return }
-        stream.push(StreamField("t", stopwatch.stamp), StreamField("event", muted ? "track.mute" : "track.unmute"), StreamField("track", .string(id)))
+        stream.log(muted ? "track.mute" : "track.unmute", StreamField("track", .string(id)))
         status.answer(muted ? "\(id) muted" : "\(id) back in")
     }
 
