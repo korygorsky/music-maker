@@ -1,0 +1,94 @@
+# The Lumora Mac app, and the web hybrid it replaces.
+# Generate the Xcode project with `xcodegen` (from this folder); the .xcodeproj is not checked in.
+name: Lumora
+options:
+  bundleIdPrefix: ca.gorsky
+  deploymentTarget:
+    macOS: "27.0"
+settings:
+  base:
+    SWIFT_VERSION: "6.0"
+    DEVELOPMENT_TEAM: GV92JV3774
+    CODE_SIGN_STYLE: Manual
+    # build.sh passes the certificate's hash: Xcode 27 rejects this name here, asking for "Mac Development". A setting
+    # of its own, because overriding CODE_SIGN_IDENTITY would reach the packages' targets too, which have no team.
+    LUMORA_SIGNING_IDENTITY: Apple Development
+    CODE_SIGN_IDENTITY: $(LUMORA_SIGNING_IDENTITY)
+    ENABLE_HARDENED_RUNTIME: YES
+    ENABLE_USER_SCRIPT_SANDBOXING: NO
+packages:
+  LumoraCore: { path: Packages/LumoraCore }
+  LumoraIntent: { path: Packages/LumoraIntent }
+  LumoraAudio: { path: Packages/LumoraAudio }
+  LumoraInput: { path: Packages/LumoraInput }
+  LumoraVisuals: { path: Packages/LumoraVisuals }
+  LumoraStudio: { path: Packages/LumoraStudio }
+targets:
+  # The native app: a window over LumoraStudio.
+  Lumora:
+    type: application
+    platform: macOS
+    sources:
+      - path: Lumora
+    dependencies:
+      - package: LumoraStudio
+      - package: LumoraCore
+      - package: LumoraIntent
+      - package: LumoraAudio
+      - package: LumoraInput
+      - package: LumoraVisuals
+    info:
+      path: Lumora/Info.plist
+      properties:
+        CFBundleDisplayName: Lumora
+        LSApplicationCategoryType: public.app-category.music
+        LSMinimumSystemVersion: $(MACOSX_DEPLOYMENT_TARGET)
+        NSMicrophoneUsageDescription: Lumora listens for what you ask it to play, and to the melodies you sing.
+        NSSpeechRecognitionUsageDescription: Lumora turns what you say into music on this Mac; your voice isn't sent anywhere.
+        LumoraClaudeClientID: $(LUMORA_CLAUDE_CLIENT_ID)
+    entitlements:
+      path: Lumora/Lumora.entitlements
+      properties:
+        com.apple.security.device.audio-input: true
+        # Where App Attest's key and token are kept between launches. It needs the provisioning profile below:
+        # macOS won't start an app that has this without one.
+        keychain-access-groups: [$(AppIdentifierPrefix)ca.gorsky.lumora]
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: ca.gorsky.lumora
+        PROVISIONING_PROFILE_SPECIFIER: Lumora Mac Development
+        GENERATE_INFOPLIST_FILE: NO
+        # The app's client ID from the Claude Console. Its integration has to name this project's team and the bundle
+        # ID above. It isn't a secret. Empty: offline rules only.
+        LUMORA_CLAUDE_CLIENT_ID: clid_01XqqRKACiYG32nA18Q7oz3z
+  # The web app in a window, with native speech: the spike the native app replaces. Kept until parity.
+  LumoraWeb:
+    type: application
+    platform: macOS
+    sources:
+      - path: LumoraWeb
+    info:
+      path: LumoraWeb/Info.plist
+      properties:
+        CFBundleDisplayName: Lumora Web
+        LSApplicationCategoryType: public.app-category.music
+        NSMicrophoneUsageDescription: Lumora listens for what you ask it to play, and to the melodies you sing.
+        NSSpeechRecognitionUsageDescription: Lumora turns what you say into music on this Mac; your voice isn't sent anywhere.
+    entitlements:
+      path: LumoraWeb/LumoraWeb.entitlements
+      properties:
+        com.apple.security.device.audio-input: true
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: ca.gorsky.lumora.web
+        GENERATE_INFOPLIST_FILE: NO
+    postBuildScripts:
+      # The built web app (npm run build) goes into the bundle, for running without the dev server.
+      - name: Copy the web app
+        script: |
+          if [ -d "$SRCROOT/../dist" ]; then
+            rsync -a --delete "$SRCROOT/../dist/" "$TARGET_BUILD_DIR/$UNLOCALIZED_RESOURCES_FOLDER_PATH/web/"
+          else
+            echo "warning: no ../dist; run npm run build to bundle the web app"
+          fi
+        basedOnDependencyAnalysis: false

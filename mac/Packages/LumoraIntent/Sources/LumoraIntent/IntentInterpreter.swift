@@ -1,0 +1,158 @@
+// What a sentence means: Claude's reading, or the offline rules' (src/intent/client.ts). The app never goes deaf
+// because the network did: when Claude can't answer, the rules do, and the reason travels with the result.
+
+import Foundation
+import LumoraCore
+
+/// Everything a sentence is read against.
+public struct SpeechContext: Sendable {
+    public var song: Song
+    public var takes: [MelodyTake]
+    public var recent: [Exchange]
+    /// What "it" means.
+    public var lastTrackId: String?
+    public var library: LibraryView
+
+    public init(song: Song, takes: [MelodyTake], recent: [Exchange], lastTrackId: String?, library: LibraryView) {
+        self.song = song
+        self.takes = takes
+        self.recent = recent
+        self.lastTrackId = lastTrackId
+        self.library = library
+    }
+
+    /// A new, empty song with nothing said yet.
+    public static var empty: SpeechContext {
+        SpeechContext(song: .empty(), takes: [], recent: [], lastTrackId: nil, library: LibraryView(current: "Untitled", saved: []))
+    }
+
+    /// What Claude is sent for a sentence: the song, the takes, the last few exchanges and the saved songs.
+    public func request(for transcript: String) -> IntentRequest {
+        IntentRequest(
+            transcript: transcript,
+            song: SongView(song),
+            takes: takes.map(TakeSummary.init),
+            recent: Array(recent.suffix(IntentInterpreter.recentShown)),
+            library: library
+        )
+    }
+}
+
+public struct Interpretation: Equatable, Sendable {
+    /// Who answered.
+    public enum Source: Equatable, Sendable {
+        /// Claude, through the model that answered (a fallback model's, after a refusal).
+        case claude(model: String, usage: TokenUsage?)
+        /// The offline rules; `problem` says why Claude's answer wasn't used (nil when the rules were asked first
+        /// and settled it).
+        case rules(problem: String?)
+    }
+
+    public var intent: Intent
+    public var source: Source
+    /// From the sentence to the answer, rules included.
+    public var duration: Duration
+
+    /// Why Claude's answer wasn't used, when it wasn't.
+    public var problem: String? {
+        if case .rules(let problem) = source { problem } else { nil }
+    }
+
+    /// The label the stream panel shows: "claude-opus-5-5 · 1.2s" or "offline rules".
+    public var via: String {
+        switch source {
+        case .claude(let model, _): "\(model) · \(String(format: "%.1f", duration / .seconds(1)))s"
+        case .rules: "offline rules"
+        }
+    }
+}
+
+public struct IntentInterpreter: Sendable {
+    /// Who reads a sentence first.
+    public enum Order: Sendable {
+        /// Claude, with the offline rules when Claude can't answer. What the web app does.
+        case claudeFirst
+        /// The offline rules, with Claude when they find nothing to do (no edit and no song command). Faster
+        /// when the rules know the sentence, but a sentence they half understand ("put my melody on the
+        /// piano" reads as "swap the chords to piano") never reaches Claude.
+        case rulesFirst
+    }
+
+    /// How many earlier exchanges Claude sees, as in the web app.
+    public static let recentShown = 6
+    /// The web app aborted its request after 20 seconds.
+    public static let defaultTimeout: Duration = .seconds(20)
+
+    public let transport: any IntentTransport
+    public let order: Order
+    public let timeout: Duration
+
+    public init(transport: any IntentTransport, order: Order = .claudeFirst, timeout: Duration = defaultTimeout) {
+        self.transport = transport
+        self.order = order
+        self.timeout = timeout
+    }
+
+    public func interpret(_ transcript: String, context: SpeechContext) async -> Interpretation {
+        let clock = ContinuousClock()
+        let started = clock.now
+        func rules(problem: String?) -> Interpretation {
+            let local = LocalContext(takes: context.takes, lastTrackId: context.lastTrackId, library: context.library)
+            return Interpretation(
+                intent: parseLocally(transcript, song: context.song, context: local),
+                source: .rules(problem: problem),
+                duration: clock.now - started
+            )
+        }
+
+        if order == .rulesFirst {
+            let first = rules(problem: nil)
+            if !first.intent.ops.isEmpty || first.intent.songCommand != nil { return first }
+        }
+
+        switch await ask(context.request(for: transcript)) {
+        case .success(let answer):
+            return Interpretation(
+                intent: answer.intent,
+                source: .claude(model: answer.model, usage: answer.usage),
+                duration: clock.now - started
+            )
+        case .failure(let failure):
+            return rules(problem: failure.message)
+        }
+    }
+
+    /// One real call with a tiny request ("nice", empty song), to tell whether Claude is reachable before a
+    /// session starts: the web app's "Check" button.
+    public func check() async -> Result<IntentAnswer, IntentFailure> {
+        await ask(SpeechContext.empty.request(for: "nice"))
+    }
+
+    /// The transport's answer, or a timeout once `timeout` has passed (the request is then cancelled).
+    private func ask(_ request: IntentRequest) async -> Result<IntentAnswer, IntentFailure> {
+        let transport = transport
+        let timeout = timeout
+        return await withTaskGroup(of: Result<IntentAnswer, IntentFailure>?.self) { group in
+            group.addTask {
+                do throws(IntentFailure) {
+                    return .success(try await transport.interpret(request))
+                } catch {
+                    return .failure(error)
+                }
+            }
+            group.addTask {
+                // Cancelled when the answer wins; a cancelled sleep must not read as a timeout.
+                do { try await Task.sleep(for: timeout) } catch { return nil }
+                return .failure(.timedOut)
+            }
+            var outcome: Result<IntentAnswer, IntentFailure> = .failure(.timedOut)
+            for await result in group {
+                guard let result else { continue }
+                outcome = result
+                break
+            }
+            group.cancelAll()
+            return outcome
+        }
+    }
+}
