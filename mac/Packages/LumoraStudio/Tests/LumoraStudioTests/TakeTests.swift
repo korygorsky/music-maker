@@ -1,0 +1,86 @@
+import Foundation
+import LumoraCore
+import LumoraInput
+import Testing
+@testable import LumoraStudio
+
+@MainActor
+@Suite("Singing a line")
+struct TakeTests {
+    private let ask = "I want to put in a lead line, I'll sing it to you"
+
+    /// A studio counting in to a take, with the mic open.
+    private func countingIn() async throws -> Rig {
+        let rig = try Rig()
+        await rig.say("add some drums")
+        await rig.say(ask)
+        await rig.settle { rig.studio.status.kind == .recording && rig.mic.deliver != nil }
+        #expect(rig.studio.status.text.hasPrefix("SING IN"))
+        #expect(rig.studio.hud.isVisible)
+        return rig
+    }
+
+    @Test("a sung line becomes a take on its track, with its words")
+    func sing() async throws {
+        let rig = try await countingIn()
+        let bar = rig.engine.barSeconds()
+        let (start, _) = rig.engine.nextBar(minLead: bar / 4 * 2.5)
+        // An A (220 Hz) held for the second to the fourth beat of the first bar, heard as late as a singer hears it.
+        let rate = 48_000.0
+        let lead = start - rig.engine.now + rig.engine.singerLatency
+        let samples = (0..<Int((lead + bar * 1.5) * rate)).map { i -> Float in
+            let t = Double(i) / rate
+            return t > lead + bar / 4 && t < lead + bar ? Float(0.3 * sin(2 * .pi * 220 * t)) : 0
+        }
+        rig.mic.deliver?(MicSamples(samples: samples, sampleRate: rate, hostTime: hostSeconds()))
+        await rig.settle { rig.studio.hud.display.letter == "A" }
+        #expect(rig.studio.hud.display.octave == "3" && rig.studio.hud.display.midi == "#57")
+
+        rig.recognizer.hear("shine on") // while a take is sung, words are lyrics
+        for _ in 0..<400 where rig.studio.session.takes.isEmpty {
+            try rig.play(0.1)
+            await Task.yield()
+        }
+        let take = try #require(rig.studio.session.takes.first)
+        // Its step isn't checked: the music's clock stands still here while the notes are worked out. The recorder's
+        // own tests check timing.
+        #expect(take.notes.map(\.midi) == [57])
+        await rig.settle { rig.studio.status.answer?.text == "Got 1 notes" }
+        #expect(rig.studio.status.answer?.text == "Got 1 notes")
+        #expect(rig.studio.stream.entries.contains { $0.event == "vocal.transcribe_notes" && $0.text.contains(#""note": "A3""#) })
+
+        // The words arrive a moment later, then the display goes and speech is for commands again.
+        rig.scheduler.advance(by: 2.6)
+        await rig.settle { rig.studio.stream.entries.contains { $0.event == "vocal.lyrics" } }
+        #expect(rig.studio.session.takes.first?.lyrics == "shine on")
+        #expect(!rig.studio.session.song.tracks.contains { $0.role == .bass })
+        rig.scheduler.advance(by: 1.6)
+        #expect(!rig.studio.hud.isVisible)
+        rig.recognizer.hear("bring in a bass line")
+        await rig.settle { rig.studio.session.song.tracks.contains { $0.role == .bass } }
+        #expect(rig.studio.session.song.tracks.contains { $0.role == .bass })
+    }
+
+    @Test("Escape drops the take, and puts everything back")
+    func cancel() async throws {
+        let rig = try await countingIn()
+        #expect(rig.studio.cancelTake())
+        #expect(!rig.studio.cancelTake())
+        await rig.settle { rig.studio.status.kind == .listening }
+        #expect(rig.studio.status.text == "LISTENING")
+        #expect(rig.studio.session.takes.isEmpty)
+        rig.scheduler.advance(by: 0.01)
+        #expect(!rig.studio.hud.isVisible)
+    }
+
+    @Test("a muted mic can't sing, and says so")
+    func muted() async throws {
+        let rig = try Rig()
+        await rig.say("add some drums")
+        rig.studio.toggleMicMute()
+        await rig.say(ask)
+        await rig.settle { rig.studio.status.answer?.text == "The mic is muted. Unmute it to sing." }
+        #expect(rig.studio.status.answer?.text == "The mic is muted. Unmute it to sing.")
+        #expect(rig.studio.status.text == "MIC MUTED · SHIFT+M")
+    }
+}

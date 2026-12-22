@@ -24,6 +24,26 @@ struct DuckPlan: Sendable {
     var at: Int64 = 0
 }
 
+/// The ducking gain, sample by sample, following the plan.
+struct Ducker {
+    static let duckedGain = 0.32 // about -10 dB, as engine.ts
+
+    var plan = DuckPlan()
+    private var gain = 1.0
+    private let step: Double
+
+    init(sampleRate: Double) {
+        step = (1 - Self.duckedGain) / (0.15 * sampleRate) // a 0.15 s ramp
+    }
+
+    @inline(__always) mutating func next(at time: Int64) -> Double {
+        let target = time < plan.at ? gain : (plan.on ? Self.duckedGain : 1)
+        if gain < target { gain = min(target, gain + step) }
+        else if gain > target { gain = max(target, gain - step) }
+        return gain
+    }
+}
+
 /// What the main side hands the render thread, picked up with a try-lock once per block.
 struct TrackInbox {
     var fx = Fx.dry
@@ -33,7 +53,6 @@ struct TrackInbox {
 
 final class TrackRenderer: @unchecked Sendable {
     static let maxFrames = 4096
-    static let duckedGain = 0.32 // about -10 dB, as engine.ts
     static let ringOut = 2.5     // seconds an old instrument rings after a swap
 
     let queue = EventQueue<TrackCommand>(capacity: 2048)
@@ -50,9 +69,7 @@ final class TrackRenderer: @unchecked Sendable {
     private var oldFramesLeft = 0
     private var inserts: InsertChain
     private var gain = Smoothed(0)
-    private var duckGain = 1.0
-    private var duckPlan = DuckPlan()
-    private var duckStep: Double
+    private var ducker: Ducker
     private var pending: UnsafeMutablePointer<TrackCommand>
     private var pendingCount = 0
     private var lastStart: Int64 = 0
@@ -66,7 +83,7 @@ final class TrackRenderer: @unchecked Sendable {
         inbox = OSAllocatedUnfairLock(uncheckedState: TrackInbox())
         inserts = InsertChain(sampleRate: sampleRate)
         gain.setTime(0.1 / 3, sampleRate: sampleRate) // engine.ts ramps volume over 0.1 s
-        duckStep = (1 - Self.duckedGain) / (0.15 * sampleRate) // a 0.15 s ramp
+        ducker = Ducker(sampleRate: sampleRate)
         pending = .allocate(capacity: Self.pendingCapacity)
         left = .allocate(capacity: Self.maxFrames)
         right = .allocate(capacity: Self.maxFrames)
@@ -120,7 +137,7 @@ final class TrackRenderer: @unchecked Sendable {
         inserts.process(left: left, right: right, frames: n)
 
         for f in 0..<n {
-            let g = Float(gain.next() * nextDuck(at: start + Int64(f)))
+            let g = Float(gain.next() * ducker.next(at: start + Int64(f)))
             left[f] *= g
             right[f] *= g
         }
@@ -145,7 +162,7 @@ final class TrackRenderer: @unchecked Sendable {
             current = dsp
             currentGeneration = generation
         }
-        if let plan = duck.withLockIfAvailable({ $0 }) { duckPlan = plan }
+        if let plan = duck.withLockIfAvailable({ $0 }) { ducker.plan = plan }
     }
 
     /// Moves queued events into `pending`, kept in time order (humanize can put a later step's note first).
@@ -187,12 +204,5 @@ final class TrackRenderer: @unchecked Sendable {
                 released.store(oldGeneration, ordering: .releasing)
             }
         }
-    }
-
-    @inline(__always) private func nextDuck(at time: Int64) -> Double {
-        let target = time < duckPlan.at ? duckGain : (duckPlan.on ? Self.duckedGain : 1)
-        if duckGain < target { duckGain = min(target, duckGain + duckStep) }
-        else if duckGain > target { duckGain = max(target, duckGain - duckStep) }
-        return duckGain
     }
 }

@@ -19,10 +19,19 @@ public struct Turn: Sendable {
     public var outcome: Outcome
     /// The status line's answer: Claude's reply, or what a song command says instead ("No song called …").
     public var answer: String
+    /// The save, open or new song the sentence asked for, once it was carried out (nil when it failed).
+    public var songEvent: SongEvent?
     /// Shown once, the first time Claude is unavailable: "Claude unavailable (…). Using offline rules."
     public var notice: String?
     /// A take to record now. Nil when none was asked for, or when the sentence also opened or started a song.
     public var record: RecordRequest?
+}
+
+/// A song command that went through, with the name of the song that's now open.
+public enum SongEvent: Equatable, Sendable {
+    case saved(name: String)
+    case opened(name: String)
+    case started(name: String)
 }
 
 @MainActor
@@ -67,7 +76,7 @@ public final class Producer {
 
         guard session.generation == generation else {
             // Another song was opened while Claude was thinking: these edits were meant for the old one.
-            return Turn(said: text, interpretation: interpretation, outcome: .skipped, answer: "", notice: nil, record: nil)
+            return Turn(said: text, interpretation: interpretation, outcome: .skipped, answer: "", songEvent: nil, notice: nil, record: nil)
         }
         var notice: String?
         if let problem = interpretation.problem, !warnedOffline {
@@ -77,8 +86,11 @@ public final class Producer {
 
         let applied = session.apply(said: text, intent: interpretation.intent)
         var answer = interpretation.intent.reply
-        if let command = interpretation.intent.songCommand, let replacement = run(command) {
-            answer = replacement
+        var songEvent: SongEvent?
+        if let command = interpretation.intent.songCommand {
+            let result = run(command)
+            answer = result.answer ?? answer
+            songEvent = result.event
         }
         // Opening or starting a song replaces this one: a recording asked for in the same breath has no track left.
         let record = session.generation == generation ? applied.result.record : nil
@@ -87,28 +99,31 @@ public final class Producer {
             interpretation: interpretation,
             outcome: .applied(applied.result, before: applied.before),
             answer: answer,
+            songEvent: songEvent,
             notice: notice,
             record: record
         )
     }
 
-    /// Carries out "save this as …", "load …", "new song". Returns what to show instead of Claude's reply when
-    /// the command says something of its own, else nil.
-    private func run(_ command: SongCommand) -> String? {
+    /// Carries out "save this as …", "load …", "new song". `answer` is what to show instead of Claude's reply when
+    /// the command says something of its own.
+    private func run(_ command: SongCommand) -> (answer: String?, event: SongEvent?) {
         switch command.action {
         case .save:
-            if case .failed(let error) = document.save(command.name) { return error }
-            return nil
+            switch document.save(command.name) {
+            case .ok(let name): return (nil, .saved(name: name))
+            case .failed(let error): return (error, nil)
+            }
         case .load:
-            guard let name = command.name else { return "Which song?" }
-            guard let stored = library.find(named: name) else { return "No song called “\(name)”" }
+            guard let name = command.name else { return ("Which song?", nil) }
+            guard let stored = library.find(named: name) else { return ("No song called “\(name)”", nil) }
             switch document.open(stored.id) {
-            case .ok(let opened): return "“\(opened)”"
-            case .failed(let error): return error
+            case .ok(let opened): return ("“\(opened)”", .opened(name: opened))
+            case .failed(let error): return (error, nil)
             }
         case .new:
             document.startNew()
-            return "New song"
+            return ("New song", .started(name: document.name))
         }
     }
 }

@@ -1,0 +1,90 @@
+# Parity with the web app
+
+The native app against `src/main.ts`, its panels and `index.html`, as of 2026-12-22.
+
+**How each was checked:** *test* is an automated test. *Run* is the built app on this Mac with its sound silenced and
+the mic replaced by a recording or left closed, driven by key and mouse events it sent itself. Nobody has listened to
+it, talked to it or used it by hand yet.
+
+## Needs Kory
+
+| | What's needed | What to check |
+|---|---|---|
+| **Ears** | Headphones, a few minutes | Every instrument, effect and the mix against the web app; the dip while singing; that blocks and flashes land on the beat you hear |
+| **Voice** | Say Yes to the mic and speech prompts | Commands from the real mic, hands-free and with Space held; the meter; switching inputs; unplugging one |
+| **Singing** | The same | That a sung line lands on the beat (the delay allowed for is measured, not tuned), and that its words are caught |
+| **Client ID** | One from the Claude Console, and a profile with App Attest (see `README.md`) | Any sentence through Claude from the app; "Test the Claude connection"; how long an answer takes |
+
+## Starting
+
+| | State | Checked |
+|---|---|---|
+| Start screen, its examples and keys | done | run |
+| Picks up the last song, says so, plays it on Start | done | test, run |
+| "Start a new song instead" | done | test, run |
+| "Test the Claude connection" | done | run: it says why not; can only succeed with a client ID |
+| Typing a request before Start starts it | done | test, run |
+| The window opens when launched behind another app | done (web hybrid: no) | run |
+| Asks for the mic and speech permission | done | **untested**: Kory |
+
+## Making music
+
+| | State | Checked |
+|---|---|---|
+| Typed sentences change the song, one at a time, in order | done | test, run |
+| Spoken sentences do too; unfinished words show as the caption | done | test, run (recorded speech); **untested with a voice** |
+| Claude reads sentences, with the model and time in the stream | done | test with a fake Claude; **untested for real**: client ID |
+| Offline rules when Claude can't, said once | done | test, run |
+| A sentence meant for a song that was swapped out is skipped | done | test |
+| Every edit reaches the sound without stopping the loop | done | test; **untested by ear** |
+| Tempo changes ease in over 0.4 s | **different**: they land on the next step | |
+| Recorded instruments download once, a synth plays until then | done | test (LumoraAudio) |
+| "Save this as…", "load…", "new song", out loud | done | test |
+
+## Singing a line
+
+| | State | Checked |
+|---|---|---|
+| R, or asking for it: count-in, record, notes on the grid | done | test, run (a recorded tone); **untested with a voice** |
+| Live note display: note, length, frequency, level, tuning | done | test, run |
+| Music dips while singing | done | test (LumoraAudio); **untested by ear** |
+| Sung words become the take's lyrics | done | test; **untested with a voice** |
+| Escape, muting or switching songs drops the take | done | test for Escape; run for Escape |
+| Sung lines line up with the music heard | done | arithmetic tested; **untested for real** |
+
+## On screen
+
+| | State | Checked |
+|---|---|---|
+| The tunnel: a block for every note, rings and glow following the energy | done | test, run (120 fps at 1280 × 800) |
+| JSON stream: same fields, colours, highlight, newest 18, fading at the top | done | test, run |
+| Status pill, caption, answers that fade | done | test, run |
+| Track chips: instrument, effects, click to mute, flash on notes | done | test, run |
+| Tap button and T: average of the last 10, "· 3/10", logged | done | test, run |
+| Play and pause, mute | done | test, run |
+| Mic meter: live line, green for a voice, NO MIC, reason on hover | done | test, run |
+| Input menu: pick one, keep the old one if it won't open | done | shown in the run; picking **untested**: needs a real mic |
+| Songs panel: name, open, delete after asking, start new, drafts marked | done | test, run |
+| Text grows with the window; below 1200 points wide the controls take their own row | done | run at 900 × 600, 1280 × 800 and full screen |
+
+## Keys
+
+| | State | Checked |
+|---|---|---|
+| `/` or Enter types, Escape leaves the box | done | test, run (`/`) |
+| M hands-free or push-to-talk, hold Space | done | test, run |
+| Shift+M mute, P play, T tap, S songs, R sing, H hide, F full screen | done | test, run |
+| Escape drops a take, closes Songs, or leaves full screen | done | test, run |
+| Space let go while another app is in front stops listening | done (the web can miss it) | untested |
+
+## Keeping songs
+
+| | State | Checked |
+|---|---|---|
+| Saved as you go, and on quitting or leaving the app | done | test, run (relaunched, same song) |
+| Bringing over songs made in the web app | **missing**: LumoraCore can read them (`importWebSongs`), but the app has no way to ask for it yet | |
+
+## Left out on purpose
+
+- The page's console helper (`window.musicMaker`). `--report` does that job.
+- "Use Chrome for speech recognition": the Mac does its own.

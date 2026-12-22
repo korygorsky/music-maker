@@ -1,4 +1,4 @@
-# The Lumora Mac app: a SwiftUI window around the web app, with native speech.
+# The Lumora Mac app, and the web hybrid it replaces.
 # Generate the Xcode project with `xcodegen` (from this folder); the .xcodeproj is not checked in.
 name: Lumora
 options:
@@ -10,29 +10,75 @@ settings:
     SWIFT_VERSION: "6.0"
     DEVELOPMENT_TEAM: 2PWADVMHU3
     CODE_SIGN_STYLE: Manual
-    CODE_SIGN_IDENTITY: Apple Development
+    # build.sh passes the certificate's hash: Xcode 27 rejects this name here, asking for "Mac Development". A setting
+    # of its own, because overriding CODE_SIGN_IDENTITY would reach the packages' targets too, which have no team.
+    LUMORA_SIGNING_IDENTITY: Apple Development
+    CODE_SIGN_IDENTITY: $(LUMORA_SIGNING_IDENTITY)
     ENABLE_HARDENED_RUNTIME: YES
     ENABLE_USER_SCRIPT_SANDBOXING: NO
+packages:
+  LumoraCore: { path: Packages/LumoraCore }
+  LumoraIntent: { path: Packages/LumoraIntent }
+  LumoraAudio: { path: Packages/LumoraAudio }
+  LumoraInput: { path: Packages/LumoraInput }
+  LumoraVisuals: { path: Packages/LumoraVisuals }
+  LumoraStudio: { path: Packages/LumoraStudio }
 targets:
+  # The native app: a window over LumoraStudio.
   Lumora:
     type: application
     platform: macOS
     sources:
       - path: Lumora
+    dependencies:
+      - package: LumoraStudio
+      - package: LumoraCore
+      - package: LumoraIntent
+      - package: LumoraAudio
+      - package: LumoraInput
+      - package: LumoraVisuals
     info:
       path: Lumora/Info.plist
       properties:
         CFBundleDisplayName: Lumora
         LSApplicationCategoryType: public.app-category.music
+        LSMinimumSystemVersion: $(MACOSX_DEPLOYMENT_TARGET)
         NSMicrophoneUsageDescription: Lumora listens for what you ask it to play, and to the melodies you sing.
         NSSpeechRecognitionUsageDescription: Lumora turns what you say into music on this Mac; your voice isn't sent anywhere.
+        LumoraClaudeClientID: $(LUMORA_CLAUDE_CLIENT_ID)
     entitlements:
       path: Lumora/Lumora.entitlements
       properties:
         com.apple.security.device.audio-input: true
+        # Claude needs App Attest too, once there's a client ID. It has to come with a provisioning profile that
+        # allows it (see README.md); signing fails without one.
+        # com.apple.developer.devicecheck.appattest-environment: development
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: ca.gorsky.lumora
+        GENERATE_INFOPLIST_FILE: NO
+        # The app's client ID from the Claude Console (clid_…). It isn't a secret. Empty: offline rules only.
+        LUMORA_CLAUDE_CLIENT_ID: ""
+  # The web app in a window, with native speech: the spike the native app replaces. Kept until parity.
+  LumoraWeb:
+    type: application
+    platform: macOS
+    sources:
+      - path: LumoraWeb
+    info:
+      path: LumoraWeb/Info.plist
+      properties:
+        CFBundleDisplayName: Lumora Web
+        LSApplicationCategoryType: public.app-category.music
+        NSMicrophoneUsageDescription: Lumora listens for what you ask it to play, and to the melodies you sing.
+        NSSpeechRecognitionUsageDescription: Lumora turns what you say into music on this Mac; your voice isn't sent anywhere.
+    entitlements:
+      path: LumoraWeb/LumoraWeb.entitlements
+      properties:
+        com.apple.security.device.audio-input: true
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: ca.gorsky.lumora.web
         GENERATE_INFOPLIST_FILE: NO
     postBuildScripts:
       # The built web app (npm run build) goes into the bundle, for running without the dev server.

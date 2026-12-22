@@ -1,0 +1,67 @@
+// The app's life: builds the studio, opens the window, and saves the song before it could be lost.
+import AppKit
+import LumoraAudio
+import LumoraCore
+import LumoraInput
+import LumoraStudio
+import SwiftUI
+
+@MainActor
+final class AppDelegate: NSObject, NSApplicationDelegate {
+    private let options: LaunchOptions
+    private var studio: Studio?
+    private var window: NSWindow?
+    private var keyboard: Keyboard?
+    private var report: Report?
+
+    init(options: LaunchOptions) { self.options = options }
+
+    func applicationDidFinishLaunching(_ notification: Notification) {
+        do {
+            let studio = Studio(try parts())
+            let keyboard = Keyboard(studio: studio)
+            let report = options.report.map { Report(studio: studio, file: $0) }
+            let window = StageWindow.make(StageView(studio: studio, keyboard: keyboard, onStats: { report?.stats = $0 }))
+            (self.studio, self.keyboard, self.report, self.window) = (studio, keyboard, report, window)
+            keyboard.listen(in: window)
+            report?.start(window: window)
+            // In front even when another app was, and on screen even if macOS won't make this app the active one.
+            window.makeKeyAndOrderFront(nil)
+            window.orderFrontRegardless()
+            window.makeFirstResponder(nil) // or the text box takes the keys the shortcuts need
+            NSApp.activate()
+        } catch {
+            let alert = NSAlert(error: error)
+            alert.messageText = "Lumora can't start"
+            alert.runModal()
+            NSApp.terminate(nil)
+        }
+    }
+
+    private func parts() throws -> Studio.Parts {
+        let store = try options.dataFolder.map(JSONFileStore.init(directory:)) ?? .applicationSupport()
+        let microphone: MicDriver = switch options.mic {
+        case .system: SystemMicDriver()
+        case .none: NoMicDriver()
+        case .file(let file): try FileMicDriver(file: file)
+        }
+        return Studio.Parts(
+            store: store,
+            engine: try AudioEngine(silent: options.isSilent),
+            microphone: microphone,
+            recognizer: { mic in AnalyzerRecognizer { MicrophoneSpeechAudio(microphone: mic) } },
+            claude: claudeTransport(clientID: Bundle.main.object(forInfoDictionaryKey: "LumoraClaudeClientID") as? String ?? "")
+        )
+    }
+
+    func applicationDidResignActive(_ notification: Notification) {
+        studio?.saveNow()
+        studio?.holdToTalk(false) // Space may be let go while another app has the keyboard
+    }
+
+    func applicationWillTerminate(_ notification: Notification) { studio?.saveNow() }
+
+    func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { true }
+
+    func applicationSupportsSecureRestorableState(_ app: NSApplication) -> Bool { true }
+}
