@@ -45,8 +45,8 @@ renews. It needs two things set up once:
 2. **The app signed by that team.** The team in the signature is what Apple vouches for, so it has to be the one in
    the integration. On this Mac, App Attest works without the
    `com.apple.developer.devicecheck.appattest-environment` entitlement (checked 2026-12-22; it then attests as
-   production). Adding the entitlement needs a provisioning profile that allows it. So does saving the key and the
-   token: without a profile the keychain refuses them, and the app attests at every launch.
+   production). Saving the key and the token needs the `keychain-access-groups` entitlement, and so a provisioning
+   profile: without them the keychain refuses, and the app attests at every launch. `mac/project.yml` has both.
 
 App Attest works only in the signed app on real hardware: not in `swift test`, not in the simulator. So the
 offline tests use a fake transport, and the live tests use the developer's Console sign-in (below).

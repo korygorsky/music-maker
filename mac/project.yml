@@ -50,9 +50,13 @@ targets:
       path: Lumora/Lumora.entitlements
       properties:
         com.apple.security.device.audio-input: true
+        # Where App Attest's key and token are kept between launches. It needs the provisioning profile below:
+        # macOS won't start an app that has this without one.
+        keychain-access-groups: [$(AppIdentifierPrefix)ca.gorsky.lumora]
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: ca.gorsky.lumora
+        PROVISIONING_PROFILE_SPECIFIER: Lumora Mac Development
         GENERATE_INFOPLIST_FILE: NO
         # The app's client ID from the Claude Console. Its integration has to name this project's team and the bundle
         # ID above. It isn't a secret. Empty: offline rules only.

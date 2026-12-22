@@ -14,7 +14,6 @@ it, talked to it or used it by hand yet.
 | **Output** | Headphones to plug in and out | Changing the output device while the music plays: it should carry on, or say it can't; a take being sung is dropped, and it says so |
 | **Voice** | Say Yes to the mic and speech prompts | Commands from the real mic, hands-free and with Space held; whether the meter and the note display move smoothly (the mic may be delivering 100 ms at a time, as the output did when tapped); switching inputs; unplugging one |
 | **Singing** | The same | That a sung line lands on the beat (the delay allowed for is measured, not tuned), and that its words are caught |
-| **Provisioning profile** | A Mac one for `ca.gorsky.lumora`, from Apple's developer portal (see `README.md`) | That the app stops attesting at every launch |
 
 ## Starting
 
@@ -34,7 +33,7 @@ it, talked to it or used it by hand yet.
 |---|---|---|
 | Typed sentences change the song, one at a time, in order | done | test, run |
 | Spoken sentences do too; unfinished words show as the caption | done | test, run (recorded speech); **untested with a voice** |
-| Claude reads sentences, with the model and time in the stream | done | test, run (five typed sentences, 2.6 to 5.4 s each); attests at every launch, not once (see `README.md`) |
+| Claude reads sentences, with the model and time in the stream | done | test, run (five typed sentences, 2.6 to 5.4 s each); attests once, then uses its saved key |
 | Offline rules when Claude can't, said once | done | test, run |
 | A sentence meant for a song that was swapped out is skipped | done | test |
 | Every edit reaches the sound without stopping the loop | done | test; **untested by ear** |

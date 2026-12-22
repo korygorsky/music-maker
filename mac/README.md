@@ -36,12 +36,17 @@ time the stream says why. "Test the Claude connection" on the start screen tells
 2.6 to 5.4 s. The Console integration has to name the team that signs the app, `GV92JV3774`, and the bundle ID
 `ca.gorsky.lumora`: with another team, Apple attests the app and Claude's service then answers 401.
 
-**It attests again at every launch.** It should do that once per install, but it can't save its key: macOS refuses the
-keychain the package uses (-34018, "A required entitlement is not present"). So every launch asks Apple and Claude's
-service again, which takes a few seconds and may be rate limited. The fix is a Mac provisioning profile for
-`ca.gorsky.lumora`, with the entitlements signed in. The keychain entitlement alone won't do: without a profile macOS
-stops the app from starting. The App Attest entitlement needs the profile too (signing with it fails: `"Lumora"
-requires a provisioning profile`), though Apple attests the app without it.
+**It attests once** (checked 2026-12-22: the first launch did, the next two didn't). Its key and token are kept in the
+keychain, which needs the `keychain-access-groups` entitlement, and that needs the profile below: without one macOS
+won't start the app. App Attest's own entitlement isn't in the profile, and Apple attests the app without it.
+
+## Signing
+
+The app is signed with a provisioning profile named **Lumora Mac Development**, for `ca.gorsky.lumora` and team
+`GV92JV3774`. It isn't in the repo. It names one Mac and one certificate, and lasts until 2027-12-22. To build on
+another Mac, add that Mac and its certificate to the profile in Apple's developer portal (Certificates, Identifiers &
+Profiles), then download it and put it in `~/Library/Developer/Xcode/UserData/Provisioning Profiles`. The packages'
+tests and `LumoraWeb` don't need it.
 
 ## Checking it quietly
 
