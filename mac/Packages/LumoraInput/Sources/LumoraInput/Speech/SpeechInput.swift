@@ -14,8 +14,10 @@ public enum ListenState: String, Sendable {
 }
 
 /// Where finished sentences go: commands for the producer, or the words of a melody being sung.
-public enum Route: String, Sendable {
-    case command, lyrics
+public enum Route: Equatable, Sendable {
+    case command
+    /// The words of this take (the app numbers them).
+    case lyrics(take: Int)
 }
 
 /// Why a recognition session failed.
@@ -69,6 +71,7 @@ public struct SpeechCallbacks {
 @MainActor
 public final class SpeechInput {
     public private(set) var mode: ListenMode = .handsFree
+    /// Where the next phrase goes. One already begun goes where it was going when it began.
     public private(set) var route: Route = .command
     private let recognizer: Recognizer
     private let cb: SpeechCallbacks
@@ -80,7 +83,8 @@ public final class SpeechInput {
     private var holding = false
     private var muted = false // the person muted the mic: nothing is heard, commands or lyrics
     private var running = false
-    private var pendingInterim = ""
+    /// The phrase being heard: its words so far, and where it goes.
+    private var phrase: (text: String, route: Route)?
     private var interimTimer: ScheduledWork?
     private var restart: ScheduledWork?
     /// Counts sessions, so a late event from one that's been replaced is ignored.
@@ -112,7 +116,9 @@ public final class SpeechInput {
         reconcile()
     }
 
-    /// Lyrics capture needs the recognizer on even in push-to-talk mode.
+    /// Where phrases go from the next one on: one that began as sung words can't turn into a command by being
+    /// finished late, and a command can't turn into words. Lyrics capture needs the recognizer on even in
+    /// push-to-talk mode.
     public func setRoute(_ route: Route) {
         self.route = route
         reconcile()
@@ -135,14 +141,14 @@ public final class SpeechInput {
         holding = false
         reconcile()
         // If the recognizer never finalizes what it heard, use the last unfinished words.
-        interimTimer?.cancel()
+        stopWaitingForFinal()
         if !wanted { interimTimer = scheduler.schedule(after: Self.interimFlushDelay) { [weak self] in self?.flushInterim() } }
     }
 
     /// Should the recognizer be running right now? The one place that decides.
     private var wanted: Bool {
         guard !unsupported, enabled, !blocked, !muted else { return false }
-        return mode == .handsFree || route == .lyrics || holding
+        return mode == .handsFree || route != .command || holding
     }
 
     /// Starts or stops recognition to match `wanted`, and reports the state when nothing is running.
@@ -161,6 +167,9 @@ public final class SpeechInput {
 
     private func begin() {
         guard !unsupported, !running, session == nil else { return }
+        // Words the last session never finished: push-to-talk still wants them; otherwise they're gone.
+        if interimTimer != nil { flushInterim() }
+        phrase = nil
         sessionNumber += 1
         let number = sessionNumber
         let session = recognizer.makeSession { [weak self] event in
@@ -206,22 +215,28 @@ public final class SpeechInput {
     }
 
     private func heard(_ raw: String, isFinal: Bool) {
+        let route = phrase?.route ?? route
         let text = route == .command ? MusicVocabulary.commandText(raw) : raw.trimmingCharacters(in: .whitespacesAndNewlines)
         if isFinal {
-            pendingInterim = ""
-            interimTimer?.cancel()
+            phrase = nil
+            stopWaitingForFinal()
             if !text.isEmpty { cb.onFinal(text, route) }
-        } else {
-            pendingInterim = text
+        } else if phrase != nil || !text.isEmpty {
+            phrase = (text, route)
         }
-        cb.onInterim(pendingInterim)
+        cb.onInterim(phrase?.text ?? "")
     }
 
     private func flushInterim() {
-        guard !pendingInterim.isEmpty else { return }
-        let text = pendingInterim
-        pendingInterim = ""
+        stopWaitingForFinal()
+        guard let (text, route) = phrase else { return }
+        phrase = nil
         cb.onInterim("")
-        cb.onFinal(text, route)
+        if !text.isEmpty { cb.onFinal(text, route) }
+    }
+
+    private func stopWaitingForFinal() {
+        interimTimer?.cancel()
+        interimTimer = nil
     }
 }

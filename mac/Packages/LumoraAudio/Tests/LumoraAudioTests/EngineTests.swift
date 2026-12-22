@@ -1,3 +1,4 @@
+import LumoraCore
 import Testing
 @testable import LumoraAudio
 import LumoraAudioDemoSong
@@ -158,7 +159,7 @@ struct EngineMixTests {
         engine.play()
         _ = try engine.render(seconds: 0.5)
         tracks[0].instrument = .strings
-        tracks.append(TrackSettings(id: "d", role: .drums, instrument: .kit_909))
+        tracks.append(TrackSettings(id: "d", role: .drums, instrument: .kit909))
         engine.setTracks(tracks)
         let both = try engine.render(seconds: 2.2).channel(0)
         #expect(Measure.rms(both[..<96_000]) > 0.01)

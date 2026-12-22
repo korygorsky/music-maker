@@ -10,6 +10,7 @@ blooms.
 ## Using it
 
 ```swift
+import LumoraCore
 import LumoraVisuals
 
 let input = TunnelInput()
@@ -19,13 +20,12 @@ TunnelView(input: input).ignoresSafeArea()
 
 // From the audio engine's scheduler thread:
 input.setTempo(122)
-input.setEnergy(0.4) // 0–1, how loud the music is right now
+input.followEnergy { 0.4 } // 0–1, how loud the music is right now; asked once a frame
 input.play(TunnelNote(role: .chords, sound: .pitched([57, 60, 64]), velocity: 0.8, duration: 0.3, time: hostTime))
 input.play(TunnelNote(role: .drums, sound: .hit(.kick), velocity: 1, duration: 0.1, time: hostTime))
 ```
 
-The inputs are this package's own small types (`TunnelNote`, `TunnelRole`, `TunnelHit`), mirroring `src/song/schema.ts` and
-`src/song/patterns.ts`. Once LumoraCore and LumoraAudio land, the app maps their played-note feed onto these.
+A `TunnelNote` has LumoraCore's `Role` and `DrumHit`. The app makes one from each note the audio engine plays.
 
 `time` is host-clock seconds (`CACurrentMediaTime()`; `AVAudioTime.seconds(forHostTime:)` converts an audio
 timestamp). The engine can post notes early, as it schedules about 100 ms ahead: the tunnel holds each one until
@@ -140,6 +140,5 @@ scene's render size, the bloom kernels, and the strides of the structs the GPU r
 ## Left for later
 
 - Wire into `mac/project.yml` and the app at the end of the layer, as the plan says.
-- Map LumoraAudio's played-note feed and an energy meter onto `TunnelInput` once they exist.
 - The demo's clip writer uses `AVAssetWriterInputPixelBufferAdaptor`, deprecated in macOS 27 in favour of
   `AVAssetWriter.inputPixelBufferReceiver(for:pixelBufferAttributes:)` (six warnings, demo only).

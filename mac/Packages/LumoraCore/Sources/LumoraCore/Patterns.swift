@@ -6,7 +6,7 @@ import Foundation
 
 public let stepsPerBar = 16
 
-public enum DrumHit: String, Codable, CaseIterable, Sendable {
+public enum DrumHit: String, Codable, CaseIterable, Sendable, BitwiseCopyable {
     case kick, snare, clap, chh, ohh
     case tomLow = "tom_low"
     case tomMid = "tom_mid"
@@ -20,12 +20,26 @@ public struct NoteEvent: Equatable, Sendable {
     public var velocity: Double // 0-1
     public var offset: Double // in 16th steps, for swing and humanize (may be negative)
     public var index: Int? // position of the note in a recorded take
+
+    public init(midis: [Int], len: Double, velocity: Double, offset: Double = 0, index: Int? = nil) {
+        self.midis = midis
+        self.len = len
+        self.velocity = velocity
+        self.offset = offset
+        self.index = index
+    }
 }
 
 public struct HitEvent: Equatable, Sendable {
     public var hit: DrumHit
     public var velocity: Double
     public var offset: Double
+
+    public init(hit: DrumHit, velocity: Double, offset: Double = 0) {
+        self.hit = hit
+        self.velocity = velocity
+        self.offset = offset
+    }
 }
 
 /// What a track plays on one step: a note (or chord) or a drum hit. Encodes as the web app's

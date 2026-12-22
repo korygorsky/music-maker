@@ -9,7 +9,7 @@ public final class TunnelInput: Sendable {
     private struct State {
         var pending: [TunnelNote] = []
         var bpm: Double = 120
-        var energy: Float = 0
+        var energy: @Sendable () -> Float = { 0 }
     }
 
     /// What one frame takes in.
@@ -42,20 +42,19 @@ public final class TunnelInput: Sendable {
     }
 
     /// 0–1: how loud the music is right now (the web app averaged the master FFT). The tunnel eases toward it.
-    public func setEnergy(_ energy: Float) {
-        let energy = min(max(energy, 0), 1)
-        state.withLock { $0.energy = energy }
+    public func setEnergy(_ energy: Float) { followEnergy { energy } }
+
+    /// Asks `source` how loud the music is, 0–1, once for every frame drawn, on the thread that draws.
+    public func followEnergy(_ source: @escaping @Sendable () -> Float) {
+        state.withLock { $0.energy = source }
     }
 
     /// Everything due by `frameTime` (host seconds), minus notes too late to draw.
     func take(dueBy frameTime: Double) -> Frame {
-        state.withLock { state in
-            Frame(
-                notes: NoteRelease.takeDue(from: &state.pending, by: frameTime),
-                bpm: state.bpm,
-                energy: state.energy
-            )
+        let (notes, bpm, energy) = state.withLock { state in
+            (NoteRelease.takeDue(from: &state.pending, by: frameTime), state.bpm, state.energy)
         }
+        return Frame(notes: notes, bpm: bpm, energy: min(max(energy(), 0), 1))
     }
 }
 

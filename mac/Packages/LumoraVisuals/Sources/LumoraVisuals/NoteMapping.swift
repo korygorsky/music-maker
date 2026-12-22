@@ -1,3 +1,4 @@
+import LumoraCore
 import simd
 
 /// A block on the lane: launched by a note, then moved and shrunk by the simulation.
@@ -22,7 +23,7 @@ enum NoteEffect: Equatable {
 
 enum NoteMapping {
     /// `ROLE_COLORS` in `src/visuals/tunnel.ts`, as sRGB hex.
-    static func hex(for role: TunnelRole) -> UInt32 {
+    static func hex(for role: Role) -> UInt32 {
         switch role {
         case .chords: 0xA8FFE0
         case .keys: 0xFFF3A8

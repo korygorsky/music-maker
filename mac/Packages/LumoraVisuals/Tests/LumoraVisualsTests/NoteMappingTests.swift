@@ -1,10 +1,11 @@
 import Foundation
+import LumoraCore
 import Testing
 @testable import LumoraVisuals
 
 /// Played notes to what they launch in the tunnel, against the numbers in `src/visuals/tunnel.ts`.
 struct NoteMappingTests {
-    private func note(_ role: TunnelRole, _ sound: TunnelNote.Sound, velocity: Float = 1, duration: Double = 0.25) -> TunnelNote {
+    private func note(_ role: Role, _ sound: TunnelNote.Sound, velocity: Float = 1, duration: Double = 0.25) -> TunnelNote {
         TunnelNote(role: role, sound: sound, velocity: velocity, duration: duration, time: 0)
     }
 
@@ -30,8 +31,8 @@ struct NoteMappingTests {
         #expect(NoteMapping.effect(of: note(.perc, .hit(.perc), velocity: 0.85), bpm: 120) == .none)
     }
 
-    @Test(arguments: [TunnelHit.chh, .ohh, .tomLow, .tomMid, .tomHigh])
-    func hatsAndTomsLeaveTheTunnelAlone(hit: TunnelHit) {
+    @Test(arguments: [DrumHit.chh, .ohh, .tomLow, .tomMid, .tomHigh])
+    func hatsAndTomsLeaveTheTunnelAlone(hit: DrumHit) {
         #expect(NoteMapping.effect(of: note(.drums, .hit(hit)), bpm: 120) == .none)
     }
 
@@ -41,8 +42,8 @@ struct NoteMappingTests {
         #expect(spawned.map(\.position.x) == expected)
     }
 
-    @Test(arguments: [TunnelRole.bass, .arp, .lead, .vocal])
-    func otherPartsShowOneNote(role: TunnelRole) {
+    @Test(arguments: [Role.bass, .arp, .lead, .vocal])
+    func otherPartsShowOneNote(role: Role) {
         #expect(blocks(NoteMapping.effect(of: note(role, .pitched([40, 52, 64])), bpm: 120)).count == 1)
     }
 
@@ -99,18 +100,18 @@ struct NoteMappingTests {
     }
 
     @Test func everyRoleHasItsWebColor() {
-        let expected: [TunnelRole: UInt32] = [
+        let expected: [Role: UInt32] = [
             .chords: 0xA8FFE0, .keys: 0xFFF3A8, .pad: 0xD6C8FF, .bass: 0x7FE8FF, .arp: 0xC9D4FF,
             .lead: 0xFFB36B, .vocal: 0xFFD2F0, .drums: 0xFFFFFF, .perc: 0xFFF0C0,
         ]
-        for role in TunnelRole.allCases { #expect(NoteMapping.hex(for: role) == expected[role]) }
+        for role in Role.allCases { #expect(NoteMapping.hex(for: role) == expected[role]) }
     }
 
     @Test func familiesMatchTheSchema() {
-        #expect([TunnelRole.chords, .keys, .pad].allSatisfy { $0.family == .harmony })
-        #expect([TunnelRole.lead, .vocal].allSatisfy { $0.family == .melody })
-        #expect(TunnelRole.arp.family == .arp && TunnelRole.bass.family == .bass)
-        #expect(TunnelRole.drums.family == .drums && TunnelRole.perc.family == .perc)
+        #expect([Role.chords, .keys, .pad].allSatisfy { $0.family == .harmony })
+        #expect([Role.lead, .vocal].allSatisfy { $0.family == .melody })
+        #expect(Role.arp.family == .arp && Role.bass.family == .bass)
+        #expect(Role.drums.family == .drums && Role.perc.family == .perc)
     }
 }
 

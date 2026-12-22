@@ -21,7 +21,8 @@ Swift packages under `mac/Packages/`, each with its own tests. The app target on
 | `LumoraAudio` | `audio/` (Tone.js engine, synths, smplr samples, formant vocal, effects) | Core's event types |
 | `LumoraInput` | `input/microphone.ts`, `pitch.ts` (YIN, on vDSP), `recorder.ts`, `speech.ts` (the native bridge already works) | Core |
 | `LumoraVisuals` | `visuals/tunnel.ts` (Three.js + bloom) as Metal | a played-note feed |
-| app (`mac/Lumora`) | `main.ts`, `ui/*`, `style.css`: SwiftUI | all of the above |
+| `LumoraStudio` | `main.ts` and what `ui/*` shows: the wiring and the panels' contents, without a window | all of the above |
+| app (`mac/Lumora`) | `ui/*`, `style.css`, `index.html`: the window and SwiftUI views | Studio |
 
 ## Layers, in order
 
@@ -63,7 +64,7 @@ Swift packages under `mac/Packages/`, each with its own tests. The app target on
 ### 6. UI and switch-over (last)
 - SwiftUI: stream panel, note HUD, track chips, status line, mic meter, songs panel, tap button, keyboard shortcuts.
 - Fix the spike's launch bug: the window must always open, even when launched behind another app.
-- Parity checklist against the web app, then remove the WKWebView, tag the last web version and freeze it.
+- Parity checklist against the web app (`PARITY.md`), then remove the WKWebView, tag the last web version and freeze it.
 
 ## Running in parallel
 

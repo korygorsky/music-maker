@@ -1,5 +1,6 @@
 // The native sampler, and the instrument that plays recordings once they're loaded and its synth patch
 // until then (samples.ts's SampledVoice): a part is never silent, even offline.
+import LumoraCore
 import Foundation
 import Synchronization
 

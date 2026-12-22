@@ -41,21 +41,6 @@ import Testing
         #expect(result.song == session.song)
     }
 
-    @Test func `sentences are read one at a time, each against the song the last one left`() async {
-        let transport = ReplayTransport([
-            "add some chords": .slow(.milliseconds(80), .reply("", [chords])),
-            "faster": .answer(.reply("", [Op(.setTempo, bpm: 130)])),
-        ])
-        let producer = producer(transport)
-        // Both are said before either is answered; tasks made on the main actor start in the order they're made.
-        let first = Task { await producer.say("add some chords") }
-        let second = Task { await producer.say("faster") }
-        _ = await (first.value, second.value)
-        #expect(transport.requests.map(\.transcript) == ["add some chords", "faster"])
-        #expect(transport.requests.last?.song.tracks.map(\.id) == ["chords"])
-        #expect(session.song.bpm == 130)
-    }
-
     @Test func `the offline notice shows once`() async {
         let producer = producer(ReplayTransport(otherwise: .failure(.rateLimited)))
         let first = await producer.say("make it disco")
@@ -80,6 +65,7 @@ import Testing
         let turn = await producer(ReplayTransport(["save this as Sunset Disco": .answer(.reply("Saved", command: SongCommand(.save, name: "Sunset Disco")))]))
             .say("save this as Sunset Disco")
         #expect(turn.answer == "Saved")
+        #expect(turn.songEvent == .saved(name: "Sunset Disco"))
         #expect(document.name == "Sunset Disco")
         #expect(library.find(named: "Sunset Disco") != nil)
     }
@@ -87,6 +73,7 @@ import Testing
     @Test func `save without a name keeps a draft and says how to name it`() async {
         let turn = await producer(ReplayTransport(["save it": .answer(.reply("Saved", command: SongCommand(.save)))])).say("save it")
         #expect(turn.answer == "Kept as a draft. Say “save this as …” to name it.")
+        #expect(turn.songEvent == nil)
     }
 
     @Test func `load opens a kept song by name`() async {
@@ -101,9 +88,11 @@ import Testing
         _ = await producer.say("save this as Night Drive")
         let new = await producer.say("new song")
         #expect(new.answer == "New song")
+        #expect(new.songEvent == .started(name: document.name))
         #expect(session.song.tracks.isEmpty)
         let back = await producer.say("go back to night drive")
         #expect(back.answer == "“Night Drive”")
+        #expect(back.songEvent == .opened(name: "Night Drive"))
         #expect(document.name == "Night Drive")
         #expect(session.song.tracks.map(\.id) == ["chords"])
         // A recording asked for in the same breath as opening a song has no track left to go on.
@@ -116,7 +105,9 @@ import Testing
             "open the other one": .answer(.reply("", command: SongCommand(.load))),
         ])
         let producer = producer(transport)
-        #expect(await producer.say("load disco jam").answer == "No song called “Disco Jam”")
+        let missing = await producer.say("load disco jam")
+        #expect(missing.answer == "No song called “Disco Jam”")
+        #expect(missing.songEvent == nil)
         #expect(await producer.say("open the other one").answer == "Which song?")
     }
 

@@ -8,10 +8,13 @@ let package = Package(
         .library(name: "LumoraVisuals", targets: ["LumoraVisuals"]),
         .executable(name: "TunnelDemo", targets: ["TunnelDemo"]),
     ],
+    dependencies: [
+        .package(path: "../LumoraCore"),
+    ],
     targets: [
-        .target(name: "LumoraVisuals"),
-        .executableTarget(name: "TunnelDemo", dependencies: ["LumoraVisuals"]),
-        .testTarget(name: "LumoraVisualsTests", dependencies: ["LumoraVisuals"]),
+        .target(name: "LumoraVisuals", dependencies: ["LumoraCore"]),
+        .executableTarget(name: "TunnelDemo", dependencies: ["LumoraVisuals", "LumoraCore"]),
+        .testTarget(name: "LumoraVisualsTests", dependencies: ["LumoraVisuals", "LumoraCore"]),
     ],
     swiftLanguageModes: [.v6]
 )

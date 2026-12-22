@@ -68,6 +68,7 @@ private struct Setup {
 private final class FullStore: KeyValueStore {
     func value(forKey key: String) throws -> String? { nil }
     func setValue(_ value: String, forKey key: String) throws { throw StorageError.full }
+    func setAside(_ key: String) throws -> String { throw StorageError.full }
 }
 
 @Suite("Song document")

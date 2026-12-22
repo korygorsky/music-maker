@@ -1,3 +1,4 @@
+import LumoraCore
 import Foundation
 import Synchronization
 import Testing
@@ -108,8 +109,8 @@ struct SampleMapTests {
         for instrument in sampled where instrument.playsHits {
             #expect(sampledPart(instrument)?.drums != nil, "\(instrument)")
         }
-        #expect(sampledPart(.kit_909)?.drums?(.tom_low)?.detune == -500)
-        #expect(sampledPart(.kit_909)?.drums?(.perc) == nil)
+        #expect(sampledPart(.kit909)?.drums?(.tomLow)?.detune == -500)
+        #expect(sampledPart(.kit909)?.drums?(.perc) == nil)
         #expect(sampledPart(.conga)?.drums?(.perc)?.accentDetune == 500)
     }
 

@@ -35,8 +35,11 @@ final class FakeSession: RecognitionSession {
         send(.started)
     }
 
+    /// Keeps the session going after `stop()`, as the real recognizer does until it has finished the last words.
+    var holdsEnd = false
+
     /// Ends at once, as the web test's fake did.
-    func stop() { end() }
+    func stop() { if !holdsEnd { end() } }
 
     func end() {
         owner?.live.removeAll { $0 === self }
@@ -101,7 +104,7 @@ struct SpeechInputTests {
         let speech = make()
         speech.setMode(.pushToTalk)
         speech.setMode(.handsFree)
-        speech.setRoute(.lyrics)
+        speech.setRoute(.lyrics(take: 1))
         #expect(recognizer.started == 0)
         speech.enable()
         #expect(recognizer.started == 1)
@@ -116,7 +119,7 @@ struct SpeechInputTests {
         #expect(recognizer.live.count == 1)
         speech.holdEnd()
         #expect(recognizer.live.isEmpty)
-        speech.setRoute(.lyrics)
+        speech.setRoute(.lyrics(take: 1))
         #expect(recognizer.live.count == 1)
         speech.setRoute(.command)
         #expect(recognizer.live.isEmpty)
@@ -136,7 +139,7 @@ struct SpeechInputTests {
         speech.setMuted(true)
         #expect(recognizer.live.isEmpty)
         #expect(log.states.last == .muted)
-        speech.setRoute(.lyrics) // not even a take's words
+        speech.setRoute(.lyrics(take: 1)) // not even a take's words
         speech.holdStart()
         #expect(recognizer.live.isEmpty)
         speech.setMuted(false)
@@ -152,11 +155,68 @@ struct SpeechInputTests {
         session.send(.result(text: "bring in a", isFinal: false))
         #expect(log.interims.last == "bring in a")
         session.send(.result(text: "Bring in a baseline.", isFinal: true))
-        speech.setRoute(.lyrics)
+        speech.setRoute(.lyrics(take: 1))
         session.send(.result(text: "all along the baseline", isFinal: true))
         #expect(log.finals.map(\.0) == ["Bring in a bassline.", "all along the baseline"]) // lyrics are left as sung
-        #expect(log.finals.map(\.1) == [.command, .lyrics])
+        #expect(log.finals.map(\.1) == [.command, .lyrics(take: 1)])
         #expect(log.interims.last == "")
+    }
+
+    @Test func aPhraseGoesWhereItWasGoingWhenItBegan() {
+        let speech = make()
+        speech.enable()
+        let session = recognizer.live[0]
+        speech.setRoute(.lyrics(take: 1))
+        session.send(.result(text: "bring in a", isFinal: false))
+        speech.setRoute(.command) // the take was dropped mid-phrase
+        session.send(.result(text: "bring in a base line", isFinal: true))
+        session.send(.result(text: "make it", isFinal: false)) // a new phrase
+        speech.setRoute(.lyrics(take: 2))
+        session.send(.result(text: "make it louder", isFinal: true))
+        session.send(.result(text: "shine on", isFinal: true))
+        #expect(log.finals.map(\.0) == ["bring in a base line", "make it louder", "shine on"])
+        #expect(log.finals.map(\.1) == [.lyrics(take: 1), .command, .lyrics(take: 2)])
+    }
+
+    @Test func mutingMidPhraseDoesntTurnSungWordsIntoACommand() {
+        let speech = make()
+        speech.enable()
+        speech.setRoute(.lyrics(take: 1))
+        let session = recognizer.live[0]
+        session.holdsEnd = true // the real recognizer finishes the phrase before it ends
+        session.send(.result(text: "bring in a", isFinal: false))
+        speech.setMuted(true)
+        speech.setRoute(.command) // a muted take is dropped
+        session.send(.result(text: "bring in a bass line", isFinal: true))
+        session.end()
+        #expect(log.finals.map(\.1) == [.lyrics(take: 1)])
+        #expect(log.states.last == .muted)
+    }
+
+    @Test func aPhraseLeftUnfinishedDoesntDecideWhereTheNextSessionsWordsGo() {
+        let speech = make()
+        speech.enable()
+        speech.setRoute(.lyrics(take: 1))
+        recognizer.live[0].send(.result(text: "shine", isFinal: false))
+        recognizer.live[0].end()
+        speech.setRoute(.command)
+        scheduler.advance(to: 0.2)
+        recognizer.live[0].send(.result(text: "louder", isFinal: true))
+        #expect(log.finals.map(\.1) == [.command])
+    }
+
+    @Test func holdingAgainAtOnceKeepsTheWordsBefore() {
+        let speech = make()
+        speech.setMode(.pushToTalk)
+        speech.enable()
+        speech.holdStart()
+        recognizer.live[0].send(.result(text: "make it louder", isFinal: false))
+        speech.holdEnd()
+        speech.holdStart() // before the words were given up on
+        #expect(log.finals.map(\.0) == ["make it louder"])
+        recognizer.live[0].send(.result(text: "and", isFinal: false))
+        scheduler.advance(to: 2)
+        #expect(log.finals.count == 1)
     }
 
     @Test func pushToTalkUsesTheLastWordsIfNoFinalComes() {
