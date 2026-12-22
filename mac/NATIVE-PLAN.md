@@ -37,7 +37,8 @@ Swift packages under `mac/Packages/`, each with its own tests. The app target on
 
 ### 2. Intent (after Core)
 - The same system prompt and op schema as `server/intent.ts`, sent through the Foundation Models package with
-  App Attest. Offline rules first, Claude when they don't settle it (as today).
+  App Attest. Claude first, offline rules only when the call fails (as today in `client.ts`). The Intent
+  spike confirmed it: the rules claimed 9 of 10 test sentences but agreed with Claude on only 3.
 - Measure command → music-change time here; this is the delay people feel most.
 
 ### 3. Audio (can start alongside Core, against its own small event types)
