@@ -103,8 +103,14 @@ pass either way). With nvm, `nvm use 22` first. `npm run typecheck` covers `scri
   takes are values. As in the web app, words that come after another song was loaded are dropped, and so are
   second words for the same take.
 - **Mac wording.** A full disk reads "The disk is full" (web: "Browser storage is full"), any other write
-  failure "Can't save songs on this Mac" (web: "Can't save in this browser"), and the storage warning ends
-  "songs won't be kept after Lumora quits" (web: "after a reload").
+  failure "Can't save songs on this Mac" (web: "Can't save in this browser").
+- **A failed save isn't forgotten.** The web app counts a song as saved before it knows, so a save that fails is only
+  made up for by the next edit. Here the song still needs saving: it's tried again every 10 seconds and by every later
+  flush (quitting, leaving the app). Until it's saved it stays open, and opening or starting another song says why it
+  won't. The warning comes again if saving works and then fails once more.
+- **Saving a song leaves the others alone.** Their JSON is written back as it was, fields this version doesn't know
+  included; the web app writes back only what it read. The song being saved does lose such fields. The list is read
+  into memory once and again only when what's stored has changed, so a large library doesn't slow every save.
 - **`importWebSongs`** is new: it adds the web app's songs, keeping the Mac's own copy when an id is in both.
 - **Half an emoji.** A song name is cut to 60 UTF-16 units. When the cut falls inside an emoji, JavaScript keeps
   the lone half, but a Swift `String` can't hold one, so it becomes U+FFFD. The goldens can't see this

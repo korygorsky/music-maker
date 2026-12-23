@@ -295,9 +295,9 @@ public final class Studio {
 
     private func open(_ id: String) -> SongOutcome { switched(producer.songs.open(id: id)) }
 
-    public func startNewSong() { switched(producer.songs.startNew()) }
-
     @discardableResult
+    public func startNewSong() -> SongOutcome { switched(producer.songs.startNew()) }
+
     private func switched(_ outcome: SongOutcome) -> SongOutcome {
         if outcome.event != nil { resumeText = nil }
         if let answer = outcome.answer { status.answer(answer) }

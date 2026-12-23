@@ -103,6 +103,29 @@ struct LibraryTests {
         #expect(store.data[SongLibrary.songsKey]?.contains(newer) == true)
     }
 
+    @Test func leavesTheOtherSongsAsTheyWereWhenOneIsSaved() throws {
+        let store = MemoryStore()
+        _ = SongLibrary(store: store).put(entry("a", "Older", 1))
+        let newer = String(try #require(store.data[SongLibrary.songsKey]).dropFirst().dropLast(2)) + #","mood":"late"}"#
+        store.data[SongLibrary.songsKey] = "[\(newer)]"
+        let library = SongLibrary(store: store)
+        #expect(library.list().map(\.name) == ["Older"]) // a field this version doesn't know is no reason not to read it
+        #expect(library.put(entry("b", "Newer", 2)) == .ok)
+        #expect(library.put(entry("b", "Newer", 3)) == .ok)
+        let text = try #require(store.data[SongLibrary.songsKey])
+        #expect(text.contains(newer))
+    }
+
+    @Test func seesWhatAnotherLumoraKeptInTheSameFolder() {
+        let store = MemoryStore()
+        let (one, other) = (SongLibrary(store: store), SongLibrary(store: store))
+        _ = one.put(entry("a", "A", 1))
+        _ = other.put(entry("b", "B", 2))
+        _ = one.put(entry("c", "C", 3))
+        #expect(one.list().map(\.id) == ["c", "b", "a"])
+        #expect(one.list() == other.list() && other.list() == SongLibrary(store: store).list())
+    }
+
     @Test(arguments: ["", "[{\"id\":\"a\",\"na", "{}"])
     func neverWritesOverAListItCantRead(stored: String) {
         let store = MemoryStore([SongLibrary.songsKey: stored])

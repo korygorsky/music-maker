@@ -41,12 +41,14 @@ public enum NameResult: Equatable, Sendable {
 @MainActor
 public final class SongDocument {
     public static let autosaveDelay: Duration = .milliseconds(400)
+    /// How long after a save failed to try again, if nothing else saves first.
+    public static let retryDelay: Duration = .seconds(10)
 
     /// What the document tells the app.
     public struct Events {
         /// Another song (or a new one) is now open.
         public var onSwitch: @MainActor (SongDocument) -> Void
-        /// Saving failed; said once, since it will keep failing.
+        /// Saving failed; said once, until a save works again.
         public var onStorageProblem: @MainActor (String) -> Void
 
         public init(onSwitch: @escaping @MainActor (SongDocument) -> Void, onStorageProblem: @escaping @MainActor (String) -> Void) {
@@ -66,7 +68,7 @@ public final class SongDocument {
     private let now: () -> Date
     private var pending: ScheduledWork?
     private var dirty = false // edited since it was last kept
-    private var warned = false
+    private var warned = false // saving fails, and that's been said
 
     public init(library: SongLibrary, session: Session, events: Events, scheduler: Scheduler = MainActorScheduler(), now: @escaping () -> Date = Date.init) {
         self.library = library
@@ -80,7 +82,7 @@ public final class SongDocument {
         session.subscribe { [weak self] change in
             guard let self, change == .edit else { return }
             dirty = true
-            scheduleSave()
+            scheduleSave(after: Self.autosaveDelay)
         }
     }
 
@@ -93,58 +95,82 @@ public final class SongDocument {
     }
 
     /// Saves now, if anything changed (also what the autosave does). An empty song that was never kept isn't
-    /// worth a draft.
-    public func flush() {
+    /// worth a draft. A song that couldn't be saved still needs saving: it's tried again shortly, and by every
+    /// later flush.
+    @discardableResult
+    public func flush() -> SaveResult {
         pending?.cancel()
         pending = nil
-        guard dirty else { return }
-        dirty = false
+        guard dirty else { return .ok }
+        let result = keep()
+        dirty = !result.succeeded
+        if case .failed(let error) = result {
+            warn("\(error): “\(name)” isn't saved yet. Lumora keeps trying.")
+            scheduleSave(after: Self.retryDelay)
+        } else {
+            warned = false
+        }
+        return result
+    }
+
+    private func keep() -> SaveResult {
         let song = session.song
         let takes = session.takes
-        if song.tracks.isEmpty, takes.isEmpty, library.get(openId) == nil { return }
+        if song.tracks.isEmpty, takes.isEmpty, library.get(openId) == nil { return .ok }
         let savedAt = (now().timeIntervalSince1970 * 1000).rounded(.down)
-        report(library.put(StoredSong(id: openId, name: name, draft: draft, savedAt: savedAt, song: song, takes: takes)))
-        report(library.setOpen(openId))
+        let kept = library.put(StoredSong(id: openId, name: name, draft: draft, savedAt: savedAt, song: song, takes: takes))
+        return kept.succeeded ? library.setOpen(openId) : kept
     }
 
     /// Saves the open song, under a new name if one is given (a draft becomes a named song). A name another
-    /// song already has is refused rather than replacing that song.
+    /// song already has is refused rather than replacing that song. If saving fails, the song has its new name all
+    /// the same, and is kept under it once saving works.
     @discardableResult
     public func save(_ raw: String?) -> NameResult {
         guard let raw else {
             if draft { return .failed("Kept as a draft. Say “save this as …” to name it.") }
-            flush()
-            return .ok(name: name)
+            return saved()
         }
         guard let tidy = songName(raw) else { return .failed("Give the song a name") }
         if let taken = library.find(named: tidy), taken.id != openId { return .failed("There's already a song called “\(taken.name)”") }
         name = tidy
         draft = false
         dirty = true // a new name is a change
-        flush()
-        return .ok(name: tidy)
+        return saved()
     }
 
-    /// Opens a kept song by id, as it is stored now. The one that was open stays kept as it was.
+    private func saved() -> NameResult {
+        switch flush() {
+        case .ok: .ok(name: name)
+        case .failed(let error): .failed("\(error): “\(name)” isn't saved yet")
+        }
+    }
+
+    /// Opens a kept song by id, as it is stored now. The one that was open stays kept as it was; if it can't be
+    /// saved, it stays open, or its last changes would be lost.
     @discardableResult
     public func open(_ id: String) -> NameResult {
         if id == openId { return .ok(name: name) }
-        flush()
+        if case .failed(let error) = flush() { return staysOpen(error) }
         guard let stored = library.get(id) else { return .failed("That song isn't kept any more") }
         show(stored)
         return .ok(name: stored.name)
     }
 
-    /// Starts an empty song. The one that was open stays kept, and the next launch opens the new one.
-    public func startNew() {
-        flush()
+    /// Starts an empty song. The one that was open stays kept, and the next launch opens the new one. As with
+    /// opening another song, one that can't be saved stays open.
+    @discardableResult
+    public func startNew() -> NameResult {
+        if case .failed(let error) = flush() { return staysOpen(error) }
         openId = newSongId()
         name = draftName(at: now())
         draft = true
         session.load(.empty(), takes: [])
-        report(library.setOpen(openId))
-        events.onSwitch(self)
+        switched()
+        return .ok(name: name)
     }
+
+    private func staysOpen(_ error: String) -> NameResult { .failed("\(error), so “\(name)” stays open until it's saved") }
 
     /// Deletes a kept song; not the open one, which would just be saved again.
     public func delete(_ id: String) -> SaveResult {
@@ -152,9 +178,9 @@ public final class SongDocument {
         return library.delete(id)
     }
 
-    private func scheduleSave() {
+    private func scheduleSave(after delay: Duration) {
         pending?.cancel()
-        pending = scheduler.schedule(after: Self.autosaveDelay) { [weak self] in self?.flush() }
+        pending = scheduler.schedule(after: delay) { [weak self] in self?.flush() }
     }
 
     private func show(_ stored: StoredSong) {
@@ -162,13 +188,17 @@ public final class SongDocument {
         name = stored.name
         draft = stored.draft
         session.load(stored.song, takes: stored.takes)
-        report(library.setOpen(openId))
+        switched()
+    }
+
+    private func switched() {
+        if case .failed(let error) = library.setOpen(openId) { warn("\(error): the next launch may open another song.") }
         events.onSwitch(self)
     }
 
-    private func report(_ result: SaveResult) {
-        guard case .failed(let error) = result, !warned else { return }
+    private func warn(_ problem: String) {
+        guard !warned else { return }
         warned = true
-        events.onStorageProblem("\(error): songs won't be kept after Lumora quits.")
+        events.onStorageProblem(problem)
     }
 }

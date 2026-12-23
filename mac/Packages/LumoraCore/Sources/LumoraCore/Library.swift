@@ -132,31 +132,46 @@ public enum SaveResult: Equatable, Sendable {
     public var succeeded: Bool { self == .ok }
 }
 
-/// The list of songs as it's stored: the songs, and the entries that aren't songs this version can read (one from
-/// a newer Lumora, say), which are written back as they were.
+/// The list of songs as it's stored: the songs, newest first, and the entries that aren't songs this version can
+/// read (one from a newer Lumora, say). Every entry is kept with its JSON, which is written back as it was unless
+/// that song changes: so saving one song costs no more than that song, and leaves the rest alone, down to fields
+/// this version doesn't know.
 private struct Shelf {
-    var songs: [StoredSong] = []
-    var unreadable: [JSONValue] = []
+    struct Entry {
+        let song: StoredSong
+        let json: String
 
-    init(songs: [StoredSong] = [], unreadable: [JSONValue] = []) {
-        self.songs = songs
-        self.unreadable = unreadable
+        init(_ song: StoredSong) throws {
+            self.song = song
+            json = String(decoding: try JSONEncoder().encode(song), as: UTF8.self)
+        }
+
+        init(_ song: StoredSong, json: String) {
+            self.song = song
+            self.json = json
+        }
     }
+
+    private(set) var songs: [Entry] = []
+    private(set) var unreadable: [String] = []
+
+    init() {}
 
     /// Throws when the text isn't a list.
     init(reading text: String) throws {
         guard case .array(let entries) = try JSONValue(parsing: Data(text.utf8)) else { throw StorageError.damaged }
         let decoder = JSONDecoder()
+        var read: [Entry] = []
         for entry in entries {
-            if let song = try? decoder.decode(StoredSong.self, from: entry.data) { songs.append(song) } else { unreadable.append(entry) }
+            let json = entry.text
+            if let song = try? decoder.decode(StoredSong.self, from: Data(json.utf8)) { read.append(Entry(song, json: json)) } else { unreadable.append(json) }
         }
+        replaceSongs(read)
     }
 
-    func text() throws -> String {
-        let encoder = JSONEncoder()
-        let entries = try songs.map { String(decoding: try encoder.encode($0), as: UTF8.self) } + unreadable.map(\.text)
-        return "[\(entries.joined(separator: ","))]"
-    }
+    mutating func replaceSongs(_ entries: [Entry]) { songs = stableSorted(entries) { -$0.song.savedAt } }
+
+    var text: String { "[\((songs.map(\.json) + unreadable).joined(separator: ","))]" }
 }
 
 public final class SongLibrary {
@@ -165,13 +180,15 @@ public final class SongLibrary {
     public static let maxDrafts = 20
 
     private let store: KeyValueStore
+    /// The list as last read or written, and the text it stands for: good for as long as that's what is stored.
+    private var known: (text: String, shelf: Shelf)?
 
     public init(store: KeyValueStore) {
         self.store = store
     }
 
     /// Every kept song, most recently changed first.
-    public func list() -> [StoredSong] { stableSorted((try? shelf())?.songs ?? []) { -$0.savedAt } }
+    public func list() -> [StoredSong] { (try? shelf())?.songs.map(\.song) ?? [] }
 
     /// Looks the stored songs over, before anything is saved. Returns what the person should know, if some can't
     /// be read. A list that's damaged is moved aside, so songs can be kept again without writing over it.
@@ -216,20 +233,20 @@ public final class SongLibrary {
         guard songName(entry.name) == entry.name else { return .failed("Give the song a name") }
         return change { songs in
             var drafts = entry.draft ? 1 : 0
-            let others = songs.filter { s in
-                guard s.id != entry.id else { return false }
-                guard s.draft else { return true }
+            let others = songs.filter { other in
+                guard other.song.id != entry.id else { return false }
+                guard other.song.draft else { return true }
                 drafts += 1
                 return drafts <= Self.maxDrafts
             }
-            songs = [entry] + others
+            return try [Shelf.Entry(entry)] + others
         }
     }
 
     /// Remembers which song is open, so the next launch opens it again.
     public func setOpen(_ id: String) -> SaveResult { write(Self.openKey, JSONValue.string(id).text) }
 
-    public func delete(_ id: String) -> SaveResult { change { $0.removeAll { $0.id == id } } }
+    public func delete(_ id: String) -> SaveResult { change { $0.filter { $0.song.id != id } } }
 
     /// Brings over the songs the web app kept: the value of its `music-maker.songs` localStorage key. Songs
     /// already here (same id) stay as they are; the rest are added. Returns how many were added.
@@ -237,8 +254,8 @@ public final class SongLibrary {
     public func importWebSongs(_ json: String) -> Int {
         guard let web = try? Shelf(reading: json) else { return 0 }
         let kept = Set(list().map(\.id))
-        let incoming = web.songs.filter { !kept.contains($0.id) }
-        guard !incoming.isEmpty, change({ $0 += incoming }).succeeded else { return 0 }
+        let incoming = web.songs.filter { !kept.contains($0.song.id) }
+        guard !incoming.isEmpty, change({ $0 + incoming }).succeeded else { return 0 }
         return incoming.count
     }
 
@@ -246,16 +263,25 @@ public final class SongLibrary {
     /// (StorageError.damaged when it never will be).
     private func shelf() throws -> Shelf {
         guard let text = try store.value(forKey: Self.songsKey) else { return Shelf() }
-        do { return try Shelf(reading: text) } catch { throw StorageError.damaged }
+        if let known, known.text == text { return known.shelf }
+        do {
+            let shelf = try Shelf(reading: text)
+            known = (text, shelf)
+            return shelf
+        } catch {
+            throw StorageError.damaged
+        }
     }
 
     /// The one way the list is written, always from what's there: songs that can't be read are never written over.
-    private func change(_ edit: (inout [StoredSong]) -> Void) -> SaveResult {
+    private func change(_ edit: ([Shelf.Entry]) throws -> [Shelf.Entry]) -> SaveResult {
         do {
             var shelf = try shelf()
-            shelf.songs = stableSorted(shelf.songs) { -$0.savedAt }
-            edit(&shelf.songs)
-            return write(Self.songsKey, try shelf.text())
+            shelf.replaceSongs(try edit(shelf.songs))
+            let text = shelf.text
+            let result = write(Self.songsKey, text)
+            if result.succeeded { known = (text, shelf) }
+            return result
         } catch {
             return .failed("Can't read the songs already kept")
         }
