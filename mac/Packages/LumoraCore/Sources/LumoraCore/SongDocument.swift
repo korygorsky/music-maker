@@ -48,7 +48,7 @@ public final class SongDocument {
     public struct Events {
         /// Another song (or a new one) is now open.
         public var onSwitch: @MainActor (SongDocument) -> Void
-        /// Saving failed; said once, until a save works again.
+        /// Saving failed (said once, until a save works again), or a damaged list was moved aside.
         public var onStorageProblem: @MainActor (String) -> Void
 
         public init(onSwitch: @escaping @MainActor (SongDocument) -> Void, onStorageProblem: @escaping @MainActor (String) -> Void) {
@@ -113,7 +113,7 @@ public final class SongDocument {
         pending = nil
         let result = keep()
         if case .failed(let error) = result {
-            warn("\(error): “\(name)” isn't saved yet. Lumora keeps trying.")
+            warn("\(unsaved(error)). Lumora keeps trying.")
             scheduleSave(after: Self.retryDelay)
         } else {
             warned = false
@@ -124,7 +124,9 @@ public final class SongDocument {
 
     private func keep() -> SaveResult {
         let contents = contents
-        if contents == kept || (kept == nil && contents.song.tracks.isEmpty && contents.takes.isEmpty) { return .ok }
+        if kept == nil, contents.song.tracks.isEmpty, contents.takes.isEmpty { return .ok }
+        // Unchanged, and still there: the list can be damaged, or changed by another Lumora, after it was kept.
+        if contents == kept, library.get(openId) != nil { return .ok }
         let savedAt = (now().timeIntervalSince1970 * 1000).rounded(.down)
         let entry = StoredSong(id: openId, name: name, draft: draft, savedAt: savedAt, song: contents.song, takes: contents.takes)
         var result = library.put(entry)
@@ -165,9 +167,12 @@ public final class SongDocument {
     private func saved() -> NameResult {
         switch flush() {
         case .ok: .ok(name: name)
-        case .failed(let error): .failed("\(error): “\(name)” isn't saved yet")
+        case .failed(let error): .failed(unsaved(error))
         }
     }
+
+    /// What to say of the open song when saving it failed.
+    public func unsaved(_ error: String) -> String { "\(error): “\(name)” isn't saved yet" }
 
     /// Opens a kept song by id, as it is stored now. The one that was open stays kept as it was; if it can't be
     /// saved, it stays open, or its last changes would be lost.

@@ -11,6 +11,12 @@ import Testing
         func schedule(after delay: Duration, _ work: @escaping @MainActor () -> Void) -> ScheduledWork { ScheduledWork {} }
     }
 
+    private final class FullDisk: KeyValueStore {
+        func value(forKey key: String) throws -> String? { nil }
+        func setValue(_ value: String, forKey key: String) throws { throw StorageError.full }
+        func setAside(_ key: String) throws -> String { throw StorageError.full }
+    }
+
     private let library = SongLibrary(store: MemoryStore())
     private let session = Session()
     private let document: SongDocument
@@ -117,6 +123,18 @@ import Testing
         let transport = ReplayTransport(["load nothing and I'll sing": .answer(.reply("ok", [lead, sing], command: SongCommand(.load, name: "Nothing")))])
         let turn = await producer(transport).say("load nothing and I'll sing")
         #expect(turn.answer == "No song called “Nothing”")
+        #expect(turn.record == nil)
+    }
+
+    @Test func `a recording meant for a new song isn't made on this one when it can't be left`() async {
+        let disk = FullDisk()
+        let document = SongDocument(library: SongLibrary(store: disk), session: session, events: .init(onSwitch: { _ in }, onStorageProblem: { _ in }), scheduler: NoTime())
+        let lead = Op(.addTrack, track: Track(.lead))
+        let sing = Op(.recordMelody, trackId: "lead", bars: 4)
+        let transport = ReplayTransport(["new song, I'll sing": .answer(.reply("ok", [lead, sing], command: SongCommand(.new)))])
+        let producer = Producer(interpreter: IntentInterpreter(transport: transport), session: session, document: document, library: SongLibrary(store: disk))
+        let turn = await producer.say("new song, I'll sing")
+        #expect(turn.answer.hasPrefix("The disk is full, so “Draft · "))
         #expect(turn.record == nil)
     }
 

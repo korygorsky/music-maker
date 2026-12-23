@@ -324,7 +324,7 @@ public final class Studio {
     @discardableResult
     public func saveNow() -> String? {
         guard case .failed(let error) = document.flush() else { return nil }
-        return "\(error): “\(document.name)” isn't saved yet"
+        return document.unsaved(error)
     }
 
     // MARK: Controls

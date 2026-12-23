@@ -345,6 +345,27 @@ struct SongDocumentTests {
         #expect(s.switches.problems.count == 1 && s.switches.problems[0].contains("The old one is kept"))
     }
 
+    /// What can happen to the list behind an open song that has no changes.
+    enum Loss: CaseIterable { case damaged, deletedElsewhere }
+
+    @Test(arguments: Loss.allCases)
+    func anUnchangedSongIsKeptAgainIfItsNoLongerStored(_ loss: Loss) {
+        let ways: [(SongDocument) -> Bool] = [{ $0.save("B").succeeded }, { $0.save(nil).succeeded }, { $0.startNew().succeeded }, { $0.flush().succeeded }]
+        for leave in ways {
+            let s = Setup(store: Disk())
+            s.addBass()
+            s.doc.save("B")
+            let song = s.session.song
+            switch loss {
+            case .damaged: s.store.kept.data[SongLibrary.songsKey] = "[{\"id"
+            case .deletedElsewhere: _ = SongLibrary(store: s.store).delete(s.doc.openId)
+            }
+            #expect(leave(s.doc))
+            #expect(s.library.find(named: "B")?.song == song)
+            #expect(s.switches.problems.count == (loss == .damaged ? 1 : 0))
+        }
+    }
+
     @Test func takingOutTheLastTrackOfAKeptSongIsSaved() {
         let s = Setup(store: Disk())
         s.addBass()
