@@ -216,55 +216,18 @@ public struct Song: Codable, Equatable, Hashable, Sendable {
     public var progression: [ChordSlot]
     public var tracks: [Track]
     public var playing: Bool
-    /// The song's form, in order (Sections.swift). Empty: the loop is the whole song.
-    public var sections: [Section]
-    /// The name of a section to stay on while it's worked on; nil plays the song through.
-    public var looping: String?
+    /// The song's sections (Sections.swift). Nil: the loop is the whole song, and is written as it always was.
+    @IfPresent public var form: SongForm?
 
-    public init(bpm: Double, key: String, style: String, progression: [ChordSlot], tracks: [Track], playing: Bool, sections: [Section] = [], looping: String? = nil) {
+    public init(bpm: Double, key: String, style: String, progression: [ChordSlot], tracks: [Track], playing: Bool, form: SongForm? = nil) {
         self.bpm = bpm
         self.key = key
         self.style = style
         self.progression = progression
         self.tracks = tracks
         self.playing = playing
-        self.sections = sections
-        self.looping = looping
+        self.form = form
     }
-
-    enum CodingKeys: String, CodingKey { case bpm, key, style, progression, tracks, playing, sections, looping }
-
-    /// Songs saved before there were sections have neither key, and read as one loop.
-    public init(from decoder: Decoder) throws {
-        let c = try decoder.container(keyedBy: CodingKeys.self)
-        bpm = try c.decode(Double.self, forKey: .bpm)
-        key = try c.decode(String.self, forKey: .key)
-        style = try c.decode(String.self, forKey: .style)
-        progression = try c.decode([ChordSlot].self, forKey: .progression)
-        tracks = try c.decode([Track].self, forKey: .tracks)
-        playing = try c.decode(Bool.self, forKey: .playing)
-        sections = try c.decodeIfPresent([Section].self, forKey: .sections) ?? []
-        looping = try c.decodeIfPresent(String.self, forKey: .looping)
-    }
-
-    /// A song that is one loop is written as it always was, without the form's keys.
-    public func encode(to encoder: Encoder) throws {
-        var c = encoder.container(keyedBy: CodingKeys.self)
-        try c.encode(bpm, forKey: .bpm)
-        try c.encode(key, forKey: .key)
-        try c.encode(style, forKey: .style)
-        try c.encode(progression, forKey: .progression)
-        try c.encode(tracks, forKey: .tracks)
-        try c.encode(playing, forKey: .playing)
-        try encodeForm(sections, looping, into: &c, .sections, .looping)
-    }
-}
-
-/// Writes a song's form, when it has one: the sections, and the one being looped (null when none is).
-private func encodeForm<K: CodingKey>(_ sections: [Section], _ looping: String?, into c: inout KeyedEncodingContainer<K>, _ sectionsKey: K, _ loopingKey: K) throws {
-    guard !sections.isEmpty else { return }
-    try c.encode(sections, forKey: sectionsKey)
-    try c.encode(looping, forKey: loopingKey)
 }
 
 /// The song as the AI is shown it: everything but whether it's playing.
@@ -274,8 +237,7 @@ public struct SongView: Codable, Equatable, Sendable {
     public var style: String
     public var progression: [ChordSlot]
     public var tracks: [Track]
-    public var sections: [Section]
-    public var looping: String?
+    @IfPresent public var form: SongForm?
 
     public init(_ song: Song) {
         bpm = song.bpm
@@ -283,31 +245,7 @@ public struct SongView: Codable, Equatable, Sendable {
         style = song.style
         progression = song.progression
         tracks = song.tracks
-        sections = song.sections
-        looping = song.looping
-    }
-
-    enum CodingKeys: String, CodingKey { case bpm, key, style, progression, tracks, sections, looping }
-
-    public init(from decoder: Decoder) throws {
-        let c = try decoder.container(keyedBy: CodingKeys.self)
-        bpm = try c.decode(Double.self, forKey: .bpm)
-        key = try c.decode(String.self, forKey: .key)
-        style = try c.decode(String.self, forKey: .style)
-        progression = try c.decode([ChordSlot].self, forKey: .progression)
-        tracks = try c.decode([Track].self, forKey: .tracks)
-        sections = try c.decodeIfPresent([Section].self, forKey: .sections) ?? []
-        looping = try c.decodeIfPresent(String.self, forKey: .looping)
-    }
-
-    public func encode(to encoder: Encoder) throws {
-        var c = encoder.container(keyedBy: CodingKeys.self)
-        try c.encode(bpm, forKey: .bpm)
-        try c.encode(key, forKey: .key)
-        try c.encode(style, forKey: .style)
-        try c.encode(progression, forKey: .progression)
-        try c.encode(tracks, forKey: .tracks)
-        try encodeForm(sections, looping, into: &c, .sections, .looping)
+        form = song.form
     }
 }
 

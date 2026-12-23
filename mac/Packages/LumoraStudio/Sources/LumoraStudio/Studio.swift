@@ -264,6 +264,8 @@ public final class Studio {
         stream.fill(entry, StreamField("intent", intent), StreamField("via", .string(turn.interpretation.via)))
         if let notice = turn.notice { stream.notice(notice) }
         if let event = turn.songEvent { log(event) }
+        // Not under someone singing: the take is counting bars from where the song was.
+        if applied.fromTheTop, !takes.isSinging { playback.playFromTheTop() }
         status.answer(turn.answer)
         if let request = turn.record { record(request) } else { showListenState() }
     }
@@ -311,6 +313,8 @@ public final class Studio {
 
     private func log(_ event: SongEvent) {
         guard isStarted else { return }
+        // Another song with sections is heard from its start, not from where the last one had got to.
+        if case .opened = event, session.song.form != nil { playback.playFromTheTop() }
         let (action, name) = switch event {
         case .saved(let name): ("session.save", name)
         case .opened(let name): ("session.open", name)

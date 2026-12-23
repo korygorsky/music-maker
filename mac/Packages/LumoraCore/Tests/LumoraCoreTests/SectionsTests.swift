@@ -33,14 +33,14 @@ private func plays(_ song: Song, _ id: String, bar: Int) -> Bool {
 struct SectionsTests {
     @Test func aSongWithNoSectionsIsWrittenAsItAlwaysWas() throws {
         let json = String(decoding: try JSONEncoder().encode(discoSong()), as: UTF8.self)
-        #expect(!json.contains("sections") && !json.contains("looping"))
+        #expect(!json.contains("form"))
         #expect(try JSONDecoder().decode(Song.self, from: Data(json.utf8)) == discoSong())
     }
 
     @Test func aSongKeepsItsSectionsWhenSaved() throws {
         var song = band()
-        song.sections = [Section(name: "intro", bars: 8, silent: ["bass"]), Section(name: "chorus", bars: 8)]
-        song.looping = "chorus"
+        song.form = SongForm(sections: [Section(name: "intro", bars: 8, silent: ["bass"]), Section(name: "chorus", bars: 8)])
+        song.form?.looping = 1
         #expect(try JSONDecoder().decode(Song.self, from: JSONEncoder().encode(song)) == song)
     }
 
@@ -94,7 +94,7 @@ struct SectionsTests {
 
     @Test func aPartSitsOutOfTheSectionsThatSilenceIt() {
         var song = band()
-        song.sections = [Section(name: "intro", bars: 4, silent: ["bass"]), Section(name: "chorus", bars: 4)]
+        song.form = SongForm(sections: [Section(name: "intro", bars: 4, silent: ["bass"]), Section(name: "chorus", bars: 4)])
         #expect(!plays(song, "bass", bar: 0) && !plays(song, "bass", bar: 3))
         #expect(plays(song, "bass", bar: 4) && plays(song, "bass", bar: 7))
         // The song comes round again.
@@ -104,15 +104,15 @@ struct SectionsTests {
 
     @Test func sectionsLastWholePassesOfTheLoop() {
         var song = band()
-        song.sections = [Section(name: "intro", bars: 2), Section(name: "chorus", bars: 5)]
-        #expect(Form(song)?.spans.map(\.bars) == [4, 8])
-        #expect(Form(song)?.totalBars == 12)
+        song.form = SongForm(sections: [Section(name: "intro", bars: 2), Section(name: "chorus", bars: 5)])
+        #expect(Timeline(song)?.spans.map(\.bars) == [4, 8])
+        #expect(Timeline(song)?.totalBars == 12)
     }
 
     @Test func theChordsUnderAStepAreTheLoops() {
         var song = band()
         let loop = Arrangement(song: song)
-        song.sections = [Section(name: "intro", bars: 4, silent: ["bass"]), Section(name: "chorus", bars: 8)]
+        song.form = SongForm(sections: [Section(name: "intro", bars: 4, silent: ["bass"]), Section(name: "chorus", bars: 8)])
         let formed = Arrangement(song: song)
         let chords = song.tracks[2]
         for step in 0..<(12 * stepsPerBar) { #expect(formed.events(for: chords, at: step) == loop.events(for: chords, at: step)) }
@@ -120,7 +120,7 @@ struct SectionsTests {
 
     @Test func theDrummerFillsIntoTheNextSection() {
         var song = band()
-        song.sections = [Section(name: "verse", bars: 4), Section(name: "chorus", bars: 4)]
+        song.form = SongForm(sections: [Section(name: "verse", bars: 4), Section(name: "chorus", bars: 4)])
         #expect(!hits(song, "drums", bar: 2).contains(.tomLow))
         #expect(hits(song, "drums", bar: 3).contains(.tomLow))
         #expect(hits(song, "drums", bar: 7).contains(.tomLow))
@@ -128,29 +128,29 @@ struct SectionsTests {
 
     @Test func aDrummerSittingOutPicksUpIntoTheSectionTheyPlay() {
         var song = band()
-        song.sections = [Section(name: "breakdown", bars: 4, silent: ["drums"]), Section(name: "chorus", bars: 4)]
+        song.form = SongForm(sections: [Section(name: "breakdown", bars: 4, silent: ["drums"]), Section(name: "chorus", bars: 4)])
         #expect(hits(song, "drums", bar: 2).isEmpty)
         let pickup = hits(song, "drums", bar: 3)
         #expect(pickup.contains(.snare) && pickup.contains(.tomLow) && !pickup.contains(.kick))
         // Nobody else comes in early.
-        song.sections[0].silent = ["bass"]
+        song.form?.sections[0].silent = ["bass"]
         #expect(!plays(song, "bass", bar: 3))
     }
 
     @Test func loopingASectionStaysOnItWithoutFills() {
         var song = band()
-        song.sections = [Section(name: "intro", bars: 4, silent: ["bass"]), Section(name: "chorus", bars: 4)]
+        song.form = SongForm(sections: [Section(name: "intro", bars: 4, silent: ["bass"]), Section(name: "chorus", bars: 4)])
         song = apply(song, Op(.loopSection, section: "chorus")).song
-        #expect(song.looping == "chorus")
+        #expect(song.form?.looping == 1)
         #expect((0..<8).allSatisfy { plays(song, "bass", bar: $0) })
         #expect(!hits(song, "drums", bar: 3).contains(.tomLow))
         song = apply(song, Op(.loopSection, section: nil)).song
-        #expect(song.looping == nil && !plays(song, "bass", bar: 0))
+        #expect(song.form?.looping == nil && !plays(song, "bass", bar: 0))
     }
 
     @Test func loopingASectionThatIsntThereChangesNothing() {
         let result = apply(band(), Op(.loopSection, section: "bridge"))
-        #expect(result.song.looping == nil && result.warnings == ["no section 'bridge' to loop"])
+        #expect(result.song.form == nil && result.warnings == ["no section 'bridge' to loop"])
     }
 
     @Test func settingSectionsTidiesThem() {
@@ -162,15 +162,15 @@ struct SectionsTests {
             Section(name: "pre_chorus", bars: 64, silent: ["bass", "tambourine"]),
             Section(name: "section", bars: 1),
         ])
-        #expect(result.warnings == ["no track 'kazoo' to leave out of the  Pre Chorus "])
+        #expect(result.warnings == ["no track 'kazoo' to leave out of the pre_chorus"])
     }
 
     @Test func clearingTheSectionsGoesBackToTheLoop() {
         var song = apply(band(), Op(.arrangeSong), Op(.loopSection, section: "verse")).song
-        #expect(song.looping == "verse")
+        #expect(song.form?.looping == 1)
         song = apply(song, Op(.setSections, sections: [])).song
-        #expect(song.sections.isEmpty && song.looping == nil)
-        #expect(Arrangement(song: song).form == nil)
+        #expect(song.form == nil)
+        #expect(Arrangement(song: song).timeline == nil)
     }
 
     @Test func aRemovedTrackLeavesTheSections() {
@@ -182,7 +182,7 @@ struct SectionsTests {
     @Test func aMutedTrackStaysMutedInEverySection() {
         var song = band()
         song.tracks[1].muted = true
-        song.sections = [Section(name: "chorus", bars: 4)]
+        song.form = SongForm(sections: [Section(name: "chorus", bars: 4)])
         #expect(!plays(song, "bass", bar: 0))
         #expect(arrangeSong(song).allSatisfy { !$0.silent.contains("bass") })
     }
@@ -197,10 +197,63 @@ struct SectionsTests {
     }
 }
 
+@Suite("Sections, kept true")
+struct SectionsKeptTrueTests {
+    @Test func somethingStillPlaysWhenATrackIsRemoved() {
+        var song = discoSong()
+        song.tracks = [track(.chords), track(.bass), track(.drums)]
+        song = apply(song, Op(.arrangeSong)).song
+        #expect(song.sections.first { $0.name == "breakdown" }?.silent == ["bass", "drums"])
+        let result = apply(song, Op(.removeTrack, trackId: "chords"))
+        #expect(result.song.sections.allSatisfy { $0.silent.count < 2 })
+        #expect(result.warnings.contains("nothing would play in the breakdown, so drums stays in"))
+    }
+
+    @Test func aSectionCantSilenceEveryone() {
+        let result = apply(band(), Op(.setSections, sections: [Section(name: "hush", bars: 4, silent: band().tracks.map(\.id))]))
+        #expect(result.song.sections[0].silent.count == band().tracks.count - 1)
+    }
+
+    @Test func theSecondVerseIsLoopedByItsNumber() {
+        var song = apply(band(), Op(.arrangeSong)).song
+        #expect(song.sections.map(\.name).prefix(4) == ["intro", "verse", "chorus", "verse"])
+        song = apply(song, Op(.loopSection, section: "verse 2")).song
+        #expect(song.form?.looping == 3)
+        #expect(apply(song, Op(.loopSection, section: "verse 3")).warnings == ["no section 'verse 3' to loop"])
+        // It stays looped through an edit to another section, and lets go when it's no longer there.
+        var sections = song.sections
+        sections[0].bars = 16
+        #expect(apply(song, Op(.setSections, sections: sections)).song.form?.looping == 3)
+        #expect(apply(song, Op(.setSections, sections: Array(sections.prefix(2)))).song.form?.looping == nil)
+    }
+
+    @Test func aNewFormIsHeardFromTheTop() {
+        let arranged = apply(band(), Op(.arrangeSong))
+        #expect(arranged.fromTheTop)
+        #expect(!apply(arranged.song, Op(.loopSection, section: "chorus")).fromTheTop)
+        #expect(apply(arranged.song, Op(.loopSection, section: nil)).fromTheTop)
+        #expect(!apply(arranged.song, Op(.setSections, sections: arranged.song.sections)).fromTheTop)
+        #expect(!apply(band(), Op(.loopSection, section: nil)).fromTheTop)
+        #expect(!apply(band(), Op(.setTempo, bpm: 100)).fromTheTop)
+    }
+
+    @Test func aShortSectionGetsOnlyThePickup() {
+        var song = band()
+        song.progression = [ChordSlot(chord: "Dm7", bars: 2)]
+        song.form = SongForm(sections: [Section(name: "verse", bars: 2), Section(name: "chorus", bars: 2)])
+        let last = hits(song, "drums", bar: 1)
+        #expect(last.contains(.kick) && last.contains(.tomLow))
+    }
+}
+
 @Suite("Sections, offline")
 struct SectionsOfflineTests {
     private let context = LocalContext(takes: [], lastTrackId: nil, library: LibraryView(current: "", saved: []))
     private func say(_ text: String, _ song: Song) -> Intent { parseLocally(text, song: song, context: context) }
+    private func arranged() -> Song { applyOps(band(), [Op(.arrangeSong)], takes: []).song }
+    private func formOps(_ text: String, _ song: Song) -> [Op] {
+        say(text, song).ops.filter { [.arrangeSong, .setSections, .loopSection].contains($0.action) }
+    }
 
     @Test func aFullSongIsAskedForInPlainWords() {
         #expect(say("make it a full song", band()).ops == [Op(.arrangeSong)])
@@ -211,12 +264,51 @@ struct SectionsOfflineTests {
         #expect(say("make it a full song", discoSong()).ops.isEmpty)
     }
 
+    @Test func ordinarySentencesDontMakeASong() {
+        for text in ["take it from the top", "make the whole thing louder", "delete the whole thing", "the whole track is too quiet", "make the whole song faster", "play the whole song"] {
+            #expect(formOps(text, band()).isEmpty, "\(text)")
+        }
+        // Nor do they replace a form that's there.
+        #expect(formOps("make the whole song faster", arranged()).isEmpty)
+    }
+
     @Test func aSectionIsLoopedAndLetGo() {
-        let song = applyOps(band(), [Op(.arrangeSong)], takes: []).song
+        let song = arranged()
         #expect(say("loop the chorus", song).ops == [Op(.loopSection, section: "chorus")])
+        #expect(say("loop chorus", song).ops == [Op(.loopSection, section: "chorus")])
+        #expect(say("stay on the second verse", song).ops == [Op(.loopSection, section: "verse 2")])
         #expect(say("from the top", song).ops == [Op(.loopSection, section: nil)])
         #expect(say("back to just the loop", song).ops == [Op(.setSections, sections: [])])
         // No sections yet: nothing to loop.
-        #expect(!say("loop the verse", band()).ops.contains { $0.action == .loopSection })
+        #expect(formOps("loop the verse", band()).isEmpty)
+    }
+
+    @Test func aSectionTheSongNamedItselfCanBeLooped() {
+        let song = applyOps(band(), [Op(.setSections, sections: [Section(name: "bridge", bars: 8), Section(name: "pre chorus", bars: 8)])], takes: []).song
+        #expect(say("loop the bridge", song).ops == [Op(.loopSection, section: "bridge")])
+        #expect(say("go to the pre chorus", song).ops == [Op(.loopSection, section: "pre_chorus")])
+    }
+
+    @Test func theChorusEffectIsStillAnEffect() {
+        let song = arranged()
+        let effect = say("put the chorus on the chords", song).ops
+        #expect(effect.count == 1 && effect[0].action == .updateTrack && (effect[0].track?.fx.chorus ?? 0) >= 0.5)
+        #expect(formOps("only the chorus effect on the chords", song).isEmpty)
+        #expect(say("loop the chorus", song).ops.allSatisfy { $0.action == .loopSection })
+    }
+
+    @Test func aPartDroppedInASectionStaysInTheSong() {
+        let song = arranged()
+        let ops = say("drop the bass in the verse", song).ops
+        #expect(ops.count == 1 && ops[0].action == .setSections)
+        let after = applyOps(song, ops, takes: []).song
+        #expect(after.tracks.contains { $0.id == "bass" })
+        #expect(after.sections.filter { $0.name == "verse" }.allSatisfy { $0.silent.contains("bass") })
+        #expect(after.sections.first { $0.name == "chorus" }?.silent == [])
+        // Only the one counted.
+        let second = applyOps(song, say("no drums... drop the drums in the second verse", song).ops, takes: []).song
+        #expect(second.sections.filter { $0.name == "verse" }.map { $0.silent.contains("drums") } == [false, true])
+        // With no sections it means what it always did.
+        #expect(say("drop the bass in the verse", band()).ops == [Op(.removeTrack, trackId: "bass")])
     }
 }

@@ -13,8 +13,8 @@ public final class Playback {
     /// Notes sent to the tunnel so far.
     public private(set) var notesDrawn = 0
     private var feed: NoteSubscription?
-    /// The form of the song that's playing, to say which section it's in.
-    private var form: Form?
+    /// The sections of the song that's playing, to say which one it's in.
+    private var timeline: Timeline?
 
     init(engine: AudioEngine) {
         self.engine = engine
@@ -33,20 +33,23 @@ public final class Playback {
         let sound = SongSound(song: song, takes: takes)
         engine.setStepSource(sound.source)
         engine.setTracks(sound.tracks)
-        let playedThrough = form.map { $0.looping == nil } ?? false
-        form = Form(song)
-        // A loop that has just become a song, or a song let go from one section, starts from the top: the
-        // intro is what's heard first, not wherever the loop happened to be.
-        let fromTheTop = form.map { $0.looping == nil } == true && !playedThrough
-        if song.playing, engine.isPlaying, fromTheTop { engine.stop() }
+        timeline = sound.timeline
         if song.playing != engine.isPlaying {
             if song.playing { engine.play() } else { engine.stop() }
         }
     }
 
+    /// Starts the song again from its first bar, if it's playing: a loop that has just become a song is heard
+    /// from its intro, not from wherever the loop happened to be.
+    func playFromTheTop() {
+        guard engine.isPlaying else { return }
+        engine.stop()
+        engine.play()
+    }
+
     /// Where the song is, for a song with sections: "verse 3/16", the bar within the section.
     public var sectionText: String? {
-        guard let place = form?.place(at: engine.currentStep) else { return nil }
+        guard let place = timeline?.place(at: engine.currentStep) else { return nil }
         return "\(place.span.name) \(place.barInSection + 1)/\(place.span.bars)"
     }
 }

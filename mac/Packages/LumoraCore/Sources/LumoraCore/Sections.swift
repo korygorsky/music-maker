@@ -19,6 +19,23 @@ public struct Section: Codable, Equatable, Hashable, Sendable {
     }
 }
 
+/// A song's sections, in the order they play. There is always at least one: a song with none has no form.
+public struct SongForm: Codable, Equatable, Hashable, Sendable {
+    public var sections: [Section]
+    /// The section to stay on while it's worked on, by its place in `sections`; nil plays the song through.
+    @NullableWholeNumber public var looping: Int?
+
+    public init(sections: [Section], looping: Int? = nil) {
+        self.sections = sections
+        self.looping = looping
+    }
+}
+
+extension Song {
+    /// The song's sections; none when it is one loop.
+    public var sections: [Section] { form?.sections ?? [] }
+}
+
 public let maxSections = 32
 public let maxSectionBars = 64
 /// How long "a full song" runs when nobody says.
@@ -29,7 +46,7 @@ public let defaultSongSeconds: Double = 180
 /// A song's sections laid out in bars, ready to ask where a step falls. Every section starts at the top of the
 /// loop, because each lasts whole passes of it; so the chords and sung lines under a step are the ones the
 /// loop alone would play there, and a section only decides who plays.
-public struct Form: Equatable, Sendable {
+public struct Timeline: Equatable, Sendable {
     public struct Span: Equatable, Sendable {
         public var name: String
         public var startBar: Int
@@ -53,18 +70,18 @@ public struct Form: Equatable, Sendable {
 
     /// Nil for a song with no sections.
     public init?(_ song: Song) {
-        guard !song.sections.isEmpty else { return nil }
+        guard let form = song.form, !form.sections.isEmpty else { return nil }
         let loop = song.loopBars
         var start = 0
         var spans: [Span] = []
-        for section in song.sections {
+        for section in form.sections {
             let bars = max(1, (max(1, section.bars) + loop - 1) / loop) * loop
             spans.append(Span(name: section.name, startBar: start, bars: bars, silent: Set(section.silent)))
             start += bars
         }
         self.spans = spans
         totalBars = start
-        looping = song.looping.flatMap { name in spans.firstIndex { $0.name == name } }
+        looping = form.looping.flatMap { spans.indices.contains($0) ? $0 : nil }
     }
 
     public func place(at absStep: Int) -> Place {
@@ -84,27 +101,56 @@ public struct Form: Equatable, Sendable {
 
 /// How long the song runs, played through once.
 public func songSeconds(_ song: Song) -> Double {
-    let bars = Form(song)?.totalBars ?? song.loopBars
+    let bars = Timeline(song)?.totalBars ?? song.loopBars
     return Double(bars) * 240 / song.bpm
 }
 
 // MARK: - making sections safe
 
-/// Sections made safe to play: named, a sensible length, and silencing only tracks the song has. A track may be
+/// Sections as asked for, made safe to keep: named, a sensible length, and silencing tracks by id. A track may be
 /// named by its id or by its role ("bass" silences every bass).
 func sanitizeSections(_ raw: [Section], in song: Song, _ warnings: inout [String]) -> [Section] {
     raw.prefix(maxSections).map { section in
+        let slugged = slug(section.name)
+        let name = slugged.isEmpty ? "section" : slugged
         var silent: [String] = []
-        for name in section.silent {
-            let key = JS.lowercase(JS.trim(name))
+        for said in section.silent {
+            let key = JS.lowercase(JS.trim(said))
             let ids = song.tracks.contains { $0.id == key } ? [key] : song.tracks.filter { $0.role.rawValue == key }.map(\.id)
-            if ids.isEmpty { warnings.append("no track '\(name)' to leave out of the \(section.name)") }
+            if ids.isEmpty { warnings.append("no track '\(said)' to leave out of the \(name)") }
             for id in ids where !silent.contains(id) { silent.append(id) }
         }
-        let name = slug(section.name)
-        return Section(name: name.isEmpty ? "section" : name, bars: Int(clamp(Double(section.bars), 1, Double(maxSectionBars))), silent: silent)
+        return Section(name: name, bars: Int(clamp(Double(section.bars), 1, Double(maxSectionBars))), silent: silent)
     }
 }
+
+/// Keeps a song's form true to its tracks, after any edit: a section can't leave out a track that's gone, and
+/// something plays in every section (the part silenced last comes back in). No sections left means no form.
+func tidyForm(_ song: inout Song, _ warnings: inout [String]) {
+    guard var form = song.form else { return }
+    let ids = Set(song.tracks.map(\.id))
+    let audible = Set(song.tracks.filter { !$0.muted }.map(\.id))
+    for i in form.sections.indices {
+        var silent = form.sections[i].silent.filter(ids.contains)
+        while !audible.isEmpty, audible.isSubset(of: silent), let back = silent.popLast() {
+            warnings.append("nothing would play in the \(form.sections[i].name), so \(back) stays in")
+        }
+        form.sections[i].silent = silent
+    }
+    if let looping = form.looping, !form.sections.indices.contains(looping) { form.looping = nil }
+    song.form = form.sections.isEmpty ? nil : form
+}
+
+/// The section a name means: the first called that, or with a number the second, third... ("verse 2").
+public func sectionIndex(_ said: String, in sections: [Section]) -> Int? {
+    let name = slug(said)
+    if let first = sections.firstIndex(where: { $0.name == name }) { return first }
+    guard let m = numberedName.exec(name), let base = m[1], let n = m[2].flatMap({ Int($0) }), n >= 1 else { return nil }
+    let called = sections.indices.filter { sections[$0].name == base }
+    return n <= called.count ? called[n - 1] : nil
+}
+
+private let numberedName = JSRegex("^(.+?)_?(\\d+)$")
 
 // MARK: - a song from a loop
 

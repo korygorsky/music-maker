@@ -60,6 +60,8 @@ public struct ApplyResult: Encodable, Equatable, Sendable {
     public var song: Song
     public var record: RecordRequest?
     public var warnings: [String]
+    /// The song should be heard from its first bar: it has just been given a form, or let go from one section.
+    public var fromTheTop = false
 
     enum CodingKeys: String, CodingKey { case song, record, warnings }
 
@@ -78,6 +80,7 @@ public func applyOps(_ song: Song, _ ops: [Op], takes: [MelodyTake]) -> ApplyRes
     var warnings: [String] = []
     // Once new chords are set, a key change in the same request names their key rather than moving them.
     var chordsSet = false
+    var fromTheTop = false
 
     for op in ops {
         switch op.action {
@@ -109,11 +112,7 @@ public func applyOps(_ song: Song, _ ops: [Op], takes: [MelodyTake]) -> ApplyRes
             next = upsertTrack(next, track, replacing: op.action == .updateTrack, takes: takes).song
         case .removeTrack:
             if let index = trackIndex(in: next, op.trackId ?? op.track?.id ?? "") {
-                let id = next.tracks.remove(at: index).id
-                // Unless another track still answers to the id, no section can leave it out any more.
-                if !next.tracks.contains(where: { $0.id == id }) {
-                    next.sections = next.sections.map { s in Section(name: s.name, bars: s.bars, silent: s.silent.filter { $0 != id }) }
-                }
+                next.tracks.remove(at: index)
             } else {
                 warnings.append("no track '\(op.trackId ?? "null")' to remove")
             }
@@ -128,28 +127,34 @@ public func applyOps(_ song: Song, _ ops: [Op], takes: [MelodyTake]) -> ApplyRes
         case .stop:
             next.playing = false
         case .setSections:
-            next.sections = sanitizeSections(op.sections ?? [], in: next, &warnings)
-            if !next.sections.contains(where: { $0.name == next.looping }) { next.looping = nil }
+            let sections = sanitizeSections(op.sections ?? [], in: next, &warnings)
+            // The section being looped stays so if it's still in its place.
+            let kept = next.form?.looping.flatMap { i in sections.indices.contains(i) && sections[i].name == next.sections[i].name ? i : nil }
+            if next.form == nil, !sections.isEmpty { fromTheTop = true }
+            next.form = sections.isEmpty ? nil : SongForm(sections: sections, looping: kept)
         case .arrangeSong:
             let sections = arrangeSong(next, seconds: op.seconds ?? defaultSongSeconds)
             if sections.isEmpty {
                 warnings.append("nothing is playing to arrange into a song")
             } else {
-                next.sections = sections
-                next.looping = nil
+                next.form = SongForm(sections: sections)
+                fromTheTop = true
             }
         case .loopSection:
-            let name = slug(op.section ?? "")
-            if name.isEmpty {
-                next.looping = nil
-            } else if next.sections.contains(where: { $0.name == name }) {
-                next.looping = name
+            guard let said = op.section, !slug(said).isEmpty else {
+                if next.form != nil { fromTheTop = true }
+                next.form?.looping = nil
+                break
+            }
+            if let index = sectionIndex(said, in: next.sections) {
+                next.form?.looping = index
             } else {
-                warnings.append("no section '\(name)' to loop")
+                warnings.append("no section '\(said)' to loop")
             }
         }
     }
-    return ApplyResult(song: next, record: record, warnings: warnings)
+    tidyForm(&next, &warnings)
+    return ApplyResult(song: next, record: record, warnings: warnings, fromTheTop: fromTheTop)
 }
 
 private let voiceWords = JSRegex("voc|sing|voice", "i")

@@ -45,7 +45,7 @@ enum IntentShape {
         .init("bars", .integer, "record_melody: how many bars to record (default: loop length)", nullable: true),
         .init("sections", .array(section), "set_sections: the whole form, in order; [] for one loop", nullable: true),
         .init("seconds", .number, "arrange_song: how long the song should run (null: about three minutes)", nullable: true),
-        .init("section", .string, "loop_section: the name of the section to stay on; null plays the song through", nullable: true),
+        .init("section", .string, "loop_section: the section to stay on, by name ('verse 2' for the second verse); null plays the song through", nullable: true),
     ])
 
     static let section = Shape.object("Section", [

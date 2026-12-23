@@ -103,24 +103,17 @@ struct SectionPlaybackTests {
              tracks: [Track(.chords), Track(.bass), Track(.drums)], playing: true)
     }
 
-    @Test("a loop made into a song starts from the top, and the stream says where it is")
-    func fromTheTop() throws {
+    @Test("a part sits out of its sections, and the stream says where the song is")
+    func sittingOut() throws {
         let rig = try Rig()
-        rig.studio.session.load(loop(), takes: [])
-        rig.studio.start()
-        _ = try rig.engine.render(seconds: 5) // two and a half bars in
-        #expect(rig.engine.currentStep > 32)
-        #expect(rig.studio.playback.sectionText == nil)
-
         var played: [PlayedNote] = []
         let token = rig.engine.onSchedule { note, _ in played.append(note) }
         var song = loop()
-        song.sections = [Section(name: "intro", bars: 2, silent: ["bass"]), Section(name: "chorus", bars: 2)]
+        song.form = SongForm(sections: [Section(name: "intro", bars: 2, silent: ["bass"]), Section(name: "chorus", bars: 2)])
         rig.studio.session.load(song, takes: [])
+        rig.studio.start()
         _ = try rig.engine.render(seconds: 1)
-        #expect(rig.engine.currentStep < 16)
         #expect(rig.studio.playback.sectionText == "intro 1/2")
-        #expect(rig.studio.stream.header.map(\.text).joined().contains(#""section": "intro 1/2""#))
         // The bass sits the intro out, and is back for the chorus.
         _ = try rig.engine.render(seconds: 2.5)
         #expect(!played.contains { $0.trackID == "bass" } && played.contains { $0.trackID == "chords" })
@@ -134,7 +127,7 @@ struct SectionPlaybackTests {
     func editsCarryOn() throws {
         let rig = try Rig()
         var song = loop()
-        song.sections = [Section(name: "intro", bars: 2), Section(name: "chorus", bars: 2)]
+        song.form = SongForm(sections: [Section(name: "intro", bars: 2), Section(name: "chorus", bars: 2)])
         rig.studio.session.load(song, takes: [])
         rig.studio.start()
         _ = try rig.engine.render(seconds: 5)
@@ -149,21 +142,33 @@ struct SectionPlaybackTests {
         let rig = try Rig() // no Claude: the offline rules read these
         rig.studio.session.load(loop(), takes: [])
         rig.studio.start()
+        _ = try rig.engine.render(seconds: 5) // two and a half bars into the loop
+        #expect(rig.engine.currentStep > 32 && rig.studio.playback.sectionText == nil)
         await rig.say("make it a full song, about a minute")
         let song = rig.studio.session.song
         #expect(song.sections.map(\.name) == ["intro", "verse", "chorus", "outro"])
         #expect(rig.studio.status.answer?.text == "A full song, 1:04")
         #expect(rig.studio.stream.entries.contains { $0.text.contains(#""action": "arrange.build_song""#) && $0.text.contains(#""length": "1:04""#) })
         _ = try rig.engine.render(seconds: 0.5)
-        #expect(rig.studio.playback.sectionText == "intro 1/8")
+        // It starts from the top, and the stream says where it is.
+        #expect(rig.engine.currentStep < 16 && rig.studio.playback.sectionText == "intro 1/8")
+        rig.scheduler.advance(by: 1)
+        #expect(rig.studio.stream.header.map(\.text).joined().contains(#""section": "intro 1/8""#))
 
         await rig.say("loop the chorus")
-        #expect(rig.studio.session.song.looping == "chorus")
+        #expect(rig.studio.session.song.form?.looping == 2)
         _ = try rig.engine.render(seconds: 0.5)
         #expect(rig.studio.playback.sectionText?.hasPrefix("chorus") == true)
 
         await rig.say("play the whole song")
-        #expect(rig.studio.session.song.looping == nil)
+        #expect(rig.studio.session.song.form?.looping == nil)
+        _ = try rig.engine.render(seconds: 0.5)
+        #expect(rig.studio.playback.sectionText == "intro 1/8")
+
+        // Asked for again while it's already playing through, it still goes back to the top.
+        _ = try rig.engine.render(seconds: 20)
+        #expect(rig.studio.playback.sectionText?.hasPrefix("verse") == true)
+        await rig.say("from the top")
         _ = try rig.engine.render(seconds: 0.5)
         #expect(rig.studio.playback.sectionText == "intro 1/8")
     }

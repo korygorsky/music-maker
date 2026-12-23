@@ -56,7 +56,8 @@ public func describeOp(_ op: Op, before: Song, after: Song) -> JSONValue {
         if after.sections.isEmpty { return obj(action("arrange.build_song"), ("skipped", .string("nothing is playing"))) }
         return obj(action("arrange.build_song"), ("sections", sectionList(after)), ("length", .string(clockText(songSeconds(after)))))
     case .loopSection:
-        return obj(action("arrange.loop"), ("section", after.looping.map(JSONValue.string) ?? .null))
+        let looped = after.form?.looping.map { after.sections[$0].name }
+        return obj(action("arrange.loop"), ("section", looped.map(JSONValue.string) ?? .null))
     }
 }
 
@@ -85,7 +86,7 @@ private func describeUpdate(_ t: Track, before: Song) -> JSONValue {
 
 /// A song's form on one line each: "verse 16".
 private func sectionList(_ song: Song) -> JSONValue {
-    .array((Form(song)?.spans ?? []).map { .string("\($0.name) \($0.bars)") })
+    .array((Timeline(song)?.spans ?? []).map { .string("\($0.name) \($0.bars)") })
 }
 
 /// Seconds as a song's length is said: "3:12".
