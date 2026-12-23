@@ -204,7 +204,7 @@ public final class Studio {
 
     /// Keeps the stream's clock moving.
     private func tick() {
-        stream.showSession(session.song)
+        stream.showSession(session.song, section: playback.sectionText)
         _ = scheduler.schedule(after: .seconds(1)) { [weak self] in self?.tick() }
     }
 
@@ -217,7 +217,7 @@ public final class Studio {
         tapButton.showTempo(song.bpm)
         isPlaying = song.playing
         chips.show(song)
-        stream.showSession(song)
+        stream.showSession(song, section: playback.sectionText)
     }
 
     private func showListenState() {

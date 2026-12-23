@@ -5,7 +5,8 @@ import LumoraCore
 // MARK: - goldens
 
 /// One case from Golden/requests.json: what the web app was asked, and the request body it sent to Claude
-/// (written by scripts/intent-golden.ts).
+/// (written by scripts/intent-golden.ts). Sections came after the web app: the system prompt and the answer's
+/// schema in the file were brought up to date by hand for them, so those two are a record of what this app sends.
 struct GoldenRequest {
     var input: [String: Any]
     var sent: [String: Any]

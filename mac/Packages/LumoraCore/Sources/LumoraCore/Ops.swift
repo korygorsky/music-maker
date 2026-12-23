@@ -109,7 +109,11 @@ public func applyOps(_ song: Song, _ ops: [Op], takes: [MelodyTake]) -> ApplyRes
             next = upsertTrack(next, track, replacing: op.action == .updateTrack, takes: takes).song
         case .removeTrack:
             if let index = trackIndex(in: next, op.trackId ?? op.track?.id ?? "") {
-                next.tracks.remove(at: index)
+                let id = next.tracks.remove(at: index).id
+                // Unless another track still answers to the id, no section can leave it out any more.
+                if !next.tracks.contains(where: { $0.id == id }) {
+                    next.sections = next.sections.map { s in Section(name: s.name, bars: s.bars, silent: s.silent.filter { $0 != id }) }
+                }
             } else {
                 warnings.append("no track '\(op.trackId ?? "null")' to remove")
             }
@@ -123,6 +127,26 @@ public func applyOps(_ song: Song, _ ops: [Op], takes: [MelodyTake]) -> ApplyRes
             next.playing = true
         case .stop:
             next.playing = false
+        case .setSections:
+            next.sections = sanitizeSections(op.sections ?? [], in: next, &warnings)
+            if !next.sections.contains(where: { $0.name == next.looping }) { next.looping = nil }
+        case .arrangeSong:
+            let sections = arrangeSong(next, seconds: op.seconds ?? defaultSongSeconds)
+            if sections.isEmpty {
+                warnings.append("nothing is playing to arrange into a song")
+            } else {
+                next.sections = sections
+                next.looping = nil
+            }
+        case .loopSection:
+            let name = slug(op.section ?? "")
+            if name.isEmpty {
+                next.looping = nil
+            } else if next.sections.contains(where: { $0.name == name }) {
+                next.looping = name
+            } else {
+                warnings.append("no section '\(name)' to loop")
+            }
         }
     }
     return ApplyResult(song: next, record: record, warnings: warnings)
@@ -273,7 +297,7 @@ public func uniqueId(in song: Song, base: String) -> String {
 private let notSlug = JSRegex("[^a-z0-9_]+")
 private let slugEdges = JSRegex("^_+|_+$")
 
-private func slug(_ s: String) -> String {
+func slug(_ s: String) -> String {
     JS.slice(slugEdges.replace(notSlug.replace(JS.lowercase(s), with: "_", all: true), with: "", all: true), 0, 24)
 }
 

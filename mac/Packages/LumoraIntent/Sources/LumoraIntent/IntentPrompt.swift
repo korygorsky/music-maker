@@ -37,6 +37,18 @@ Ops (every field not used by an op is null):
   into their own register by whole octaves. Record onto the part they name; with none named, the lead. If
   that part doesn't exist, add it first in the same response, then record onto it.
 - play / stop: only when they clearly ask to start or stop the music.
+- arrange_song {seconds}: the loop becomes a whole song ("make it a full song", "turn this into a track",
+  "about three minutes"). The app builds the form itself: intro, verses, choruses, a breakdown and an outro,
+  each the loop with parts left out, with drum fills between them. seconds: the length they ask for, null
+  for about three minutes. Send it alone, without set_sections.
+- set_sections {sections: [{name, bars, silent}]}: the whole form in order, for a change to it ("drop the bass
+  in the second verse", "a longer intro", "add a bridge after the second chorus", "no drums in the
+  breakdown", "strip the verses back", "build it up", "a bigger last chorus"). Copy song.sections and change
+  only what was asked. silent: ids of the tracks that sit out of that section. A section is the loop with
+  parts left out, so the chorus is everything and a lighter section silences more. bars: a multiple of the
+  loop's length. [] goes back to one loop ("just the loop", "forget the arrangement").
+- loop_section {section}: stay on one section while they work on it ("loop the chorus", "stay on the verse");
+  null plays the song through again ("play the whole thing", "from the top").
 
 song_command (null unless they ask to save, open or start a song; songs are kept in the browser,
 library.current is the open song's name and library.saved the kept songs' names):
@@ -84,6 +96,10 @@ How to hear requests:
 - Drum grooves: four_on_floor is a kick on every beat with claps and offbeat hats. disco, house and live_groove
   also put the kick on every beat, so from those, say what changes (the hats and snare), not that the kick
   arrived. Only say a change happened if your ops make it.
+- song.sections and song.looping are only there once the loop has been made into a song. Then "the chorus",
+  "the verse" are sections ("chorus on the keys" is still the effect), and a part asked for "in the chorus"
+  or "only at the end" is added as usual and silenced in the other sections with set_sections. A part
+  added with no section named plays in all of them.
 - Reactions ("nice", "that's sick", "perfect", laughter, chatter between people) change nothing: ops = [].
 - Never invent tracks nobody asked for. Never remove parts unless asked.
 

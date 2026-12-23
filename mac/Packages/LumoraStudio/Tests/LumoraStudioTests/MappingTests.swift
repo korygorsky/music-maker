@@ -94,3 +94,77 @@ struct MappingTests {
         #expect(abs(clock.clockTime(hostSeconds: hostSeconds() - 0.5) - 1.0) < 0.01)
     }
 }
+
+@MainActor
+@Suite("A song with sections, played")
+struct SectionPlaybackTests {
+    private func loop() -> Song {
+        Song(bpm: 120, key: "C minor", style: "none", progression: [ChordSlot(chord: "Cm", bars: 1)],
+             tracks: [Track(.chords), Track(.bass), Track(.drums)], playing: true)
+    }
+
+    @Test("a loop made into a song starts from the top, and the stream says where it is")
+    func fromTheTop() throws {
+        let rig = try Rig()
+        rig.studio.session.load(loop(), takes: [])
+        rig.studio.start()
+        _ = try rig.engine.render(seconds: 5) // two and a half bars in
+        #expect(rig.engine.currentStep > 32)
+        #expect(rig.studio.playback.sectionText == nil)
+
+        var played: [PlayedNote] = []
+        let token = rig.engine.onSchedule { note, _ in played.append(note) }
+        var song = loop()
+        song.sections = [Section(name: "intro", bars: 2, silent: ["bass"]), Section(name: "chorus", bars: 2)]
+        rig.studio.session.load(song, takes: [])
+        _ = try rig.engine.render(seconds: 1)
+        #expect(rig.engine.currentStep < 16)
+        #expect(rig.studio.playback.sectionText == "intro 1/2")
+        #expect(rig.studio.stream.header.map(\.text).joined().contains(#""section": "intro 1/2""#))
+        // The bass sits the intro out, and is back for the chorus.
+        _ = try rig.engine.render(seconds: 2.5)
+        #expect(!played.contains { $0.trackID == "bass" } && played.contains { $0.trackID == "chords" })
+        _ = try rig.engine.render(seconds: 2.5)
+        #expect(played.contains { $0.trackID == "bass" && $0.absStep >= 32 })
+        #expect(rig.studio.playback.sectionText?.hasPrefix("chorus") == true)
+        _ = token
+    }
+
+    @Test("an edit to a song that's playing through doesn't send it back to the top")
+    func editsCarryOn() throws {
+        let rig = try Rig()
+        var song = loop()
+        song.sections = [Section(name: "intro", bars: 2), Section(name: "chorus", bars: 2)]
+        rig.studio.session.load(song, takes: [])
+        rig.studio.start()
+        _ = try rig.engine.render(seconds: 5)
+        song.bpm = 121
+        rig.studio.session.load(song, takes: [])
+        _ = try rig.engine.render(seconds: 0.5)
+        #expect(rig.engine.currentStep > 32)
+    }
+
+    @Test("said out loud: a full song, one section looped, and the song again")
+    func said() async throws {
+        let rig = try Rig() // no Claude: the offline rules read these
+        rig.studio.session.load(loop(), takes: [])
+        rig.studio.start()
+        await rig.say("make it a full song, about a minute")
+        let song = rig.studio.session.song
+        #expect(song.sections.map(\.name) == ["intro", "verse", "chorus", "outro"])
+        #expect(rig.studio.status.answer?.text == "A full song, 1:04")
+        #expect(rig.studio.stream.entries.contains { $0.text.contains(#""action": "arrange.build_song""#) && $0.text.contains(#""length": "1:04""#) })
+        _ = try rig.engine.render(seconds: 0.5)
+        #expect(rig.studio.playback.sectionText == "intro 1/8")
+
+        await rig.say("loop the chorus")
+        #expect(rig.studio.session.song.looping == "chorus")
+        _ = try rig.engine.render(seconds: 0.5)
+        #expect(rig.studio.playback.sectionText?.hasPrefix("chorus") == true)
+
+        await rig.say("play the whole song")
+        #expect(rig.studio.session.song.looping == nil)
+        _ = try rig.engine.render(seconds: 0.5)
+        #expect(rig.studio.playback.sectionText == "intro 1/8")
+    }
+}

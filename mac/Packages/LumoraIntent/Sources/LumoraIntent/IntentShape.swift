@@ -43,6 +43,15 @@ enum IntentShape {
         .init("track", track, "add_track / update_track: the complete track after the change", nullable: true),
         .init("track_id", .string, "remove_track; record_melody: the lead or vocal track that gets the take", nullable: true),
         .init("bars", .integer, "record_melody: how many bars to record (default: loop length)", nullable: true),
+        .init("sections", .array(section), "set_sections: the whole form, in order; [] for one loop", nullable: true),
+        .init("seconds", .number, "arrange_song: how long the song should run (null: about three minutes)", nullable: true),
+        .init("section", .string, "loop_section: the name of the section to stay on; null plays the song through", nullable: true),
+    ])
+
+    static let section = Shape.object("Section", [
+        .init("name", .string, "'intro', 'verse', 'chorus', 'bridge', 'breakdown', 'outro'..."),
+        .init("bars", .integer, "bars it lasts: a multiple of the loop's length, 1-64"),
+        .init("silent", .array(.string), "ids of the tracks that sit out of this section; [] plays the whole loop"),
     ])
 
     static let chordSlot = Shape.object("ChordSlot", [

@@ -350,7 +350,9 @@ public func parseLocally(_ transcript: String, song: Song, context ctx: LocalCon
         ?? touched.ids.compactMap { tracks[$0] }.first { $0.role != .perc }
         ?? fallbackTarget()
     if let fxTarget {
-        for (pattern, apply, label) in fxRules where pattern.test(text) {
+        // In a song with sections, "the chorus" is one of them, not the effect.
+        let fxText = song.sections.isEmpty ? text : theChorus.replace(text, with: "", all: true)
+        for (pattern, apply, label) in fxRules where pattern.test(fxText) {
             edit(fxTarget.id) { apply(&$0, text) }
             said.append(label)
         }
@@ -366,6 +368,10 @@ public func parseLocally(_ transcript: String, song: Song, context ctx: LocalCon
 
     if stopWords.test(text) { ops.append(Op(.stop)) }
     if playWords.test(text) { ops.append(Op(.play)) }
+    if let form = formRequest(text, song: song) {
+        ops.append(form.op)
+        said.append(form.reply)
+    }
 
     for id in touched.ids {
         guard let track = tracks[id] else { continue }
@@ -374,6 +380,38 @@ public func parseLocally(_ transcript: String, song: Song, context ctx: LocalCon
     if let record { ops.append(record) }
 
     return Intent(reply: said.isEmpty ? "" : JS.capitalize(said.joined(separator: ", ")), ops: ops, songCommand: nil)
+}
+
+// --- the song's form ---
+private let theChorus = JSRegex("\\bthe chorus\\b")
+private let wholeSong = "(?:whole|full|entire|complete) (?:song|track|tune|thing)"
+private let playThroughWords = JSRegex("\\b(?:play|hear) (?:me )?(?:the |it as a )?\(wholeSong)\\b|\\bfrom the top\\b")
+private let arrangeWords = JSRegex("\\b\(wholeSong)\\b|\\barrange (?:it|this|the song)\\b|\\b(?:turn|make) (?:it|this) into a song\\b|\\bsong structure\\b")
+private let oneLoopWords = JSRegex("\\b(?:just|only|back to) the loop\\b|\\b(?:no|remove the|drop the|lose the) (?:sections|arrangement|structure)\\b")
+private let loopSectionWords = JSRegex("\\b(?:loop|stay on|keep (?:it )?on|work on|go to|just|only) (?:the )?(intro|verse|chorus|breakdown|outro)\\b")
+private let minutesWords = JSRegex("\\b(\\d+(?:\\.\\d+)?|a|one|two|three|four|five|six) ?(?:-| )?(?:and a (half) )?min(?:ute)?s?\\b")
+private let secondsWords = JSRegex("\\b(\\d{2,3}) ?(?:seconds|secs)\\b")
+private let minuteCounts: [String: Double] = ["a": 1, "one": 1, "two": 2, "three": 3, "four": 4, "five": 5, "six": 6]
+
+/// "Make it a full song, about three minutes", "loop the chorus", "play the whole song", "back to just the loop".
+private func formRequest(_ text: String, song: Song) -> (op: Op, reply: String)? {
+    if oneLoopWords.test(text) { return song.sections.isEmpty ? nil : (Op(.setSections, sections: []), "back to the loop") }
+    if let name = loopSectionWords.exec(text).flatMap({ $0[1] }) {
+        guard song.sections.contains(where: { $0.name == name }) else { return nil }
+        return (Op(.loopSection, section: name), "looping the \(name)")
+    }
+    let through = playThroughWords.test(text)
+    if through, !song.sections.isEmpty { return (Op(.loopSection, section: nil), "the whole song") }
+    guard through || arrangeWords.test(text), song.tracks.contains(where: { !$0.muted }) else { return nil }
+    var seconds: Double?
+    if let m = minutesWords.exec(text), let said = m[1], let count = minuteCounts[said] ?? Double(said) {
+        seconds = (count + (m[2] == nil ? 0 : 0.5)) * 60
+    } else if let s = secondsWords.exec(text).flatMap({ $0[1] }).flatMap({ Double($0) }) {
+        seconds = s
+    }
+    var arranged = song
+    arranged.sections = arrangeSong(song, seconds: seconds ?? defaultSongSeconds)
+    return (Op(.arrangeSong, seconds: seconds), "a full song, \(clockText(songSeconds(arranged)))")
 }
 
 // Asking for a singer ("add a female vocal"): a vocal part, not a request to sing a line yourself.
