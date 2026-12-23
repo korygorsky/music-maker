@@ -107,7 +107,8 @@ pass either way). With nvm, `nvm use 22` first. `npm run typecheck` covers `scri
 - **A failed save isn't forgotten.** The web app counts a song as saved before it knows, so a save that fails is only
   made up for by the next edit. Here the song still needs saving: it's tried again every 10 seconds and by every later
   flush (quitting, leaving the app). Until it's saved it stays open, and opening or starting another song says why it
-  won't. The warning comes again if saving works and then fails once more.
+  won't, and quitting asks first. The warning comes again if saving works and then fails once more. A list damaged
+  while the app runs is moved aside then, not at the next launch.
 - **Saving a song leaves the others alone.** Their JSON is written back as it was, fields this version doesn't know
   included; the web app writes back only what it read. The song being saved does lose such fields. The list is read
   into memory once and again only when what's stored has changed, so a large library doesn't slow every save.

@@ -71,13 +71,15 @@ public final class Producer {
         let applied = session.apply(said: text, intent: interpretation.intent)
         var answer = interpretation.intent.reply
         var songEvent: SongEvent?
+        var record = applied.result.record
         if let command = interpretation.intent.songCommand {
             let outcome = songs.run(command)
             answer = outcome.answer ?? answer
             songEvent = outcome.event
+            // Opening or starting a song replaces this one: a recording asked for in the same breath has no track
+            // left. If it couldn't be opened or started, the recording was still meant for it, not for this song.
+            if session.generation != generation || (command.action != .save && outcome.event == nil) { record = nil }
         }
-        // Opening or starting a song replaces this one: a recording asked for in the same breath has no track left.
-        let record = session.generation == generation ? applied.result.record : nil
         return Turn(
             said: text,
             interpretation: interpretation,

@@ -111,6 +111,15 @@ import Testing
         #expect(await producer.say("open the other one").answer == "Which song?")
     }
 
+    @Test func `a recording meant for a song that couldn't be opened isn't made on this one`() async {
+        let lead = Op(.addTrack, track: Track(.lead))
+        let sing = Op(.recordMelody, trackId: "lead", bars: 4)
+        let transport = ReplayTransport(["load nothing and I'll sing": .answer(.reply("ok", [lead, sing], command: SongCommand(.load, name: "Nothing")))])
+        let turn = await producer(transport).say("load nothing and I'll sing")
+        #expect(turn.answer == "No song called “Nothing”")
+        #expect(turn.record == nil)
+    }
+
     @Test func `a recording asked for is handed to the app`() async {
         let lead = Op(.addTrack, track: Track(.lead))
         let transport = ReplayTransport(["let me sing the lead": .answer(.reply("Sing on the next bar", [lead, Op(.recordMelody, trackId: "lead", bars: 4)]))])

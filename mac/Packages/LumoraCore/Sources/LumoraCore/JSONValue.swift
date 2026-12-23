@@ -44,6 +44,17 @@ extension JSONValue {
         self = value
     }
 
+    /// Parses a JSON array, giving each item with the text it was written as, down to the digits of its numbers.
+    /// Throws if it's malformed or not an array.
+    static func items(parsing data: Data) throws -> [(value: JSONValue, text: String)] {
+        var reader = Reader(bytes: [UInt8](data))
+        reader.skipSpace()
+        let items = try reader.array().map { (value: $0.value, text: String(decoding: reader.bytes[$0.range], as: UTF8.self)) }
+        reader.skipSpace()
+        guard reader.atEnd else { throw reader.fail("text after the value") }
+        return items
+    }
+
     /// The value as compact JSON text, keys in order.
     public var text: String {
         var out = ""
@@ -159,24 +170,7 @@ private struct Reader {
                 return .object(members)
             }
         case UInt8(ascii: "["):
-            i += 1
-            var items: [JSONValue] = []
-            skipSpace()
-            if try peek() == UInt8(ascii: "]") {
-                i += 1
-                return .array(items)
-            }
-            while true {
-                skipSpace()
-                items.append(try value())
-                skipSpace()
-                if try peek() == UInt8(ascii: ",") {
-                    i += 1
-                    continue
-                }
-                try expect(UInt8(ascii: "]"))
-                return .array(items)
-            }
+            return .array(try array().map(\.value))
         case UInt8(ascii: "\""): return .string(try string())
         case UInt8(ascii: "t"): return try literal("true", .bool(true))
         case UInt8(ascii: "f"): return try literal("false", .bool(false))
@@ -186,6 +180,30 @@ private struct Reader {
             while i < bytes.count, "+-0123456789.eE".utf8.contains(bytes[i]) { i += 1 }
             guard i > start, let n = Double(String(decoding: bytes[start..<i], as: UTF8.self)) else { throw fail("expected a value") }
             return .number(n)
+        }
+    }
+
+    /// An array's items, and where each one's text is.
+    mutating func array() throws -> [(value: JSONValue, range: Range<Int>)] {
+        try expect(UInt8(ascii: "["))
+        var items: [(value: JSONValue, range: Range<Int>)] = []
+        skipSpace()
+        if try peek() == UInt8(ascii: "]") {
+            i += 1
+            return items
+        }
+        while true {
+            skipSpace()
+            let start = i
+            let item = try value()
+            items.append((item, start..<i))
+            skipSpace()
+            if try peek() == UInt8(ascii: ",") {
+                i += 1
+                continue
+            }
+            try expect(UInt8(ascii: "]"))
+            return items
         }
     }
 

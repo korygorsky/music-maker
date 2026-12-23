@@ -159,12 +159,10 @@ private struct Shelf {
 
     /// Throws when the text isn't a list.
     init(reading text: String) throws {
-        guard case .array(let entries) = try JSONValue(parsing: Data(text.utf8)) else { throw StorageError.damaged }
         let decoder = JSONDecoder()
         var read: [Entry] = []
-        for entry in entries {
-            let json = entry.text
-            if let song = try? decoder.decode(StoredSong.self, from: Data(json.utf8)) { read.append(Entry(song, json: json)) } else { unreadable.append(json) }
+        for (entry, json) in try JSONValue.items(parsing: Data(text.utf8)) {
+            if let song = try? decoder.decode(StoredSong.self, from: entry.data) { read.append(Entry(song, json: json)) } else { unreadable.append(json) }
         }
         replaceSongs(read)
     }
@@ -180,8 +178,8 @@ public final class SongLibrary {
     public static let maxDrafts = 20
 
     private let store: KeyValueStore
-    /// The list as last read or written, and the text it stands for: good for as long as that's what is stored.
-    private var known: (text: String, shelf: Shelf)?
+    /// The list as last read or written, and the bytes it stands for: good for as long as those are what's stored.
+    private var known: (bytes: Data, shelf: Shelf)?
 
     public init(store: KeyValueStore) {
         self.store = store
@@ -193,18 +191,29 @@ public final class SongLibrary {
     /// Looks the stored songs over, before anything is saved. Returns what the person should know, if some can't
     /// be read. A list that's damaged is moved aside, so songs can be kept again without writing over it.
     public func check() -> String? {
+        if let moved = setDamagedListAside() { return moved }
         do {
             let lost = try shelf().unreadable.count
             guard lost > 0 else { return nil }
             return "\(lost == 1 ? "1 song" : "\(lost) songs") can't be read by this version of Lumora. \(lost == 1 ? "It's" : "They're") still kept, but not shown."
         } catch StorageError.damaged {
-            do {
-                return "Your saved songs can't be read, so Lumora starts a new list. The old one is kept: \(try store.setAside(Self.songsKey))"
-            } catch {
-                return "Your saved songs can't be read or moved aside. Songs won't be kept until that's fixed."
-            }
+            return "Your saved songs can't be read or moved aside. Songs won't be kept until that's fixed."
         } catch {
             return "Your saved songs can't be opened. Songs won't be kept until that's fixed."
+        }
+    }
+
+    /// Moves a list that's damaged out of the way, so songs can be kept again without writing over it. Returns what
+    /// the person should know, or nil if it isn't damaged or can't be moved.
+    func setDamagedListAside() -> String? {
+        do {
+            _ = try shelf()
+            return nil
+        } catch StorageError.damaged {
+            guard let place = try? store.setAside(Self.songsKey) else { return nil }
+            return "Your saved songs can't be read, so Lumora starts a new list. The old one is kept: \(place)"
+        } catch {
+            return nil
         }
     }
 
@@ -263,10 +272,11 @@ public final class SongLibrary {
     /// (StorageError.damaged when it never will be).
     private func shelf() throws -> Shelf {
         guard let text = try store.value(forKey: Self.songsKey) else { return Shelf() }
-        if let known, known.text == text { return known.shelf }
+        let bytes = Data(text.utf8)
+        if let known, known.bytes == bytes { return known.shelf }
         do {
             let shelf = try Shelf(reading: text)
-            known = (text, shelf)
+            known = (bytes, shelf)
             return shelf
         } catch {
             throw StorageError.damaged
@@ -280,7 +290,7 @@ public final class SongLibrary {
             shelf.replaceSongs(try edit(shelf.songs))
             let text = shelf.text
             let result = write(Self.songsKey, text)
-            if result.succeeded { known = (text, shelf) }
+            if result.succeeded { known = (Data(text.utf8), shelf) }
             return result
         } catch {
             return .failed("Can't read the songs already kept")

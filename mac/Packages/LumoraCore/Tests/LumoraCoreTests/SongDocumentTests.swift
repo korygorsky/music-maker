@@ -68,10 +68,12 @@ private struct Setup<Store: KeyValueStore> {
 private final class Disk: KeyValueStore {
     let kept = MemoryStore()
     var isFull = false
+    /// Files that can't be written even when there's room.
+    var locked: Set<String> = []
 
     func value(forKey key: String) throws -> String? { try kept.value(forKey: key) }
     func setValue(_ value: String, forKey key: String) throws {
-        if isFull { throw StorageError.full }
+        if isFull || locked.contains(key) { throw StorageError.full }
         try kept.setValue(value, forKey: key)
     }
     func setAside(_ key: String) throws -> String { try kept.setAside(key) }
@@ -282,6 +284,79 @@ struct SongDocumentTests {
         s.store.isFull = false
         #expect(s.doc.open(a) == .ok(name: "A"))
         #expect(s.library.get(b)?.song.bpm == 90)
+    }
+
+    @Test func notRememberingWhichSongIsOpenBlocksNothingAndIsMadeUpFor() {
+        let s = Setup(store: Disk())
+        s.addBass()
+        s.doc.save("A")
+        let a = s.doc.openId
+        s.store.locked = [SongLibrary.openKey]
+        #expect(s.doc.startNew().succeeded)
+        s.addBass()
+        #expect(s.doc.save("B") == .ok(name: "B"))
+        #expect(s.doc.open(a).succeeded)
+        #expect(s.doc.startNew().succeeded)
+        #expect(s.doc.open(s.library.find(named: "B")!.id).succeeded)
+        #expect(s.switches.problems.isEmpty)
+        #expect(s.library.open()?.name == "A")
+        s.store.locked = []
+        s.doc.flush() // nothing to save, but this is still owed
+        #expect(s.library.open()?.name == "B")
+    }
+
+    @Test func aFailedSaveIsToldEvenAfterRememberingTheOpenSongFailed() {
+        let s = Setup(store: Disk())
+        s.addBass()
+        s.doc.save("A")
+        let a = s.doc.openId
+        s.doc.startNew()
+        s.store.isFull = true
+        #expect(s.doc.open(a).succeeded) // nothing to save, so nothing is lost
+        #expect(s.switches.problems.isEmpty)
+        s.session.setTempo(90)
+        s.time.advance(milliseconds: 500)
+        #expect(s.switches.problems == ["The disk is full: “A” isn't saved yet. Lumora keeps trying."])
+    }
+
+    @Test func anEditThatChangesNothingIsntSaved() {
+        let s = Setup(store: Disk())
+        s.addBass()
+        s.doc.save("A")
+        let a = s.doc.openId
+        s.doc.startNew()
+        s.addBass()
+        s.doc.save("B")
+        s.store.isFull = true
+        s.session.replaceSong(s.session.song) // as a sentence with no edits does ("load A")
+        #expect(s.doc.open(a) == .ok(name: "A"))
+        #expect(s.switches.problems.isEmpty)
+    }
+
+    @Test func aListDamagedWhileTheAppRunsIsMovedAsideSoTheSongIsKept() {
+        let s = Setup(store: Disk())
+        s.addBass()
+        s.doc.save("A")
+        s.store.kept.data[SongLibrary.songsKey] = "[{\"id\":\"a\",\"na"
+        s.session.setTempo(90)
+        #expect(s.doc.flush() == .ok)
+        #expect(s.library.list().map(\.song.bpm) == [90])
+        #expect(s.store.kept.data.values.contains("[{\"id\":\"a\",\"na"))
+        #expect(s.switches.problems.count == 1 && s.switches.problems[0].contains("The old one is kept"))
+    }
+
+    @Test func takingOutTheLastTrackOfAKeptSongIsSaved() {
+        let s = Setup(store: Disk())
+        s.addBass()
+        s.doc.save("A")
+        var empty = s.session.song
+        empty.tracks = []
+        s.session.replaceSong(empty)
+        s.store.isFull = true
+        #expect(!s.doc.flush().succeeded)
+        s.store.isFull = false
+        #expect(s.doc.flush() == .ok)
+        #expect(s.library.list().map(\.song.tracks.count) == [0])
     }
 
     @Test func aNameThatCouldntBeSavedIsKeptOnceSavingWorks() {

@@ -67,8 +67,19 @@ public final class SongDocument {
     private let scheduler: Scheduler
     private let now: () -> Date
     private var pending: ScheduledWork?
-    private var dirty = false // edited since it was last kept
+    private var kept: Contents? // the open song as it was last kept; nil if it never was
+    private var owesOpenId = false // which song is open changed, and that isn't stored yet
     private var warned = false // saving fails, and that's been said
+
+    /// What's kept of a song. It needs saving when this differs from what was kept, however it came to.
+    private struct Contents: Equatable {
+        var name: String
+        var draft: Bool
+        var song: Song
+        var takes: [MelodyTake]
+    }
+
+    private var contents: Contents { Contents(name: name, draft: draft, song: session.song, takes: session.takes) }
 
     public init(library: SongLibrary, session: Session, events: Events, scheduler: Scheduler = MainActorScheduler(), now: @escaping () -> Date = Date.init) {
         self.library = library
@@ -81,7 +92,6 @@ public final class SongDocument {
         // isn't an edit, so it's never saved just for being opened or left.
         session.subscribe { [weak self] change in
             guard let self, change == .edit else { return }
-            dirty = true
             scheduleSave(after: Self.autosaveDelay)
         }
     }
@@ -101,25 +111,39 @@ public final class SongDocument {
     public func flush() -> SaveResult {
         pending?.cancel()
         pending = nil
-        guard dirty else { return .ok }
         let result = keep()
-        dirty = !result.succeeded
         if case .failed(let error) = result {
             warn("\(error): “\(name)” isn't saved yet. Lumora keeps trying.")
             scheduleSave(after: Self.retryDelay)
         } else {
             warned = false
         }
+        storeOpenId()
         return result
     }
 
     private func keep() -> SaveResult {
-        let song = session.song
-        let takes = session.takes
-        if song.tracks.isEmpty, takes.isEmpty, library.get(openId) == nil { return .ok }
+        let contents = contents
+        if contents == kept || (kept == nil && contents.song.tracks.isEmpty && contents.takes.isEmpty) { return .ok }
         let savedAt = (now().timeIntervalSince1970 * 1000).rounded(.down)
-        let kept = library.put(StoredSong(id: openId, name: name, draft: draft, savedAt: savedAt, song: song, takes: takes))
-        return kept.succeeded ? library.setOpen(openId) : kept
+        let entry = StoredSong(id: openId, name: name, draft: draft, savedAt: savedAt, song: contents.song, takes: contents.takes)
+        var result = library.put(entry)
+        // A list damaged since launch would refuse this song for good.
+        if !result.succeeded, let moved = library.setDamagedListAside() {
+            events.onStorageProblem(moved)
+            result = library.put(entry)
+        }
+        if result.succeeded {
+            kept = contents
+            owesOpenId = true
+        }
+        return result
+    }
+
+    /// Remembers which song is open. If that fails no song is lost, only the next launch opens another one, so it's
+    /// not worth a word: every later flush tries again.
+    private func storeOpenId() {
+        if owesOpenId { owesOpenId = !library.setOpen(openId).succeeded }
     }
 
     /// Saves the open song, under a new name if one is given (a draft becomes a named song). A name another
@@ -135,7 +159,6 @@ public final class SongDocument {
         if let taken = library.find(named: tidy), taken.id != openId { return .failed("There's already a song called “\(taken.name)”") }
         name = tidy
         draft = false
-        dirty = true // a new name is a change
         return saved()
     }
 
@@ -166,7 +189,7 @@ public final class SongDocument {
         name = draftName(at: now())
         draft = true
         session.load(.empty(), takes: [])
-        switched()
+        switched(kept: nil)
         return .ok(name: name)
     }
 
@@ -188,11 +211,13 @@ public final class SongDocument {
         name = stored.name
         draft = stored.draft
         session.load(stored.song, takes: stored.takes)
-        switched()
+        switched(kept: contents)
     }
 
-    private func switched() {
-        if case .failed(let error) = library.setOpen(openId) { warn("\(error): the next launch may open another song.") }
+    private func switched(kept: Contents?) {
+        self.kept = kept
+        owesOpenId = true
+        storeOpenId()
         events.onSwitch(self)
     }
 

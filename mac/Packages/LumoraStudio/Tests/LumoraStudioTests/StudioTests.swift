@@ -291,8 +291,9 @@ struct KeepingSongsTests {
         #expect(rig.studio.songs.isOpen && rig.studio.songs.note.contains("stays open until it's saved"))
         #expect(rig.studio.session.song == song)
         #expect(rig.studio.stream.entries.contains { $0.text.contains("Lumora keeps trying") })
+        #expect(rig.studio.saveNow()?.hasPrefix("The disk is full: “Draft · ") == true) // what quitting asks about
         disk.isFull = false
-        rig.studio.saveNow()
+        #expect(rig.studio.saveNow() == nil)
         #expect(try Rig(store: disk).studio.session.song == song)
     }
 
