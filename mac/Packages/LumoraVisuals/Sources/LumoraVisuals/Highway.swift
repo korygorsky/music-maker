@@ -78,7 +78,8 @@ struct Highway {
     mutating func move(to position: Double) {
         let now = Int((position / Double(stepsPerBar)).rounded(.down))
         guard now != bar else { return }
-        let wanted = max(0, now - Self.barsBehind)...(now + Self.barsAhead)
+        // Before the song's start there are no bars; a position far before it still has a road.
+        let wanted = max(0, now - Self.barsBehind)...max(0, now + Self.barsAhead)
         // A score nothing on the road plays any more is forgotten, and its parts give up their lanes.
         let first = wanted.lowerBound * stepsPerBar
         if let current = playing.lastIndex(where: { $0.from <= first }), current > 0 {

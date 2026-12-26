@@ -5,7 +5,7 @@ import Observation
 
 /// The picture is drawn for when the device says its sound is heard. Where the device is wrong, this finds by how
 /// much: turn it on, tap the beat as you hear it, and after a few steady taps the picture moves to match. What it
-/// finds is kept, and used again next time.
+/// finds is kept, and used again next time, whatever is plugged in then: after changing headphones, tap again.
 @MainActor
 @Observable
 public final class LineUp {
@@ -19,13 +19,12 @@ public final class LineUp {
     @ObservationIgnored private var test = TapTest()
     @ObservationIgnored private let engine: AudioEngine
     @ObservationIgnored private let store: KeyValueStore
-    static let key = "pictureTrim"
+    static let key = "music-maker.pictureTrim"
 
     init(engine: AudioEngine, store: KeyValueStore) {
         self.engine = engine
         self.store = store
-        let kept = (try? store.value(forKey: Self.key)).flatMap { $0 }.flatMap(Double.init) ?? 0
-        trim = TapTest.corrected(0, by: kept.isFinite ? kept : 0)
+        trim = TapTest.inRange((try? store.value(forKey: Self.key)).flatMap { $0 }.flatMap(Double.init) ?? 0)
         engine.pictureTrim = trim
     }
 
@@ -46,9 +45,9 @@ public final class LineUp {
         isOn = false
     }
 
-    /// What the button says.
+    /// What the button says. While on, pressing it gives up; the taps come from the tap button or its key.
     public var label: String {
-        if isOn { return taps == 0 ? "TAP THE BEAT AS YOU HEAR IT" : "KEEP TAPPING · \(taps)/\(TapTest.tapsNeeded)" }
+        if isOn { return test.isUnsteady ? "CANCEL · UNSTEADY, KEEP TAPPING" : "CANCEL · \(taps)/\(TapTest.tapsNeeded) TAPS" }
         let ms = Int((trim * 1000).rounded())
         return ms == 0 ? "LINE UP" : "LINE UP · \(ms > 0 ? "+" : "")\(ms) MS"
     }

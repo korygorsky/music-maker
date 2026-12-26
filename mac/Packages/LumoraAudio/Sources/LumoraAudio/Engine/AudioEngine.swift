@@ -118,7 +118,7 @@ public final class AudioEngine {
         bpm = 120
         if mode == .offline {
             try engine.start()
-            clockTime.heardDelay = masterLatency
+            clockTime.heardDelay = heardDelay
         } else {
             configObserver = NotificationCenter.default.addObserver(
                 forName: .AVAudioEngineConfigurationChange, object: engine, queue: .main
@@ -193,14 +193,18 @@ public final class AudioEngine {
         if !engine.isRunning { try engine.start() }
         if mode == .realtime { startPump() }
         // Here because this is where a new device is taken up: `deviceChanged` comes through too.
-        clockTime.heardDelay = masterLatency + outputLatency + pictureTrim
+        clockTime.heardDelay = heardDelay
     }
 
+    /// How long after a moment on the audio clock the picture takes it to be heard.
+    private var heardDelay: Double { masterLatency + outputLatency + pictureTrim }
+
     /// How much later the sound is heard than the device says, in seconds: some outputs, wireless ones above
-    /// all, report less delay than they have. It moves `heardPosition`, and so the picture, and nothing else.
-    /// `TapTest` finds it.
+    /// all, report less delay than they have. It moves what is shown: `heardPosition`, and when listeners are
+    /// told a note is heard. It moves no sound, and not when a sung take is taken to have been heard: a tapped
+    /// reading has the tapper's own earliness in it. One value for every device. `TapTest` finds it.
     public var pictureTrim: Double = 0 {
-        didSet { clockTime.heardDelay = masterLatency + outputLatency + pictureTrim }
+        didSet { clockTime.heardDelay = heardDelay }
     }
 
     /// Whether the audio clock is moving. False until `start()` (offline engines start themselves), and once
@@ -334,13 +338,13 @@ public final class AudioEngine {
     public var arrival: Arrival { onItsWay == nil ? .now : .waiting(step: scheduler.landingStep) }
 
     /// Where the song is as heard at a host-clock moment (seconds, as `CACurrentMediaTime()`), in steps and parts
-    /// of a step: the clock's position moved back by the master chain's and the device's delay, so a picture drawn
+    /// of a step: the clock's position moved back by the master chain's and the device's delay and `pictureTrim`, so a picture drawn
     /// from it lines up with the ear. Call it from any thread. Nil while stopped and before the device has
     /// started. Offline there is no host clock: the moment is on the audio clock. Just after play or a jump it
     /// is a little before the step it starts from, so the first note is seen to arrive.
     public nonisolated func heardPosition(atHost host: Double) -> Double? {
         guard let zero = mode == .offline ? 0 : clockTime.hostAtZero else { return nil }
-        return scheduler.position(now: Int64(((host - zero - clockTime.heardDelay) * sampleRate).rounded()), runUp: true)
+        return scheduler.position(now: Int64(((host - zero - clockTime.heardDelay) * sampleRate).rounded()), runUp: scheduler.startLead + clockTime.heardDelay)
     }
 
     /// The step a waiting change lands on at the earliest; nil when nothing is waiting.
@@ -448,7 +452,7 @@ public final class AudioEngine {
     private func deliver(_ notes: [PlayedNote]) {
         scheduler.takeLanded().map(didLand)
         guard !notes.isEmpty else { return }
-        let toHeard = heardAt(0) ?? masterLatency // asks the device, so once for them all
+        let toHeard = (heardAt(0) ?? masterLatency) + pictureTrim // asks the device, so once for them all
         for note in notes { listeners.values.forEach { $0(note, note.time + toHeard) } }
     }
 
