@@ -173,3 +173,72 @@ struct SectionPlaybackTests {
         #expect(rig.studio.playback.sectionText == "intro 1/8")
     }
 }
+
+@MainActor
+@Suite("The song strip")
+struct SongStripTests {
+    private func loop() -> Song {
+        Song(bpm: 120, key: "C minor", style: "none", progression: [ChordSlot(chord: "Cm", bars: 2), ChordSlot(chord: "Fm7", bars: 2)],
+             tracks: [Track(.chords), Track(.drums)], playing: true)
+    }
+
+    private func song() -> Song {
+        var song = loop()
+        song.form = SongForm(sections: [Section(name: "intro", bars: 4), Section(name: "pre_chorus", bars: 8), Section(name: "chorus", bars: 4)])
+        return song
+    }
+
+    @Test("a loop is laid out as its chords, a song as its sections")
+    func laidOut() {
+        let chords = SongMap(loop())
+        #expect(chords.parts.map(\.label) == ["Cm", "Fm7"] && chords.parts.map(\.startBar) == [0, 2])
+        #expect(!chords.isSong && chords.totalBars == 4)
+        #expect(chords.bar(atStep: 72) == 0.5) // the loop goes round
+        #expect(chords.placeText(atBar: 2.5) == "Fm7, bar 3 of 4" && chords.clockText(atBar: 2.5) == "3 / 4")
+        #expect(SongMap(.empty()).parts.map(\.bars) == [4])
+
+        let sections = SongMap(song())
+        #expect(sections.parts.map(\.label) == ["intro", "pre chorus", "chorus"] && sections.totalBars == 16)
+        #expect(sections.placeText(atBar: 5.2) == "pre chorus, bar 2 of 8")
+        #expect(sections.clockText(atBar: 5) == "0:10 / 0:32")
+        #expect(sections.step(forBar: 12) == 192)
+    }
+
+    @Test("while a section loops, the playhead and a jump keep to it")
+    func looping() {
+        var looped = song()
+        looped.form?.looping = 1
+        let map = SongMap(looped)
+        #expect(map.played == 4..<12)
+        #expect(map.bar(atStep: 0) == 4 && map.bar(atStep: 8 * 16 + 8) == 4.5)
+        #expect(map.step(forBar: 6) == 32)
+        #expect(map.step(forBar: 0) == 0 && map.step(forBar: 15) == 7 * 16)
+    }
+
+    @Test("a jump along the strip carries on from that bar, and the strip follows")
+    func jumping() throws {
+        let rig = try Rig()
+        var played: [PlayedNote] = []
+        let token = rig.engine.onSchedule { note, _ in played.append(note) }
+        rig.studio.session.load(song(), takes: [])
+        #expect(rig.studio.strip.bar() == nil) // nothing plays before Start
+        rig.studio.start()
+        _ = try rig.engine.render(seconds: 1)
+        #expect(rig.studio.strip.map.isSong)
+        let before = try #require(rig.studio.strip.bar())
+        #expect(before > 0.3 && before < 0.6)
+
+        rig.studio.scrub(toBar: 12)
+        _ = try rig.engine.render(seconds: 1)
+        let after = try #require(rig.studio.strip.bar())
+        #expect(after > 12.3 && after < 12.6)
+        #expect(rig.studio.playback.sectionText == "chorus 1/4")
+        #expect(played.contains { $0.absStep == 192 } && !played.contains { (16..<192).contains($0.absStep) })
+
+        // Paused, there is no playhead and nowhere to jump.
+        rig.studio.togglePlaying()
+        rig.studio.scrub(toBar: 3)
+        #expect(rig.studio.strip.bar() == nil)
+        _ = token
+    }
+}

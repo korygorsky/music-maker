@@ -44,6 +44,7 @@ public final class Studio {
     public let status = StatusLine()
     public let hud = NoteHud()
     public let chips = TrackChips()
+    public let strip: SongStrip
     public let tapButton: TapButton
     public let micMeter: MicMeter
     @ObservationIgnored public private(set) lazy var songs = SongsPanel(
@@ -104,6 +105,7 @@ public final class Studio {
         scheduler = parts.scheduler
         makeRecognizer = parts.recognizer
         playback = Playback(engine: parts.engine)
+        strip = SongStrip(engine: parts.engine)
         let stream = StreamLog(scheduler: parts.scheduler, clock: parts.clock)
         let tapButton = TapButton(scheduler: parts.scheduler)
         let status = status
@@ -217,6 +219,7 @@ public final class Studio {
         tapButton.showTempo(song.bpm)
         isPlaying = song.playing
         chips.show(song)
+        strip.show(song)
         stream.showSession(song, section: playback.sectionText)
     }
 
@@ -339,6 +342,14 @@ public final class Studio {
     }
 
     /// A chip was clicked: that track goes quiet, or comes back.
+    /// Jumps to the top of a bar along the song strip. Not under someone singing: the take is counting bars
+    /// from where the song was.
+    public func scrub(toBar bar: Int) {
+        guard isStarted, !takes.isSinging else { return }
+        strip.jump(toBar: bar)
+        stream.showSession(session.song, section: playback.sectionText)
+    }
+
     public func toggleTrack(_ id: String) {
         guard let muted = session.toggleTrack(id) else { return }
         stream.log(muted ? "track.mute" : "track.unmute", StreamField("track", .string(id)))

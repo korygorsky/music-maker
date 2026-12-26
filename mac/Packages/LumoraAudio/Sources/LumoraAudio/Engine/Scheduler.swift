@@ -76,6 +76,26 @@ final class Scheduler: Sendable {
         }
     }
 
+    /// Carries on from `step` instead of where it was, `startLead` after `now`. Notes already placed (the next
+    /// tenth of a second) still sound. Does nothing while stopped: play starts from the top.
+    func seek(to step: Int, now: Int64) {
+        state.withLock { s in
+            guard s.playing else { return }
+            s.epoch += 1
+            s.nextStep = max(0, step)
+            s.nextStepTime = Double(now) + startLead * sampleRate
+            s.lastNow = now
+        }
+    }
+
+    /// Where the transport is at `now`, in steps and parts of a step, for drawing a playhead. Nil while stopped.
+    func position(now: Int64) -> Double? {
+        state.withLock { s in
+            guard s.playing else { return nil }
+            return max(0, Double(s.nextStep) - (s.nextStepTime - Double(now)) / stepFrames(s.bpm))
+        }
+    }
+
     private func stepFrames(_ bpm: Double) -> Double { 60 / bpm / 4 * sampleRate }
 
     /// The next bar line at least `minLead` seconds after `now`: its sample time and bar number.
