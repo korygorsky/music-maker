@@ -41,10 +41,10 @@ struct TunnelSimulation {
     private(set) var highway = Highway()
     private(set) var position: Double = 0
     /// A frame that moves the song further than this, in steps, or back by more than `wobble`, is a jump: nothing
-    /// it passed over sounded. A jump or a start lands on a step, and what sounds within `startWindow` of it fires.
+    /// it passed over sounded, so nothing fires in that frame. A jump or a start lands a little before the step it
+    /// plays from (the engine's run-up), so the first notes are still ahead and fire as they're reached.
     static let mostStepsAFrame = 4.0
     static let wobble = 0.5
-    static let startWindow = 0.25
     private var isStopped = true
     /// What the background's colours are multiplied by; it eases toward the colour of the section the line is in.
     private(set) var tint: SIMD3<Float> = .one
@@ -96,7 +96,7 @@ struct TunnelSimulation {
         // The clock can read a hair early while the tempo eases; the road doesn't go back for that.
         if !isStopped, moved <= 0, moved > -Self.wobble { return highway.move(to: position) }
         let jumped = isStopped || moved < 0 || moved > Self.mostStepsAFrame
-        let last = jumped ? heard - Self.startWindow : position
+        let last = jumped ? heard : position
         position = heard
         highway.move(to: position)
         struck = Highway.crossed(highway.marks, from: last, to: position)

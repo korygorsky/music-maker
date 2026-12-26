@@ -98,6 +98,112 @@ struct RoadTests {
         #expect(Score(song: Self.loop).notes(in: lands..<(lands + 32)) != Score(song: Self.walking).notes(in: lands..<(lands + 32)))
     }
 
+    /// When the first note of each part reached the line, against when it was heard.
+    static func firstNotes(_ road: Road, from start: Double, step first: Int = 0) -> [(seen: Double, heard: Double)] {
+        return road.rig.played.filter { $0.time >= start && $0.absStep == first }.compactMap { note in
+            road.seen.first { $0.time >= start && $0.note == Road.Note(note.trackID, Double(note.absStep) + note.event.offset) }
+                .map { ($0.time, note.time + road.rig.engine.masterLatency) }
+        }
+    }
+
+    @Test func `the first notes reach the line as they're heard, not when play is pressed`() throws {
+        let road = Road()
+        road.playback.update(Self.loop, takes: [])
+        try road.run(1)
+        let first = Self.firstNotes(road, from: 0)
+        #expect(first.count >= 2)
+        // Within the frame they're heard in, not the frame the song started in.
+        for note in first { #expect(note.seen >= note.heard - 0.001 && note.seen <= note.heard + 1.0 / 60 + 0.001) }
+        #expect(try #require(first.first).heard > 2.0 / 60)
+        // And after a jump.
+        road.playback.playFromTheTop()
+        let from = road.now
+        try road.run(1)
+        let again = Self.firstNotes(road, from: from)
+        #expect(again.count >= 2)
+        for note in again { #expect(note.seen >= note.heard - 0.001 && note.seen <= note.heard + 1.0 / 60 + 0.001) }
+    }
+
+    @Test func `a jump into the middle of the song strikes only what is heard after it`() throws {
+        let road = Road()
+        road.playback.update(Self.loop, takes: [])
+        try road.run(2)
+        road.rig.engine.seek(toStep: 64)
+        let from = road.now
+        try road.run(2)
+        // Nothing from before the step it jumped to: those were never heard.
+        let after = road.seen.filter { $0.time >= from }
+        #expect(after.count > 10 && after.allSatisfy { $0.note.step >= 63_900 })
+        let first = Self.firstNotes(road, from: from, step: 64)
+        #expect(first.count >= 2)
+        for note in first { #expect(note.seen >= note.heard - 0.001 && note.seen <= note.heard + 1.0 / 60 + 0.001) }
+    }
+
+    @Test func `the heard position is never far before where the song starts, whatever the clock reads`() throws {
+        let road = Road()
+        road.rig.engine.pictureTrim = 0.2
+        road.playback.update(Self.loop, takes: [])
+        try road.run(1)
+        let step = 60 / road.rig.engine.bpm / 4
+        // A moment long before play was pressed, as a device change leaves the clock reading for an instant.
+        let longBefore = try #require(road.rig.engine.heardPosition(atHost: -600))
+        #expect(longBefore < 0 && longBefore > -(0.05 + 0.2 + road.rig.engine.masterLatency) / step - 0.01)
+        // And the road takes any position at all.
+        var highway = Highway()
+        highway.show(Score(song: Self.loop), .now)
+        highway.move(to: -5000)
+        #expect(highway.marks.allSatisfy { $0.start < 16 } && highway.whereabouts(at: -5000) == nil)
+    }
+
+    @Test func `a correction for a device that's later than it says moves the whole road later by that much`() throws {
+        let road = Road()
+        road.rig.engine.pictureTrim = 0.2
+        road.playback.update(Self.loop, takes: [])
+        try road.run(3)
+        let late = road.seen.compactMap { seen in
+            road.rig.played.first { Road.Note($0.trackID, Double($0.absStep) + $0.event.offset) == seen.note }
+                .map { seen.time - ($0.time + road.rig.engine.masterLatency) }
+        }
+        #expect(late.count > 20)
+        #expect(late.allSatisfy { $0 >= 0.2 - 0.001 && $0 <= 0.2 + 1.0 / 60 + 0.001 })
+    }
+
+    @Test func `tapping the beat as it's heard finds how late the sound is, moves the picture, and is kept`() throws {
+        let road = Road()
+        let store = MemoryStore()
+        let lineUp = LineUp(engine: road.rig.engine, store: store)
+        #expect(lineUp.trim == 0 && lineUp.label == "LINE UP")
+        road.playback.update(Self.loop, takes: [])
+        try road.run(1)
+        // Offline a tap's moment is on the audio clock. The sound is 150 ms later than the engine believes: each
+        // tap comes that long after the moment it believes the beat is heard.
+        let engine = road.rig.engine
+        let step = 60 / engine.bpm / 4
+        func moment(ofBeat beat: Int) throws -> Double {
+            road.now + (Double(beat * 4) - (try #require(engine.heardPosition(atHost: road.now)))) * step
+        }
+        lineUp.tap(at: try moment(ofBeat: 2) + 0.15) // off: not taken
+        lineUp.toggle()
+        #expect(lineUp.isOn && lineUp.taps == 0)
+        for beat in 2..<10 {
+            #expect(lineUp.isOn && lineUp.taps == beat - 2)
+            lineUp.tap(at: try moment(ofBeat: beat) + 0.15)
+        }
+        #expect(!lineUp.isOn && abs(lineUp.trim - 0.15) < 0.0005 && engine.pictureTrim == lineUp.trim)
+        #expect(lineUp.label == "LINE UP · +150 MS")
+        lineUp.toggle()
+        #expect(lineUp.label == "CANCEL · 0/8 TAPS")
+        lineUp.toggle()
+        // The picture now believes what the ear hears: tapped again the same way, there's nothing left to correct.
+        lineUp.toggle()
+        for beat in 2..<10 { lineUp.tap(at: try moment(ofBeat: beat)) }
+        #expect(!lineUp.isOn && abs(lineUp.trim - 0.15) < 0.0005)
+        // Kept for next time; nonsense that was kept is not used.
+        #expect(abs(LineUp(engine: try AudioEngine(mode: .offline, library: nil), store: store).trim - 0.15) < 0.0005)
+        try store.setValue("lots", forKey: LineUp.key)
+        #expect(LineUp(engine: engine, store: store).trim == 0 && engine.pictureTrim == 0)
+    }
+
     @Test func `a song started again from the top is drawn from the top`() throws {
         let road = Road()
         road.playback.update(Self.loop, takes: [])

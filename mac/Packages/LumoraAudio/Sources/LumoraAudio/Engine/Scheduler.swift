@@ -61,7 +61,8 @@ final class Scheduler: Sendable {
         var playing = false
         var nextStep = 0
         var nextStepTime = 0.0 // sample time of `nextStep`
-        /// Where play or a jump last started from: the position doesn't read as before it while its first step waits.
+        /// Where play or a jump last started from: the position doesn't read as before it while its first step
+        /// waits, but for a run-up that's asked for.
         var startedAt = 0
         var lastNow: Int64 = 0
         var tracks: [String: Slot] = [:]
@@ -220,10 +221,14 @@ final class Scheduler: Sendable {
     }
 
     /// Where the transport is at `now`, in steps and parts of a step, for drawing a playhead. Nil while stopped.
-    func position(now: Int64) -> Double? {
+    /// Before the first step sounds it waits at that step, or with a run-up as far before it as there is still
+    /// to go, up to that many seconds: for a picture that shows the first note arriving. It never reads as
+    /// further back than that, whatever `now` is (the clock starts over when the device changes).
+    func position(now: Int64, runUp seconds: Double = 0) -> Double? {
         state.withLock { s in
             guard s.playing else { return nil }
-            return max(Double(s.startedAt), Double(s.nextStep) - (s.nextStepTime - Double(now)) / stepFrames(s.bpm))
+            let position = Double(s.nextStep) - (s.nextStepTime - Double(now)) / stepFrames(s.bpm)
+            return max(Double(s.startedAt) - seconds * sampleRate / stepFrames(s.bpm), position)
         }
     }
 

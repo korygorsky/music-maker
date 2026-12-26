@@ -44,6 +44,9 @@ struct FooterView: View {
         HStack(spacing: 8) {
             StatusPill(status: studio.status)
             TapView(studio: studio, button: studio.tapButton)
+            Button(studio.lineUp.label) { studio.lineUp.toggle() }
+                .buttonStyle(PillButtonStyle())
+                .help("If notes reach the line before or after you hear them: play something slow, turn this on, then tap the beat as you hear it with TAP or T, eight times. Do it again after changing headphones.")
             Button { studio.togglePlaying() } label: {
                 Image(systemName: studio.isPlaying ? "pause.fill" : "play.fill").frame(minWidth: stage.controlSize * 1.4)
             }

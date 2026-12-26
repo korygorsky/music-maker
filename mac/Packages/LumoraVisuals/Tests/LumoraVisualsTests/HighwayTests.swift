@@ -109,7 +109,7 @@ struct HighwayTests {
         #expect(pulsed == due)
     }
 
-    @Test func `a hit right where the song starts or lands fires, and a jump fires nothing it passed over`() {
+    @Test func `a start or a jump lands just before its step and the hit there fires as it's reached, not before`() {
         var onTheBeat = Self.song(.drums)
         onTheBeat.tracks[0].humanize = 0
         let exact = Score(song: onTheBeat)
@@ -117,16 +117,20 @@ struct HighwayTests {
         var simulation = TunnelSimulation(seed: 1)
         simulation.advance(taking: Self.frame(at: nil, showing: [(exact, .now)]), dt: 1 / 60)
         #expect(simulation.kick == 0)
-        simulation.advance(taking: Self.frame(at: 0), dt: 1 / 60) // play: the kick on step 0
+        simulation.advance(taking: Self.frame(at: -0.4), dt: 1 / 60) // play: the run-up to step 0
+        #expect(simulation.kick == 0)
+        simulation.advance(taking: Self.frame(at: 0.05), dt: 1 / 60) // the kick on step 0
         #expect(simulation.kick > 0.5)
         for _ in 0..<60 { simulation.advance(taking: Self.frame(at: nil), dt: 1 / 60) }
-        #expect(simulation.position == 0 && simulation.kick < 0.01) // stopped: the road stays, nothing fires
+        #expect(simulation.position == 0.05 && simulation.kick < 0.01) // stopped: the road stays, nothing fires
         simulation.advance(taking: Self.frame(at: 0.1), dt: 1 / 60)
         for _ in 0..<60 { simulation.advance(taking: Self.frame(at: 0.2), dt: 1 / 60) }
         let quiet = simulation.kick
         simulation.advance(taking: Self.frame(at: 70.5), dt: 1 / 60) // forward past four bars of kicks, between beats
         #expect(simulation.kick <= quiet && simulation.position == 70.5)
-        simulation.advance(taking: Self.frame(at: 32), dt: 1 / 60) // back, onto a kick
+        simulation.advance(taking: Self.frame(at: 31.6), dt: 1 / 60) // back, to just before a kick
+        #expect(simulation.kick <= quiet && simulation.position == 31.6)
+        simulation.advance(taking: Self.frame(at: 32), dt: 1 / 60)
         #expect(simulation.kick > 0.5 && simulation.position == 32)
         // The clock reading a hair early doesn't take the road back or fire the kick again.
         for _ in 0..<30 { simulation.advance(taking: Self.frame(at: 32.2), dt: 1 / 60) }
