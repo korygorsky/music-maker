@@ -23,7 +23,15 @@ enum IntentShape {
 
     /// Claude's JSON as LumoraCore's Intent, decoded and validated as LumoraCore reads any intent.
     static func decode(_ json: String) throws -> Intent {
-        try JSONDecoder().decode(Intent.self, from: Data(json.utf8))
+        var intent = try JSONDecoder().decode(Intent.self, from: Data(json.utf8))
+        // The form's fields are never null in the answer: each means something only on its own action.
+        for i in intent.ops.indices {
+            let action = intent.ops[i].action
+            if action != .setSections { intent.ops[i].sections = nil }
+            if action != .arrangeSong || (intent.ops[i].seconds ?? 0) <= 0 { intent.ops[i].seconds = nil }
+            if action != .loopSection || intent.ops[i].section?.isEmpty == true { intent.ops[i].section = nil }
+        }
+        return intent
     }
 
     // MARK: - the shape
@@ -43,6 +51,17 @@ enum IntentShape {
         .init("track", track, "add_track / update_track: the complete track after the change", nullable: true),
         .init("track_id", .string, "remove_track; record_melody: the lead or vocal track that gets the take", nullable: true),
         .init("bars", .integer, "record_melody: how many bars to record (default: loop length)", nullable: true),
+        // Not nullable: each field that may be null makes Claude's grammar much bigger, and three more were
+        // one too many for it to accept the request. These say "not used" with an empty value instead.
+        .init("sections", .array(section), "set_sections: the whole form, in order; [] for one loop, and for every other action"),
+        .init("seconds", .number, "arrange_song: how long the song should run; 0 for about three minutes, and for every other action"),
+        .init("section", .string, "loop_section: the section to stay on, by name ('verse 2' for the second verse); '' plays the song through, and for every other action"),
+    ])
+
+    static let section = Shape.object("Section", [
+        .init("name", .string, "'intro', 'verse', 'chorus', 'bridge', 'breakdown', 'outro'..."),
+        .init("bars", .integer, "bars it lasts: a multiple of the loop's length, 1-64"),
+        .init("silent", .array(.string), "ids of the tracks that sit out of this section; [] plays the whole loop"),
     ])
 
     static let chordSlot = Shape.object("ChordSlot", [

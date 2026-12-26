@@ -35,4 +35,12 @@ public final class Playback {
             if song.playing { engine.play() } else { engine.stop() }
         }
     }
+
+    /// Starts the song again from its first bar, if it's playing: a loop that has just become a song is heard
+    /// from its intro, not from wherever the loop happened to be.
+    func playFromTheTop() {
+        guard engine.isPlaying else { return }
+        engine.stop()
+        engine.play()
+    }
 }

@@ -149,6 +149,9 @@ private let liveFill: [(DrumHit, String)] = [
 
 private let liveFillLines: [DrumLine] = liveFill.map { ($0, Array($1.utf8)) }
 
+/// Where the fill's last beat starts (its snare and toms): the pickup into a section.
+private let pickupStep = 12
+
 private func percRhythm(_ pattern: Pattern) -> String {
     switch pattern {
     case .sixteenths: "xoooxoooxoooxooo"
@@ -181,12 +184,15 @@ public struct Arrangement: Sendable {
     private let voicings: [Int: [[Int]]] // by register center, one voicing per slot, voice-led in order
     private let middleNotes: [String: Int] // by take id: the take's upper median note
     private let parts: [String: Part] // by track id: the song's tracks, made ready to play
+    /// The song's sections laid out, when it has any: who plays at each step.
+    public let timeline: Timeline?
 
     public init(song: Song, takes: [MelodyTake] = []) {
         self.song = song
         var byId: [String: MelodyTake] = [:]
         for take in takes { byId[take.id] = take } // a later take with the same id wins, as in a Map
         self.takes = byId
+        timeline = Timeline(song)
         middleNotes = byId.compactMapValues(middleNote)
         loopBars = song.loopBars
         loopSteps = loopBars * stepsPerBar
@@ -287,16 +293,26 @@ public struct Arrangement: Sendable {
         if track.muted { return [] }
         let part = part(track)
         let step = mod(absStep, stepsPerBar)
-        return rawEvents(part, absStep, step).map { feel($0, part, absStep, step) }
+        let place = timeline?.place(at: absStep)
+        let sitsOut = place?.span.silent.contains(track.id) ?? false
+        var fill = false
+        if case .drums = part.play, let place, let next = place.leadsInto {
+            // The way into the next section is a fill: the whole bar from a drummer who's playing a section
+            // long enough for one, its last beat as a pickup from one who has been sitting out.
+            let from = sitsOut || place.span.bars < 4 ? pickupStep : 0
+            fill = step >= from && !(sitsOut && next.silent.contains(track.id))
+        }
+        if sitsOut, !fill { return [] }
+        return rawEvents(part, absStep, step, fill: fill).map { feel($0, part, absStep, step) }
     }
 
-    private func rawEvents(_ part: Part, _ absStep: Int, _ step: Int) -> [StepEvent] {
+    private func rawEvents(_ part: Part, _ absStep: Int, _ step: Int, fill: Bool) -> [StepEvent] {
         switch part.play {
         case .take(let take, let shift): melodyEvents(take, shift, absStep)
         case .chords(let rhythm): chordEvents(part.track, rhythm, absStep, step)
         case .bass(let rhythm): bassEvents(part.track, rhythm, absStep, step)
         case .arp: arpEvents(part.track, absStep, step)
-        case .drums(let lines, let fills): drumEvents(lines, fills: fills, absStep, step)
+        case .drums(let lines, let fills): drumEvents(lines, fills: fills, sectionFill: fill, absStep, step)
         case .perc(let rhythm): percEvents(rhythm, absStep)
         case .silent: []
         }
@@ -391,9 +407,9 @@ public struct Arrangement: Sendable {
         }
     }
 
-    private func drumEvents(_ lines: [DrumLine], fills: Bool, _ absStep: Int, _ step: Int) -> [StepEvent] {
+    private func drumEvents(_ lines: [DrumLine], fills: Bool, sectionFill: Bool, _ absStep: Int, _ step: Int) -> [StepEvent] {
         let lastBar = mod(absStep, loopSteps) / stepsPerBar == loopBars - 1
-        let fill = fills && lastBar && loopBars >= 2
+        let fill = sectionFill || fills && lastBar && loopBars >= 2
         var out: [HitEvent] = []
         for (hit, line) in fill ? liveFillLines : lines {
             let ch = line[step]

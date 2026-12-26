@@ -216,14 +216,17 @@ public struct Song: Codable, Equatable, Hashable, Sendable {
     public var progression: [ChordSlot]
     public var tracks: [Track]
     public var playing: Bool
+    /// The song's sections (Sections.swift). Nil: the loop is the whole song, and is written as it always was.
+    @IfPresent public var form: SongForm?
 
-    public init(bpm: Double, key: String, style: String, progression: [ChordSlot], tracks: [Track], playing: Bool) {
+    public init(bpm: Double, key: String, style: String, progression: [ChordSlot], tracks: [Track], playing: Bool, form: SongForm? = nil) {
         self.bpm = bpm
         self.key = key
         self.style = style
         self.progression = progression
         self.tracks = tracks
         self.playing = playing
+        self.form = form
     }
 }
 
@@ -234,6 +237,7 @@ public struct SongView: Codable, Equatable, Sendable {
     public var style: String
     public var progression: [ChordSlot]
     public var tracks: [Track]
+    @IfPresent public var form: SongForm?
 
     public init(_ song: Song) {
         bpm = song.bpm
@@ -241,6 +245,7 @@ public struct SongView: Codable, Equatable, Sendable {
         style = song.style
         progression = song.progression
         tracks = song.tracks
+        form = song.form
     }
 }
 
@@ -256,6 +261,9 @@ public enum Action: String, Codable, CaseIterable, Sendable {
     case removeTrack = "remove_track"
     case recordMelody = "record_melody"
     case play, stop
+    case setSections = "set_sections"
+    case arrangeSong = "arrange_song"
+    case loopSection = "loop_section"
 }
 
 /// One edit, as one flat object with nullable fields (structured outputs handle a single shape most reliably).
@@ -269,9 +277,12 @@ public struct Op: Codable, Equatable, Sendable {
     @Nullable public var track: Track? // add_track / update_track: the complete track after the change
     @Nullable public var trackId: String? // remove_track; record_melody: the part that gets the take
     @NullableWholeNumber public var bars: Int? // record_melody: bars to record (default: the loop)
+    @IfPresent public var sections: [Section]? // set_sections: the whole form, in order
+    @IfPresent public var seconds: Double? // arrange_song: how long the song should run
+    @IfPresent public var section: String? // loop_section: the section to stay on (nil: play the song through)
 
     /// makeOp: every field not given is nil.
-    public init(_ action: Action, bpm: Double? = nil, key: String? = nil, style: String? = nil, progression: [ChordSlot]? = nil, track: Track? = nil, trackId: String? = nil, bars: Int? = nil) {
+    public init(_ action: Action, bpm: Double? = nil, key: String? = nil, style: String? = nil, progression: [ChordSlot]? = nil, track: Track? = nil, trackId: String? = nil, bars: Int? = nil, sections: [Section]? = nil, seconds: Double? = nil, section: String? = nil) {
         self.action = action
         self.bpm = bpm
         self.key = key
@@ -280,12 +291,15 @@ public struct Op: Codable, Equatable, Sendable {
         self.track = track
         self.trackId = trackId
         self.bars = bars
+        self.sections = sections
+        self.seconds = seconds
+        self.section = section
     }
 
     enum CodingKeys: String, CodingKey {
         case action, bpm, key, style, progression, track
         case trackId = "track_id"
-        case bars
+        case bars, sections, seconds, section
     }
 }
 
@@ -553,6 +567,41 @@ public struct NullableWholeNumber: Codable, Hashable, Sendable {
     public func encode(to encoder: Encoder) throws {
         var c = encoder.singleValueContainer()
         if let wrappedValue { try c.encode(wrappedValue) } else { try c.encodeNil() }
+    }
+}
+
+/// A field added after songs and edits were first written down: a missing key reads as nil, as null does, and
+/// nil isn't written. So what was saved or recorded before the field existed still reads, and still looks the same.
+@propertyWrapper
+public struct IfPresent<Wrapped: Codable & Sendable>: Codable, Sendable {
+    public var wrappedValue: Wrapped?
+
+    public init(wrappedValue: Wrapped?) { self.wrappedValue = wrappedValue }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.singleValueContainer()
+        wrappedValue = c.decodeNil() ? nil : try c.decode(Wrapped.self)
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var c = encoder.singleValueContainer()
+        try c.encode(wrappedValue)
+    }
+}
+
+extension IfPresent: Equatable where Wrapped: Equatable {}
+extension IfPresent: Hashable where Wrapped: Hashable {}
+
+// Synthesized Codable asks the container for the wrapper by type, so these overloads are what it calls.
+extension KeyedDecodingContainer {
+    public func decode<T>(_ type: IfPresent<T>.Type, forKey key: Key) throws -> IfPresent<T> {
+        try decodeIfPresent(type, forKey: key) ?? IfPresent(wrappedValue: nil)
+    }
+}
+
+extension KeyedEncodingContainer {
+    public mutating func encode<T>(_ value: IfPresent<T>, forKey key: Key) throws {
+        if let wrapped = value.wrappedValue { try encode(wrapped, forKey: key) }
     }
 }
 
