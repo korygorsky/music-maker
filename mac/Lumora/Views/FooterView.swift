@@ -11,8 +11,10 @@ struct FooterView: View {
     var body: some View {
         VStack(spacing: 10) {
             SongStripView(studio: studio)
+            if studio.trying.isShown { TryView(studio: studio, panel: studio.trying) }
             rows
         }
+        .animation(.easeOut(duration: 0.2), value: studio.trying.isShown)
     }
 
     @ViewBuilder private var rows: some View {
@@ -96,6 +98,34 @@ private struct TapView: View {
             PillButtonStyle().makeBody(configuration: configuration)
                 .onChange(of: configuration.isPressed) { if $1 { onPress() } }
         }
+    }
+}
+
+/// "Try a few": the versions in a row, the one that's playing lit. A click keeps one, or none.
+private struct TryView: View {
+    let studio: Studio
+    let panel: TryPanel
+    @Environment(\.stage) private var stage
+
+    var body: some View {
+        HStack(spacing: 8) {
+            Text("TRYING \(panel.title.uppercased())")
+                .font(.system(size: stage.clamp(10, 0.8, 14), design: .monospaced))
+                .foregroundStyle(Theme.dim)
+            ForEach(panel.choices) { choice in
+                Button("\(choice.id + 1)  \(choice.name)") { studio.keepTried(choice.id) }
+                    .buttonStyle(PillButtonStyle(isOn: choice.isPlaying))
+                    .help("Keep this one (or say “the \(["first", "second", "third"][min(choice.id, 2)]) one”)")
+                    .accessibilityAddTraits(choice.isPlaying ? .isSelected : [])
+            }
+            Button("None") { studio.keepNoneTried() }
+                .buttonStyle(PillButtonStyle())
+                .help("Keep none of them: the song as it was (or say “none of them”)")
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .transition(.opacity.combined(with: .offset(y: 8)))
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel("Trying \(panel.title)")
     }
 }
 

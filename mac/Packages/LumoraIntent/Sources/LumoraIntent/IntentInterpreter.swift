@@ -12,13 +12,16 @@ public struct SpeechContext: Sendable {
     /// What "it" means.
     public var lastTrackId: String?
     public var library: LibraryView
+    /// A few versions of something are playing in turn, so "the second one" is a choice between them.
+    public var isTrying: Bool
 
-    public init(song: Song, takes: [MelodyTake], recent: [Exchange], lastTrackId: String?, library: LibraryView) {
+    public init(song: Song, takes: [MelodyTake], recent: [Exchange], lastTrackId: String?, library: LibraryView, isTrying: Bool = false) {
         self.song = song
         self.takes = takes
         self.recent = recent
         self.lastTrackId = lastTrackId
         self.library = library
+        self.isTrying = isTrying
     }
 
     /// A new, empty song with nothing said yet.
@@ -97,7 +100,7 @@ public struct IntentInterpreter: Sendable {
         let clock = ContinuousClock()
         let started = clock.now
         func rules(problem: String?) -> Interpretation {
-            let local = LocalContext(takes: context.takes, lastTrackId: context.lastTrackId, library: context.library)
+            let local = LocalContext(takes: context.takes, lastTrackId: context.lastTrackId, library: context.library, isTrying: context.isTrying)
             return Interpretation(
                 intent: parseLocally(transcript, song: context.song, context: local),
                 source: .rules(problem: problem),
@@ -105,10 +108,10 @@ public struct IntentInterpreter: Sendable {
             )
         }
 
-        if order == .rulesFirst {
-            let first = rules(problem: nil)
-            if !first.intent.ops.isEmpty || first.intent.songCommand != nil { return first }
-        }
+        // Trying a few, and choosing between them, is the app's own to do: Claude isn't asked, whatever the order.
+        let first = rules(problem: nil)
+        if first.intent.audition != nil { return first }
+        if order == .rulesFirst, !first.intent.ops.isEmpty || first.intent.songCommand != nil { return first }
 
         switch await ask(context.request(for: transcript)) {
         case .success(let answer):

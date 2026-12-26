@@ -44,6 +44,8 @@ public final class Studio {
     public let status = StatusLine()
     public let hud = NoteHud()
     public let chips = TrackChips()
+    /// The versions being tried, when a few are.
+    public let trying = TryPanel()
     public let strip: SongStrip
     public let tapButton: TapButton
     /// Lines the picture up with the sound; while it's on, taps go to it.
@@ -102,6 +104,7 @@ public final class Studio {
         scheduler: scheduler
     )
     @ObservationIgnored private let makeRecognizer: @MainActor (Microphone) -> Recognizer
+    @ObservationIgnored private var nextTry: ScheduledWork?
 
     public init(_ parts: Parts) {
         scheduler = parts.scheduler
@@ -226,6 +229,40 @@ public final class Studio {
         chips.show(song)
         strip.show(song)
         stream.showSession(song, section: strip.sectionText)
+        paceTrying()
+    }
+
+    // MARK: Trying a few
+
+    /// While a few versions are being tried, the next comes in at a top of the loop, a pass after this one.
+    /// Asked for half a bar ahead, so that the bar line it lands on is that one.
+    private func paceTrying() {
+        nextTry?.cancel()
+        nextTry = nil
+        trying.show(session.trying)
+        guard session.trying != nil, session.song.playing else { return }
+        let now = playback.engine.currentStep
+        let turn = Audition.nextTurn(after: now, loopBars: session.song.loopBars)
+        let seconds = Double(turn - stepsPerBar / 2 - now) * 60 / session.song.bpm / 4
+        nextTry = scheduler.schedule(after: .seconds(seconds)) { [weak self] in
+            guard let self else { return }
+            session.hearNext()
+            if let trying = session.trying { status.answer("\(trying.playing + 1) of \(trying.audition.options.count): \(trying.audition.options[trying.playing].name)") }
+        }
+    }
+
+    /// One of the versions was clicked: that one is kept.
+    public func keepTried(_ place: Int) {
+        guard let name = session.keep(place) else { return }
+        stream.log("try.keep", StreamField("kept", .string(name)))
+        status.answer("Kept: \(name)")
+    }
+
+    /// "None" was clicked: the song as it was.
+    public func keepNoneTried() {
+        guard session.keepNone() else { return }
+        stream.log("try.none")
+        status.answer("Back to how it was")
     }
 
     private func showListenState() {

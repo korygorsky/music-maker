@@ -150,6 +150,53 @@ struct StudioTests {
         #expect(deaf.studio.micMeter.help == "The microphone isn't available: No microphone")
     }
 
+    @Test("try a few: each version plays for a pass of the loop, starting at its top, until one is kept")
+    func tryAFew() async throws {
+        let rig = try Rig()
+        await rig.say("add some drums")
+        await rig.say("add a bass line")
+        let before = rig.studio.session.song
+        #expect(!rig.studio.trying.isShown)
+        await rig.say("try a few bass lines")
+        let panel = rig.studio.trying
+        #expect(panel.title == "bass lines" && panel.choices.map(\.isPlaying) == [true, false, false])
+        #expect(rig.studio.status.answer?.text.hasPrefix("Trying 3 bass lines: ") == true)
+
+        // Played through: when each next one was asked for, and the step the engine was on.
+        var turns: [(playing: Int, step: Int)] = []
+        let loop = before.loopBars * stepsPerBar, pass = Audition.passBars(loopBars: before.loopBars) * stepsPerBar
+        var playing = 0
+        for _ in 0..<Int(4 * Double(pass) * 15 / before.bpm / 0.1) where turns.count < 4 {
+            try rig.play(0.1)
+            let now = panel.choices.firstIndex { $0.isPlaying } ?? -1
+            if now != playing { turns.append((now, rig.engine.currentStep)); playing = now }
+        }
+        #expect(turns.map(\.playing) == [1, 2, 0, 1])
+        // Asked for in the last bar of a pass, so it comes in on the top of the loop; and a pass apart.
+        for turn in turns { #expect((loop - stepsPerBar..<loop).contains(turn.step % loop), "step \(turn.step)") }
+        for (a, b) in zip(turns, turns.dropFirst()) { #expect(abs(b.step - a.step - pass) <= 2) }
+        #expect(rig.studio.status.answer?.text == "2 of 3: \(panel.choices[1].name)")
+        #expect(rig.studio.session.changes.count == 2) // nothing remembered while they go round
+
+        // A click keeps one, and the going round stops.
+        rig.studio.keepTried(2)
+        #expect(!panel.isShown && rig.studio.status.answer?.text == "Kept: \(rig.studio.session.changes.last!.split(separator: ": ").last!)")
+        let kept = rig.studio.session.song
+        try rig.play(Double(pass) * 15 / before.bpm * 2.5)
+        #expect(rig.studio.session.song == kept && rig.studio.session.changes.count == 3)
+
+        // "None" is the song as it was before; paused, nothing moves on.
+        await rig.say("try a few grooves")
+        rig.studio.togglePlaying()
+        try rig.play(Double(pass) * 15 / before.bpm * 2)
+        #expect(panel.choices.map(\.isPlaying) == [true, false, false])
+        rig.studio.keepNoneTried()
+        #expect(!panel.isShown && rig.studio.session.song.tracks == kept.tracks && rig.studio.status.answer?.text == "Back to how it was")
+        rig.studio.keepNoneTried()
+        rig.studio.keepTried(0)
+        #expect(rig.studio.stream.entries.compactMap(\.event).suffix(2) == ["voice.prompt", "try.none"])
+    }
+
     @Test("a chip click mutes its track, and it comes back")
     func chipMute() async throws {
         let rig = try Rig()
