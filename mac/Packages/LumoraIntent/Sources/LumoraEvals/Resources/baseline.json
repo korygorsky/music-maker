@@ -1,5 +1,17 @@
 {
   "passed" : {
+    "claude-opus-5-5" : {
+      "chatter" : 4,
+      "complaints" : 6,
+      "feelings" : 10,
+      "it" : 4,
+      "misheard" : 4,
+      "sections" : 6,
+      "songs" : 2,
+      "sound" : 6,
+      "video" : 10,
+      "words" : 8
+    },
     "rules" : {
       "chatter" : 4,
       "complaints" : 0,

@@ -18,6 +18,8 @@ public struct ClaudeTransport: IntentTransport {
         /// (20 s for the whole wait), which cancels the request when it passes.
         public var timeout: TimeInterval
         public var baseURL: URL
+        /// The shape Claude answers in.
+        public var format: AnswerFormat
 
         public init(
             model: ClaudeModel = .opus5_5,
@@ -25,7 +27,8 @@ public struct ClaudeTransport: IntentTransport {
             effort: ClaudeModel.Effort = .low,
             maxTokens: Int = 8000,
             timeout: TimeInterval = 30,
-            baseURL: URL = ClaudeLanguageModel.defaultBaseURL
+            baseURL: URL = ClaudeLanguageModel.defaultBaseURL,
+            format: AnswerFormat = .full
         ) {
             self.model = model
             self.auth = auth
@@ -33,6 +36,7 @@ public struct ClaudeTransport: IntentTransport {
             self.maxTokens = maxTokens
             self.timeout = timeout
             self.baseURL = baseURL
+            self.format = format
         }
 
         /// The shipping setup: App Attest with the client ID of Lumora's app integration in the Claude Console.
@@ -77,14 +81,14 @@ public struct ClaudeTransport: IntentTransport {
         let message = try Self.message(for: request)
         let response: LanguageModelSession.Response<GeneratedContent>
         do {
-            response = try await makeSession().respond(to: message, schema: IntentShape.schema, options: options)
+            response = try await makeSession().respond(to: message, schema: IntentShape.schema(configuration.format), options: options)
         } catch {
             throw Self.failure(error)
         }
         let json = response.rawContent.jsonString
         let intent: Intent
         do {
-            intent = try IntentShape.decode(json)
+            intent = try IntentShape.decode(json, format: configuration.format, song: request.song)
         } catch {
             throw .notAnIntent
         }
@@ -99,7 +103,7 @@ public struct ClaudeTransport: IntentTransport {
 
     /// A fresh session per sentence: each request carries its own context, as the web app's does.
     func makeSession() -> LanguageModelSession {
-        LanguageModelSession(model: languageModel, instructions: IntentPrompt.system)
+        LanguageModelSession(model: languageModel, instructions: IntentPrompt.system(configuration.format))
     }
 
     var options: GenerationOptions {

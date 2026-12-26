@@ -1,7 +1,7 @@
 // Runs the test set and says how it went.
 //   swift run lumora-eval                          the offline rules: free, no network
 //   swift run lumora-eval --models opus5_5         Claude; needs LUMORA_LIVE_BEARER or ANTHROPIC_API_KEY
-//       [--rounds 3] [--cap 4.00] [--group feelings] [--case feel-01] [--out report.json] [--show-held]
+//       [--format compact] [--rounds 3] [--cap 4.00] [--group feelings] [--case feel-01] [--out report.json] [--show-held]
 //   swift run lumora-eval --keep-baseline          also writes the pass counts into Resources/baseline.json
 //   swift run lumora-eval --rescore report.json    checks a saved run's answers again; asks nobody, costs nothing
 //   swift run lumora-eval --kory [--models opus5_5] says the sentences in Resources/kory.txt and prints what each did
@@ -34,6 +34,7 @@ struct Options {
     var showHeld = false
     var keepBaseline = false
     var kory = false
+    var format = AnswerFormat.full
 
     var wholeSet: Bool { group == nil && only == nil && !kory }
 
@@ -69,6 +70,9 @@ struct Options {
             case "--show-held": showHeld = true
             case "--keep-baseline": keepBaseline = true
             case "--kory": kory = true
+            case "--format":
+                guard let chosen = AnswerFormat(rawValue: try value(argument)) else { throw Usage(description: "--format is full or compact") }
+                format = chosen
             default: throw Usage(description: "don't know what to do with \(argument)")
             }
         }
@@ -156,8 +160,9 @@ func run() async throws {
         }
         let day = Date.now.formatted(.iso8601.year().month().day())
         for (model, price) in options.models {
-            let transport = ClaudeTransport(.init(model: model, auth: auth))
-            let report = try await EvalRunner.run(set, cases: cases, answeredBy: model.id, rounds: options.rounds, price: price, cap: options.cap, answer: Answerers.claude(transport)) { c, round in
+            let transport = ClaudeTransport(.init(model: model, auth: auth, format: options.format))
+            let name = options.format == .full ? model.id : "\(model.id) \(options.format.rawValue)"
+            let report = try await EvalRunner.run(set, cases: cases, answeredBy: name, rounds: options.rounds, price: price, cap: options.cap, answer: Answerers.claude(transport)) { c, round in
                 // Written before the next call is made, so a run that's stopped has still been counted.
                 try ledger.add(.init(day: day, model: model.id, usd: round.cost, why: options.why))
                 FileHandle.standardError.write(Data("\(round.passed ? "✓" : "✗") \(c.held ? "(held)" : c.id) \(Int(round.ms)) ms\n".utf8))
