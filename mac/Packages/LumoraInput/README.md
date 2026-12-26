@@ -9,6 +9,7 @@ cd mac/Packages/LumoraInput
 swift test                                   # everything, including the pitch goldens and real speech recognition
 swift run lumora-input-check                 # sing for 6 s, see the notes it heard (silent: plays nothing)
 swift run lumora-input-check --list          # the inputs it can open
+swift run lumora-input-check --save x.wav    # also keep what the mic heard, to look into a take that came out wrong
 swift run lumora-input-check --file x.wav    # the same report for a recording
 ```
 
@@ -21,7 +22,7 @@ spoken commands from audio files to the real on-device recognizer, about 17 s in
 | --- | --- | --- |
 | `Pitch.swift` | `pitch.ts` | `detectPitch` (YIN, on vDSP), `voicedPitch`, `rms`, `levelMeter`, `NoteSegmenter`, `quantize` → Core's `MelodyNote`s, `beatLabel`, `minVoiceLevel` |
 | `PitchTracker.swift` | the recorder's analyser polling | `PitchTracker`: samples in any chunk size → a `PitchFrame` every 12 ms over the latest 2048 samples. |
-| `AudioSamples.swift` | (none) | `AudioFileSamples` reads a file as mono Float32, the way the mic delivers it. |
+| `AudioSamples.swift` | (none) | `AudioFileSamples` reads a file as mono Float32, the way the mic delivers it, and writes one. |
 | `Microphone.swift` | `microphone.ts` | `@MainActor Microphone`: `open()`, `use(id)` (switch input, remembered under the web app's key `music-maker.mic`), `setMuted`, `close()`, `subscribe` (status), `subscribeLevel` (0–1 meter), `listen` (the samples, on the audio thread). `MicStatus` is closed, open (device, inputs, sample rate) or blocked (`MicError`: denied, no input, gone, failed). |
 | `SystemMicDriver.swift` | `getUserMedia`, `enumerateDevices` | The real driver: Core Audio lists the inputs (id = device UID, which survives restarts), AVAudioEngine opens one. Raw input, never voice processing. Restarts itself when the hardware's format changes; reports the input gone when it's unplugged. |
 | `MelodyRecorder.swift` | `recorder.ts` | `@MainActor MelodyRecorder(clock:microphone:)`: `record(bars:progress:)` → Core's `RecordedMelody`; `cancel()` or cancelling the calling task ends a take. `Take` is the pure part (frames in, progress and notes out). `BarClock` is what it needs from the music's clock. `FrameSource` turns mic buffers into frames on the audio thread. |
@@ -84,8 +85,23 @@ The tests also port `src/input/pitch.test.ts`, `microphone.test.ts` and `speech.
 microphone cases run against a fake driver in place of `getUserMedia`. `recorder.ts` had no tests; its tests here
 run a take from the sung phrase through a fake mic and clock and get the golden notes back.
 
+The web app's segmenter is `NoteSegmenter(maxLostFrames: 0)` and its pitch detector is `detectPitch(…, octaveSlack:
+.infinity)`; the goldens run them that way (see the first two differences below).
+
 ## Where it differs from the web app, on purpose
 
+- **A held note rides over short gaps.** The web app ended a note at the first 12 ms frame with no pitch. On a real
+  voice the tracker loses a frame or a few mid-note: the first live take of held notes (2026-12-26) came back as ten
+  pieces of two notes, with gaps of 10 to 50 ms. Once a note
+  has settled, `NoteSegmenter` now carries on if the same pitch (within `jump`) comes back after up to five lost
+  frames (60 ms). The cost: the same note sung again after a silence of up to 70-80 ms counts as one (a frame looks
+  at 43 ms of sound, so it bridges a little of the silence itself). A stray pitch at the edge of a gap can still
+  split a note, and a half-step sung right after one can be swallowed if the first note was sharp.
+- **No octave slips on a strong overtone.** The web app took the first YIN dip under 0.4. In the first live melody
+  (2026-12-26), notes around G3 often had a shallow dip (0.2-0.4) at G4 before the real one (about 0), so they
+  jumped up an octave: 63 frames, now none. `detectPitch` moves to the dip at twice the period when that's more
+  than `octaveSlack` (0.15) deeper. The cost: music in the mic exactly an octave below the voice, and louder than
+  about -12 dB under it, can read as the note. Headphones avoid that.
 - **Frames on a fixed hop, not a timer.** The web recorder read the analyser's latest 2048 samples whenever its
   12 ms timer fired. `PitchTracker` frames every 12 ms of samples instead, so the same audio always gives the
   same frames, from the mic or a file. The 12 ms tick still drives the count-in and progress.
@@ -104,9 +120,10 @@ run a take from the sung phrase through a fake mic and clock and get the golden 
 
 ## Not done or not checked yet
 
-- **Not tried at the Mac with a live mic.** `SystemMicDriver` (device switching, unplugging, format changes)
-  and `MicrophoneSpeechAudio` are only compiled, not run. `lumora-input-check` is the silent check for the mic
-  and pitch tracker.
+- **Live mic, partly tried.** `lumora-input-check` has heard the MacBook's own mic at 48 kHz (2026-12-26). Device
+  switching, unplugging and format changes in `SystemMicDriver` haven't been tried.
+- **Fast singing, not checked note by note.** The first live take came out badly (a pitch in a third of the frames)
+  and wasn't kept; a second one tracked well once the octave slips were fixed.
 - `BarClock` isn't wired to `AudioEngine` yet; that belongs in the app target (layer 6).
 - A take that spans an input switch starts its frame count again from the new input's first buffer; notes sung
-  across the switch may split.
+  across the switch may split or join.

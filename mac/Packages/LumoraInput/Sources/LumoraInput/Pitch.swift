@@ -12,19 +12,24 @@ public let minVoiceLevel = 0.004
 /// How low a YIN dip must go to count as a pitch. A clean voice dips far lower; one sung over music bleeding
 /// from the speakers often only gets to 0.2-0.35.
 let dipLimit: Float = 0.4
+/// A dip this much shallower than the one at twice its period is an overtone, not the note. A voice with a strong
+/// octave overtone dips to 0.2-0.4 at half its period; its real period dips almost to 0.
+public let defaultOctaveSlack: Float = 0.15
 /// Notes this much quieter than the loudest one in a take are bleed from the speakers, not the singer.
 let bleedRatio = 1.0 / 8 // about -18 dB
 
 /// The sung pitch of one frame (Hz), or nil when it isn't singing: too quiet, or not periodic enough.
-public func voicedPitch(_ buf: [Float], sampleRate: Double, level: Double? = nil) -> Double? {
+public func voicedPitch(_ buf: [Float], sampleRate: Double, level: Double? = nil, octaveSlack: Float = defaultOctaveSlack) -> Double? {
     if (level ?? rms(buf)) < minVoiceLevel { return nil }
-    return detectPitch(buf, sampleRate: sampleRate)
+    return detectPitch(buf, sampleRate: sampleRate, octaveSlack: octaveSlack)
 }
 
-/// YIN pitch detection (de Cheveigné & Kawahara): the bottom of the first dip under the limit. Always the first
-/// dip, never the deepest: the dip at twice the period is often deeper, and would read an octave low.
+/// YIN pitch detection (de Cheveigné & Kawahara): the bottom of the first dip under the limit, or of the one an
+/// octave below it when that's clearly deeper. Never simply the deepest: the dip at twice the period is often a
+/// little deeper, and would read an octave low. The web app always took the first (`octaveSlack: .infinity`).
 /// Returns the pitch in Hz, or nil for unvoiced or silent frames.
-public func detectPitch(_ buf: [Float], sampleRate: Double, minHz: Double = 70, maxHz: Double = 1100) -> Double? {
+public func detectPitch(_ buf: [Float], sampleRate: Double, minHz: Double = 70, maxHz: Double = 1100,
+                        octaveSlack: Float = defaultOctaveSlack) -> Double? {
     let maxTau = min(Int((sampleRate / minHz).rounded(.down)), buf.count / 2)
     let minTau = max(2, Int((sampleRate / maxHz).rounded(.down)))
     if maxTau <= minTau { return nil }
@@ -49,7 +54,7 @@ public func detectPitch(_ buf: [Float], sampleRate: Double, minHz: Double = 70, 
         running += Double(diff[tau])
         cmnd[tau] = running == 0 ? 1 : Float(Double(diff[tau]) * Double(tau) / running)
     }
-    guard let tau = firstDip(cmnd, minTau: minTau, maxTau: maxTau) else { return nil }
+    guard let tau = period(cmnd, minTau: minTau, maxTau: maxTau, octaveSlack: octaveSlack) else { return nil }
     // Parabolic interpolation for sub-sample accuracy.
     let a = Double(cmnd[tau - 1])
     let b = Double(cmnd[tau])
@@ -59,17 +64,19 @@ public func detectPitch(_ buf: [Float], sampleRate: Double, minHz: Double = 70, 
     return sampleRate / refined
 }
 
-/// The bottom of the first dip under the limit, or nil if there is none.
-private func firstDip(_ cmnd: [Float], minTau: Int, maxTau: Int) -> Int? {
-    var t = minTau
-    while t <= maxTau {
-        if cmnd[t] < dipLimit {
-            while t + 1 <= maxTau, cmnd[t + 1] < cmnd[t] { t += 1 }
-            return t
-        }
-        t += 1
-    }
-    return nil
+/// The lag of the note's period, or nil if no dip is under the limit.
+private func period(_ cmnd: [Float], minTau: Int, maxTau: Int, octaveSlack: Float) -> Int? {
+    guard var t = (minTau...maxTau).first(where: { cmnd[$0] < dipLimit }) else { return nil }
+    while t + 1 <= maxTau, cmnd[t + 1] < cmnd[t] { t += 1 }
+    // Only the octave is checked, not every deeper dip: music in the mic shares a longer period with the voice, and
+    // would pull the note down to it.
+    let near = max(2, t / 16)
+    guard 2 * t + near <= maxTau else { return t }
+    let octave = (2 * t - near)...(2 * t + near)
+    let twice = octave.min { cmnd[$0] < cmnd[$1] }!
+    // At the edge of the range it's the side of some other dip.
+    guard twice > octave.lowerBound, twice < octave.upperBound else { return t }
+    return cmnd[twice] < cmnd[t] - octaveSlack ? twice : t
 }
 
 private func dbfs(_ level: Double) -> Double { 20 * log10(max(level, 1e-6)) }
@@ -118,41 +125,60 @@ public struct PitchFrame: Equatable, Sendable {
     }
 }
 
-/// Groups pitch frames into notes. A frame with no pitch is silence. A note ends on silence or when the pitch
-/// moves more than `jump` semitones away from where the note settled; very short blips are dropped.
+/// Groups pitch frames into notes. A note ends when the pitch moves more than `jump` semitones away from where the
+/// note settled, or is lost for more than `maxLostFrames` in a row; very short blips are dropped.
+///
+/// The tracker loses a real voice for a frame or a few in the middle of a held note, so a settled note carries on
+/// when its pitch comes back in time. The web app ended it at the first lost frame (`maxLostFrames: 0`), which cut
+/// held notes into pieces.
 public struct NoteSegmenter: Sendable {
     /// The voiced frames of the note in progress, with their pitch as a (fractional) MIDI note.
     private var frames: [(time: Double, midi: Double, level: Double)] = []
+    /// Where the note in progress lost its pitch, and for how many frames so far. If the pitch doesn't come back,
+    /// the note ended there.
+    private var lost: (at: Double, frames: Int)?
     private var done: [SungNote] = []
     private let jump: Double
     private let minDuration: Double
+    private let maxLostFrames: Int
 
-    public init(jump: Double = 0.75, minDuration: Double = 0.06) {
+    /// The default `maxLostFrames` is 60 ms of the tracker's 12 ms frames.
+    public init(jump: Double = 0.75, minDuration: Double = 0.06, maxLostFrames: Int = 5) {
         self.jump = jump
         self.minDuration = minDuration
+        self.maxLostFrames = maxLostFrames
     }
+
+    /// Whether the note in progress has a pitch to compare with. Its first frames slide about, and a stray blip
+    /// never gets this far, so only a settled note carries on through a gap.
+    private var settled: Bool { frames.count >= 3 }
 
     /// Adds a frame. Returns the note it finished, if any.
     public mutating func push(_ frame: PitchFrame) -> SungNote? {
-        guard let hz = frame.hz else { return flush(at: frame.time) }
-        let voiced = (time: frame.time, midi: hzToMidi(hz), level: frame.level)
-        if frames.count >= 3, abs(voiced.midi - median(frames.map(\.midi))) > jump {
-            let finished = flush(at: frame.time)
-            frames.append(voiced)
-            return finished
+        guard let hz = frame.hz else {
+            let gap = (at: lost?.at ?? frame.time, frames: (lost?.frames ?? 0) + 1)
+            if !settled || gap.frames > maxLostFrames { return flush(at: gap.at) }
+            lost = gap
+            return nil
         }
+        let voiced = (time: frame.time, midi: hzToMidi(hz), level: frame.level)
+        let moved = settled && abs(voiced.midi - median(frames.map(\.midi))) > jump
+        let finished = moved ? flush(at: voiced.time) : nil
+        lost = nil
         frames.append(voiced)
-        return nil
+        return finished
     }
 
-    /// Ends the note in progress, if any.
+    /// Ends the note in progress, if any: at `time`, or where its pitch was lost.
     @discardableResult
     public mutating func flush(at time: Double) -> SungNote? {
         let frames = self.frames
+        let ended = lost?.at ?? time
         self.frames = []
+        lost = nil
         guard frames.count >= 2 else { return nil }
         let start = frames[0].time
-        let end = max(time, frames[frames.count - 1].time)
+        let end = max(ended, frames[frames.count - 1].time)
         if end - start < minDuration { return nil }
         let midi = median(frames.map(\.midi))
         let note = SungNote(start: start, end: end, midi: midi, hz: midiToHz(midi), level: frames.map(\.level).max()!)

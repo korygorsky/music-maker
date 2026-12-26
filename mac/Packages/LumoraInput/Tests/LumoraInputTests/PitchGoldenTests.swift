@@ -6,6 +6,9 @@
 // - Whether a frame has a pitch at all: exactly.
 // - Segmenter notes: 1e-12 on times, MIDI and levels; the same notes, in the same order, exactly.
 // - The quantizer (steps, lengths, MIDI): exactly. Velocity: 1e-12.
+// The web app's segmenter ended a note at the first frame with no pitch; ours rides over short gaps. So the goldens
+// run with `maxLostFrames: 0`, which is the web app's rule; HeldNoteTests covers the gaps. In the same way the frame
+// goldens run with `octaveSlack: .infinity`, since ours corrects octave slips; the phrases read the same either way.
 import Foundation
 import LumoraCore
 import Testing
@@ -132,12 +135,12 @@ struct PitchGoldenTests {
         let buf = Array(PitchGolden.samples[c.offset..<(c.offset + c.length)])
         let level = rms(buf)
         #expect(close(level, c.rms), "rms \(level) vs \(c.rms)")
-        #expect(close(detectPitch(buf, sampleRate: c.sampleRate), c.detect), "detectPitch")
-        #expect(close(voicedPitch(buf, sampleRate: c.sampleRate, level: level), c.voiced), "voicedPitch")
-        #expect(close(voicedPitch(buf, sampleRate: c.sampleRate), c.voiced), "voicedPitch, measuring the level itself")
+        #expect(close(detectPitch(buf, sampleRate: c.sampleRate, octaveSlack: .infinity), c.detect), "detectPitch")
+        #expect(close(voicedPitch(buf, sampleRate: c.sampleRate, level: level, octaveSlack: .infinity), c.voiced), "voicedPitch")
+        #expect(close(voicedPitch(buf, sampleRate: c.sampleRate, octaveSlack: .infinity), c.voiced), "voicedPitch, measuring the level itself")
         #expect(close(levelMeter(level), c.meter), "levelMeter")
         for r in c.ranges {
-            #expect(close(detectPitch(buf, sampleRate: c.sampleRate, minHz: r.minHz, maxHz: r.maxHz), r.hz), "\(r.minHz)-\(r.maxHz) Hz")
+            #expect(close(detectPitch(buf, sampleRate: c.sampleRate, minHz: r.minHz, maxHz: r.maxHz, octaveSlack: .infinity), r.hz), "\(r.minHz)-\(r.maxHz) Hz")
         }
     }
 
@@ -152,7 +155,7 @@ struct PitchGoldenTests {
     @Test(arguments: PitchGolden.shared.segmenter.map(\.name))
     func segmenter(named name: String) {
         let c = golden.segmenter.first { $0.name == name }!
-        var seg = c.jump.map { NoteSegmenter(jump: $0, minDuration: c.minDuration!) } ?? NoteSegmenter()
+        var seg = c.jump.map { NoteSegmenter(jump: $0, minDuration: c.minDuration!, maxLostFrames: 0) } ?? NoteSegmenter(maxLostFrames: 0)
         for (row, expected) in zip(c.frames, c.pushed) {
             let note = seg.push(pitchFrame(row))
             #expect(same(note, expected.note), "push at \(row[0]!): \(String(describing: note)) vs \(String(describing: expected.note))")
@@ -194,7 +197,7 @@ struct PitchGoldenTests {
             let want = pitchFrame(row)
             #expect(close(got.time, want.time) && close(got.hz, want.hz) && close(got.level, want.level), "frame at \(want.time): \(got) vs \(want)")
         }
-        var seg = NoteSegmenter()
+        var seg = NoteSegmenter(maxLostFrames: 0)
         for f in frames { _ = seg.push(f) }
         seg.flush(at: frames.last!.time)
         #expect(seg.notes.count == c.notes.count)
