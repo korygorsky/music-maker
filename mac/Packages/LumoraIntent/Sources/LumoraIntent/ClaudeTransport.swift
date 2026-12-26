@@ -20,7 +20,13 @@ public enum PromptCache: Sendable, Equatable {
     /// Each request begins with the same short exchange (`ClaudeTransport.opening`). `warm()` sends that much
     /// alone, once; every sentence for the next five minutes reads it back, and each one that does keeps it
     /// for five more. With `renews`, a sentence that found it gone sends it again for the next one.
+    ///
+    /// The cost of that: someone who speaks less than once in five minutes never reads it back, and pays for
+    /// the instructions twice a sentence (once in the sentence, once in the opening sent after it). At a few
+    /// cents a sentence and a dozen sentences an hour, that was judged worth the saving for everyone else.
     case shared(renews: Bool)
+
+    var isShared: Bool { self != .perSentence }
 }
 
 public struct ClaudeTransport: IntentTransport {
@@ -59,8 +65,8 @@ public struct ClaudeTransport: IntentTransport {
         }
 
         /// The shipping setup: App Attest with the client ID of Lumora's app integration in the Claude Console.
-        /// The cache is shared: measured on the test set, the same answers for about a third of the cost and a
-        /// little sooner (docs/ROADMAP.md, "Speed, measured").
+        /// The cache is shared: measured on the test set, the same answers for about half the cost a sentence
+        /// and a little sooner (docs/ROADMAP.md, "Speed, measured").
         public static func appAttest(clientID: String) -> Configuration {
             Configuration(auth: .appAttest(clientID: clientID), cache: .shared(renews: true))
         }
@@ -90,14 +96,16 @@ public struct ClaudeTransport: IntentTransport {
     }
 
     /// Runs App Attest's first-run attestation now (a few seconds, once per install), so the first sentence
-    /// doesn't wait for it. Does nothing for other credentials.
+    /// doesn't wait for it; other credentials have nothing to run. With a shared cache it then sends the
+    /// opening, behind this call: one small request per launch, whose failure is nobody's problem (the first
+    /// sentence sends it again).
     public func prepare() async throws(IntentFailure) {
         do {
             try await languageModel.authenticateIfNeeded()
         } catch {
             throw Self.failure(error)
         }
-        if configuration.cache != .perSentence { _ = try await warm() }
+        if configuration.cache.isShared { renew() }
     }
 
     /// The exchange every request begins with when the cache is shared. It says nothing about the song: its job
@@ -112,16 +120,15 @@ public struct ClaudeTransport: IntentTransport {
     /// Returns what it used: about 9,000 tokens written the first time, read back when they were still kept.
     @discardableResult
     public func warm() async throws(IntentFailure) -> TokenUsage {
-        let session = LanguageModelSession(model: languageModel, instructions: configuration.format.instructions)
         do {
-            let usage = try await session.respond(to: Self.opening.ask, schema: configuration.format.schema, options: options).usage
-            return TokenUsage(input: usage.input.totalTokenCount, cachedInput: usage.input.cachedTokenCount, output: usage.output.totalTokenCount)
+            return Self.usage(try await session(after: []).respond(to: Self.opening.ask, schema: configuration.format.schema, options: options))
         } catch {
             throw Self.failure(error)
         }
     }
 
-    /// After a sentence that read nothing back: sends the opening again, behind the sentence, for the next one.
+    /// After a sentence that read nothing back, and at launch: sends the opening, behind the caller, for the
+    /// next sentence. One at a time; a failure is left for the next sentence to notice.
     private func renew() {
         guard renewing.busy.withLock({ busy in
             defer { busy = true }
@@ -146,6 +153,8 @@ public struct ClaudeTransport: IntentTransport {
         } catch {
             throw Self.failure(error)
         }
+        let usage = Self.usage(response)
+        if configuration.cache == .shared(renews: true), usage.cachedInput == 0 { renew() }
         let json = response.rawContent.jsonString
         let read: (intent: Intent, notes: [String])
         do {
@@ -153,13 +162,11 @@ public struct ClaudeTransport: IntentTransport {
         } catch {
             throw .notAnIntent
         }
-        let usage = response.usage
-        if configuration.cache == .shared(renews: true), usage.input.cachedTokenCount == 0 { renew() }
         let answer = IntentAnswer(
             intent: read.intent,
             notes: read.notes,
             model: Self.answeringModel(response, asked: configuration.model.id),
-            usage: TokenUsage(input: usage.input.totalTokenCount, cachedInput: usage.input.cachedTokenCount, output: usage.output.totalTokenCount)
+            usage: usage
         )
         return (answer, json)
     }
@@ -167,14 +174,23 @@ public struct ClaudeTransport: IntentTransport {
     /// A fresh session per sentence: each request carries its own context, as the web app's does. With a shared
     /// cache it begins with the opening, as if that had already been said and answered.
     func makeSession() -> LanguageModelSession {
-        let instructions = configuration.format.instructions
-        guard configuration.cache != .perSentence else { return LanguageModelSession(model: languageModel, instructions: instructions) }
         func text(_ content: String) -> [Transcript.Segment] { [.text(.init(content: content))] }
-        return LanguageModelSession(model: languageModel, transcript: Transcript(entries: [
-            .instructions(.init(segments: text(instructions), toolDefinitions: [])),
+        return session(after: configuration.cache.isShared ? [
             .prompt(.init(segments: text(Self.opening.ask))),
             .response(.init(assetIDs: [], segments: text(Self.opening.answer))),
-        ]))
+        ] : [])
+    }
+
+    /// A session under the instructions, with this much already said. The warm-up and every sentence are made
+    /// here, so what they send can differ only in their messages.
+    private func session(after said: [Transcript.Entry]) -> LanguageModelSession {
+        let instructions = Transcript.Instructions(segments: [.text(.init(content: configuration.format.instructions))], toolDefinitions: [])
+        return LanguageModelSession(model: languageModel, transcript: Transcript(entries: [.instructions(instructions)] + said))
+    }
+
+    private static func usage(_ response: LanguageModelSession.Response<GeneratedContent>) -> TokenUsage {
+        let usage = response.usage
+        return TokenUsage(input: usage.input.totalTokenCount, cachedInput: usage.input.cachedTokenCount, output: usage.output.totalTokenCount)
     }
 
     var options: GenerationOptions {

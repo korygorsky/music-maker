@@ -179,18 +179,21 @@ door back into a tool for people who already know music.
 
 **Speed, measured 2026-12-26 (LUM-40).** The whole test set, once, each model with the shared prompt cache:
 
-| Setup | Passed | Median | Slowest | Under 1 s | Cost of the run |
+| Setup | Passed | Median | Slowest | Under 1 s | Cost a sentence |
 | --- | --- | --- | --- | --- | --- |
-| Opus 5.5, no shared cache (three rounds, earlier) | 60 of 60 | 2.6 s | 9.4 s | | $3.71 |
-| Opus 5.5, shared cache | 65 of 65 | 2.3 s | 7.1 s | 11 of 65 | $0.69 |
-| Sonnet 5.5, shared cache | 62 of 65 | 2.0 s | 5.1 s | 3 of 65 | $0.34 |
-| Haiku 5.5, shared cache | 60 of 65 | 1.2 s | 4.3 s | 25 of 65 | $0.02 |
+| Opus 5.5, no shared cache (three rounds of 60, earlier) | 60 of 60 | 2.6 s | 9.4 s | | 2.1 ¢ |
+| Opus 5.5, shared cache | 65 of 65 | 2.3 s | 7.1 s | 11 of 65 | 1.1 ¢ |
+| Sonnet 5.5, shared cache | 62 of 65 | 2.0 s | 5.1 s | 3 of 65 | 0.5 ¢ |
+| Haiku 5.5, shared cache | 60 of 65 | 1.2 s | 4.3 s | 25 of 65 | 0.03 ¢ |
 
 - No setup gets the typical request under a second. The wait is Claude writing the answer, not reading the
   prompt: answers under 120 tokens come back in about 0.8 s on Opus, and a new part with its pattern takes 3 s
   or more.
-- Taken: Opus 5.5 with the shared cache, in the app. The same answers for about a third of the cost, a little
-  sooner. This is the fallback of phase 1 item 6: the most accurate setup stays, and the ghost on the highway
+- The first row is not like for like: it ran five fewer cases, and its second and third rounds repeated the
+  first's requests, which the cache did serve. A real session, where no sentence repeats, paid more than its
+  2.1 ¢.
+- Taken: Opus 5.5 with the shared cache, in the app. The same answers for about half the cost a sentence, a
+  little sooner. Someone who speaks less than once in five minutes pays more, not less (see `PromptCache`). This is the fallback of phase 1 item 6: the most accurate setup stays, and the ghost on the highway
   carries the wait.
 - Not taken: Haiku for routine sentences. It is twice as fast but answers "like a night drive" with a question
   and missed a chord key; there is no cheap way to tell a routine sentence from a hard one before asking.

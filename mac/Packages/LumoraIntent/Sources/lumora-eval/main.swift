@@ -167,9 +167,13 @@ func run() async throws {
             let transport = ClaudeTransport(.init(model: model, auth: auth, format: options.format, cache: options.warm ? .shared(renews: false) : .perSentence))
             let name = ([model.id] + (options.format == .full ? [] : [options.format.rawValue]) + (options.warm ? ["warm"] : [])).joined(separator: " ")
             if options.warm {
-                // Writing to the cache costs a quarter more than reading the prompt plainly.
-                let usage = try await transport.warm()
-                try ledger.add(.init(day: day, model: model.id, usd: price.cost(usage) * 1.25, why: "\(options.why) (warming the cache)"))
+                // Charged like a sentence: Price already takes input that wasn't read from the cache as written to it.
+                let usage: TokenUsage
+                do { usage = try await transport.warm() } catch {
+                    try ledger.add(.init(day: day, model: model.id, usd: price.failedCall, why: "\(options.why) (warming the cache, failed)"))
+                    throw error
+                }
+                try ledger.add(.init(day: day, model: model.id, usd: price.cost(usage), why: "\(options.why) (warming the cache)"))
             }
             let report = try await EvalRunner.run(set, cases: cases, answeredBy: name, rounds: options.rounds, price: price, cap: options.cap, answer: Answerers.claude(transport)) { c, round in
                 // Written before the next call is made, so a run that's stopped has still been counted.

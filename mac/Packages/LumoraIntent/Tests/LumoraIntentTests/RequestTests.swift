@@ -106,9 +106,12 @@ import Testing
         #expect(api.requests.count == 3)
 
         let bodies = try api.requests.map { try #require(try JSONSerialization.jsonObject(with: $0) as? [String: Any]) }
-        // The instructions and the answer's shape are what the cache holds: the same in all three.
+        // Everything but the messages is what the cache holds, with the opening: the same bytes in all three,
+        // or nothing is ever read back.
         #expect(Set(bodies.compactMap(systemText)) == [IntentPrompt.system])
-        #expect(Set(try bodies.map { try JSONSerialization.data(withJSONObject: try #require($0["output_config"]), options: .sortedKeys) }).count == 1)
+        func bytes(_ value: Any?) throws -> Data { try JSONSerialization.data(withJSONObject: try #require(value), options: .sortedKeys) }
+        #expect(Set(try bodies.map { try bytes($0.filter { $0.key != "messages" }) }).count == 1)
+        #expect(Set(try api.requests.map { try bytes(try messages($0)[0]) }).count == 1)
 
         // Warming is the opening alone; a sentence is the opening, its answer, then the sentence.
         let warm = try messages(api.requests[0])
@@ -133,6 +136,18 @@ import Testing
         for _ in 0..<200 where api.requests.count < 2 { try await Task.sleep(for: .milliseconds(10)) }
         #expect(api.requests.count == 2)
         #expect(try messages(api.requests[1]).count == 1)
+
+        // Two that miss at once send it once between them.
+        let slow = try await StubAPI(response: StubAPI.message(text: #"{"reply":"","ops":[],"song_command":null}"#, cacheRead: 0))
+        defer { slow.stop() }
+        let both = ClaudeTransport(.init(auth: .apiKey("test"), baseURL: slow.baseURL, cache: .shared(renews: true)))
+        async let first = both.interpret(request), second = both.interpret(request)
+        _ = try await (first, second)
+        try await Task.sleep(for: .milliseconds(300))
+        #expect((3...4).contains(slow.requests.count)) // four only if the first renewal finished before the second missed
+        try await both.prepare() // at launch too, behind the call
+        for _ in 0..<200 where slow.requests.count < 4 { try await Task.sleep(for: .milliseconds(10)) }
+        #expect(try messages(try #require(slow.requests.last)).count == 1)
 
         // Not when it was told not to, and not when the cache was read.
         let before = api.requests.count
