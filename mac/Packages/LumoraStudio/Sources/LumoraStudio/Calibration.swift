@@ -3,8 +3,8 @@ import AVFoundation
 import LumoraAudio
 import LumoraCore
 
-/// Each instrument alone, as it comes: one part at the measured volume with no effects, playing its role's
-/// usual pattern over three chords, unlevelled and unplaced. What it reads is `InstrumentLevel.measured`.
+/// Each instrument alone, as it comes: one part at the measured volume with no effects, playing each of its
+/// role's patterns over three chords, unlevelled and unplaced. What it reads is `InstrumentLevel.measured`.
 @MainActor
 public enum Calibration {
     public enum Failure: Error, CustomStringConvertible {
@@ -45,7 +45,7 @@ public enum Calibration {
     /// three chords at 110 bpm.
     private static func measure(_ part: Track, library: SampleLibrary?) async throws -> MixMeasurement {
         var song = Song.empty()
-        song.bpm = 110
+        song.bpm = Mix.measuredBpm
         song.progression = [ChordSlot(chord: "Dm7", bars: 2), ChordSlot(chord: "Fmaj7", bars: 1), ChordSlot(chord: "G", bars: 1)]
         let track = part.with {
             $0.volume = InstrumentLevel.volume

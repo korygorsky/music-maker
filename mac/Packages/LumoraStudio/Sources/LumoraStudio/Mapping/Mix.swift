@@ -49,10 +49,11 @@ public enum Mix {
     }
 
     /// How far what this part plays puts it from its level. Steps of its own aren't measured: they count as
-    /// its role's usual pattern. Hits come more often in a faster song, and are louder for it; the master
-    /// then holds them back.
+    /// its role's usual pattern, where the score plays them at all (drums and arps keep to their pattern).
+    /// Hits come more often in a faster song, and are louder for it; the master then holds them back.
     static func filled(_ track: Track, bpm: Double, recorded: Bool) -> Double {
-        let pattern = track.steps == nil ? track.pattern : track.role.patterns[0]
+        let ownSteps = track.steps != nil && [.harmony, .bass, .perc].contains(track.role.family)
+        let pattern = ownSteps ? track.role.patterns[0] : track.pattern
         let fill = InstrumentLevel.fill(pattern, on: track.instrument, as: track.role, recorded: recorded)
         return fill + (track.role.isRhythmic ? 10 * log10(bpm / measuredBpm) + hitsHeldBack : 0)
     }

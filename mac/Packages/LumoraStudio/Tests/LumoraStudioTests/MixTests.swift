@@ -69,10 +69,10 @@ struct MixTests {
         let busy = Mix.makeup(for: song, takes: [], recorded: true)
         song.tracks[1].pattern = .fourOnFloor
         #expect(Mix.makeup(for: song, takes: [], recorded: true) > busy + 2)
-        // Steps of the part's own aren't measured: they count as the role's usual beat.
+        // Drums keep to their pattern whatever steps they were given, as the score plays them.
         song.tracks[1].pattern = .disco
         song.tracks[1].steps = "x---x---x---x---"
-        #expect(Mix.makeup(for: song, takes: [], recorded: true) > busy + 2)
+        #expect(Mix.makeup(for: song, takes: [], recorded: true) == busy)
         song.tracks[1].steps = nil
         song.bpm *= 1.5
         #expect(Mix.makeup(for: song, takes: [], recorded: true) < busy)
@@ -83,6 +83,10 @@ struct MixTests {
         #expect(Self.makeup(piano) > synth + 1)
         piano.tracks[0].pattern = .pulse
         #expect(abs(Self.makeup(piano) - synth) < 1.5)
+        // Steps of the chords' own aren't measured: they count as the usual pattern, held for the bar.
+        let struck = Self.makeup(piano)
+        piano.tracks[0].steps = "x.x.x.x.x.x.x.x."
+        #expect(Self.makeup(piano) > struck + 1)
     }
 
     @Test func `a lone quiet part isn't pushed to a band's loudness, and nothing playing asks for nothing`() {

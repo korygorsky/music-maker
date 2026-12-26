@@ -297,9 +297,10 @@ public final class AudioEngine {
         let time = Double(landed.time) / sampleRate
         let shown = self.shown
         wait(until: heardAt(time) ?? time + masterLatency) { [weak self] in
-            // Unless something newer has been shown since: this would put the old levels and make-up back.
-            guard let self, self.shown == shown else { return }
+            guard let self else { return }
             delay.delayTime = 60 / scheduler.steadyBpm * 0.75
+            // Unless something newer has been shown since: this would put the old levels and make-up back.
+            guard self.shown == shown else { return }
             if let makeup { self.makeup = makeup }
             let staying = Set(order).union(onItsWay?.settings.map(\.id) ?? [])
             for (id, handle) in tracks where !staying.contains(id) {
