@@ -9,8 +9,8 @@ import SwiftUI
 /// ```swift
 /// let input = TunnelInput()
 /// TunnelView(input: input).ignoresSafeArea()
-/// // from the audio engine's scheduler thread (not its render callback):
-/// input.play(TunnelNote(role: .bass, sound: .pitched([45]), velocity: 0.8, duration: 0.2, time: hostTime))
+/// input.show(Score(song: song)) // the road is drawn from the score the engine plays
+/// input.followPosition { engine.heardPosition(atHost: $0) }
 /// ```
 public struct TunnelView: NSViewRepresentable {
     public let input: TunnelInput

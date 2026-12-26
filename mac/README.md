@@ -58,7 +58,7 @@ tests don't need it.
 | `--no-mic` | never opens the mic or asks for it |
 | `--mic-file a.wav` | plays a recording as the mic: commands said, or a melody sung |
 | `--data folder` | keeps songs there, not with the real ones |
-| `--report r.json` | writes what the app is doing twice a second: the song, notes drawn, energy, frame rate, what's on screen |
+| `--report r.json` | writes what the app is doing twice a second: the song, energy, frame rate, what's on screen |
 
 A mistyped flag, or one without its path, stops the launch rather than open the real mic or the real songs.
 

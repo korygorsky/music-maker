@@ -2,6 +2,17 @@
 // what is heard. Every note of any step, past or to come, follows from the step number alone, so nothing is
 // buffered ahead and shared: whoever wants the next eight bars asks for them.
 
+/// When a score takes over from the one playing: what a picture of the song needs to draw the right notes at
+/// every step, said by whatever plays it.
+public enum Arrival: Sendable, Equatable {
+    /// It plays from here on, at every step: there was no bar line to wait for, or the song started or jumped.
+    case now
+    /// It waits for a bar line: this one, as things stand. Nil while nobody knows which (a take is being sung).
+    case waiting(step: Int?)
+    /// It plays from this bar line on. Said when the clock has it, a moment before that bar line is heard.
+    case landed(step: Int)
+}
+
 /// A song and its takes, worked out for playing.
 public struct Score: Sendable {
     /// One note or drum hit, and where it falls.

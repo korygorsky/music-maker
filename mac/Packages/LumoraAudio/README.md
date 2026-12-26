@@ -32,7 +32,9 @@ StepSource ──> Scheduler (100 ms look-ahead, audio clock) ──> EventQueue
 - **`AudioEngine`** (main actor) is the public API: `start`, `shutdown`, `play`, `stop`, `bpm`,
   `setTracks` (adds, updates and removes tracks to match the song), `setStepSource`, `nextBar(minLead:)`, `barSeconds()`, `duck(_:at:)`,
   `onNote(_:)` (the played-note feed), `onSchedule(_:)` (the same notes about 100 ms early, with the host
-  time each will be heard, for the visuals), `energy`, `clockTime(atHost:)` and, offline,
+  time each will be heard), `heardPosition(atHost:)` (where the song is as heard, from any thread), `arrival`
+  and `onArrival` (which show's notes play from which step: together, what a picture of the song needs to draw
+  the notes that are heard), `energy`, `clockTime(atHost:)` and, offline,
   `render(seconds:)`. `silent: true` runs all of it but sends the device silence.
 - **The scheduler** runs every 10 ms on a high-priority queue in realtime, and before each 512-frame
   chunk offline. It works ahead by 100 ms on the audio clock and keeps step times as a running sum in

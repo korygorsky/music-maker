@@ -37,17 +37,21 @@ enum NoteMapping {
         }
     }
 
+    /// What a drum does, whether it came as a played note or crossed the road's line.
+    static func effect(of hit: DrumHit, velocity: Float) -> NoteEffect {
+        switch hit {
+        case .kick: .kick(0.6 + velocity * 0.4)
+        case .snare, .clap: .sparks(count: 3, velocity: velocity)
+        case .perc where velocity > 0.85: .sparks(count: 1, velocity: velocity)
+        default: .none
+        }
+    }
+
     static func effect(of note: TunnelNote, bpm: Double) -> NoteEffect {
         let velocity = note.velocity // clamped by TunnelInput
         switch note.sound {
-        case .hit(.kick):
-            return .kick(0.6 + velocity * 0.4)
-        case .hit(.snare), .hit(.clap):
-            return .sparks(count: 3, velocity: velocity)
-        case .hit(.perc) where velocity > 0.85:
-            return .sparks(count: 1, velocity: velocity)
-        case .hit:
-            return .none
+        case .hit(let hit):
+            return effect(of: hit, velocity: velocity)
         case .pitched(let midis):
             let family = note.role.family
             // Chords show their two lowest notes; one block per note is enough to read the harmony moving.

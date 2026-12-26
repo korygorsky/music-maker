@@ -24,7 +24,7 @@ struct StudioTests {
         let out = try rig.engine.render(seconds: 1)
         let samples = UnsafeBufferPointer(start: out.floatChannelData![0], count: Int(out.frameLength))
         #expect(samples.contains { abs($0) > 0.05 })
-        #expect(rig.studio.playback.notesDrawn > 0)
+        #expect(rig.studio.playback.tunnel.take(dueBy: 0).shown.last?.score.tracks.map(\.id) == rig.studio.session.song.tracks.map(\.id))
         #expect(rig.studio.status.answer?.text.isEmpty == false)
     }
 
