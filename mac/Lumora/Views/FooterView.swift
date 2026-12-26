@@ -12,7 +12,7 @@ struct FooterView: View {
     var body: some View {
         VStack(spacing: 10) {
             SongStripView(studio: studio)
-            if studio.trying.isShown { TryView(studio: studio, panel: studio.trying) }
+            if studio.trying.isShown { TryView(studio: studio, panel: studio.trying) } else if !studio.hints.isEmpty { HintsView(studio: studio) }
             rows
         }
         .animation(.easeOut(duration: 0.2), value: studio.trying.isShown)
@@ -99,6 +99,30 @@ private struct TapView: View {
             PillButtonStyle().makeBody(configuration: configuration)
                 .onChange(of: configuration.isPressed) { if $1 { onPress() } }
         }
+    }
+}
+
+/// "You could say": a few sentences that fit the song as it is. A click says one.
+private struct HintsView: View {
+    let studio: Studio
+    @Environment(\.stage) private var stage
+
+    var body: some View {
+        let size = stage.clamp(10, 0.8, 14)
+        HStack(spacing: 8) {
+            Text("YOU COULD SAY").font(.system(size: size, design: .monospaced)).foregroundStyle(Theme.dim)
+            ForEach(studio.hints, id: \.self) { hint in
+                Button("“\(hint)”") { studio.submit(hint) }
+                    .buttonStyle(.plain)
+                    .font(.system(size: size * 1.1))
+                    .foregroundStyle(Theme.ink.opacity(0.75))
+                    .help("Say this, or click to do it")
+            }
+        }
+        .lineLimit(1)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel("You could say")
     }
 }
 

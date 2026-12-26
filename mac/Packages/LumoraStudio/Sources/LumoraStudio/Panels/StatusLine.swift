@@ -1,4 +1,5 @@
 // The status line (StatusLine in src/ui/overlays.ts): the pill, the live caption and the answer that fades.
+import LumoraCore
 import LumoraInput
 import Observation
 
@@ -11,6 +12,8 @@ public final class StatusLine {
     public struct Answer: Equatable, Sendable {
         public let id: Int
         public let text: String
+        /// What changed, in plain words with the real term beside each: "Bouncier (drums): swing 0% → 30%".
+        public var changes: [String] = []
     }
 
     public private(set) var text = ""
@@ -27,9 +30,14 @@ public final class StatusLine {
 
     func hear(_ words: String) { caption = words }
 
-    func answer(_ text: String) {
-        guard !text.isEmpty else { return }
-        answer = Answer(id: (answer?.id ?? 0) + 1, text: text)
+    /// How many changes an answer names; past that it says how many more there were.
+    static let changesShown = 3
+
+    func answer(_ text: String, changes: [NamedChange] = []) {
+        guard !text.isEmpty || !changes.isEmpty else { return }
+        var lines = changes.prefix(Self.changesShown).map(\.line)
+        if changes.count > lines.count { lines.append("and \(changes.count - lines.count) more") }
+        answer = Answer(id: (answer?.id ?? 0) + 1, text: text, changes: lines)
     }
 
     func show(_ state: ListenState, started: Bool) {

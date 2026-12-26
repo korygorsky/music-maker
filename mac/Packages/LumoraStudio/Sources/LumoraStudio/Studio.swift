@@ -44,6 +44,8 @@ public final class Studio {
     public let status = StatusLine()
     public let hud = NoteHud()
     public let chips = TrackChips()
+    /// A few things that could be said now, likeliest first. Empty before Start.
+    public private(set) var hints: [String] = []
     /// The versions being tried, when a few are.
     public let trying = TryPanel()
     public let strip: SongStrip
@@ -230,6 +232,8 @@ public final class Studio {
         chips.show(song)
         strip.show(song)
         stream.showSession(song, section: strip.sectionText)
+        let hints = youCouldSay(session.song, lastTrackId: session.lastTrackId, isTrying: session.trying != nil)
+        if hints != self.hints { self.hints = hints }
         paceTrying()
     }
 
@@ -316,7 +320,7 @@ public final class Studio {
         if let event = turn.songEvent { log(event) }
         // Not under someone singing: the take is counting bars from where the song was.
         if applied.fromTheTop, !takes.isSinging { playback.playFromTheTop() }
-        status.answer(turn.answer)
+        status.answer(turn.answer, changes: turn.changes)
         if let request = turn.record { record(request) } else { showListenState() }
     }
 

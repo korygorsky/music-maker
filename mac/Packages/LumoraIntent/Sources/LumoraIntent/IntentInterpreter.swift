@@ -41,6 +41,14 @@ public struct SpeechContext: Sendable {
     }
 }
 
+/// What a sentence asks of the app itself rather than of the song: Claude is never asked.
+public enum OwnRequest: Equatable, Sendable {
+    /// "Try a few", or a choice between the ones playing.
+    case audition(AuditionRequest)
+    /// "What can I say?", "what's missing?"
+    case question(Question)
+}
+
 public struct Interpretation: Equatable, Sendable {
     /// Who answered.
     public enum Source: Equatable, Sendable {
@@ -52,8 +60,8 @@ public struct Interpretation: Equatable, Sendable {
     }
 
     public var intent: Intent
-    /// "Try a few", or a choice between the ones playing: the app's to carry out. The intent is then empty.
-    public var audition: AuditionRequest? = nil
+    /// Something asked of the app itself, which it carries out. The intent is then empty.
+    public var own: OwnRequest? = nil
     public var source: Source
     /// From the sentence to the answer, rules included.
     public var duration: Duration
@@ -111,8 +119,10 @@ public struct IntentInterpreter: Sendable {
         }
 
         // Trying a few, and choosing between them, is the app's own to do: Claude isn't asked, whatever the order.
-        if let request = parseAudition(transcript, song: context.song, lastTrackId: context.lastTrackId, isTrying: context.isTrying) {
-            return Interpretation(intent: Intent(reply: "", ops: []), audition: request, source: .rules(problem: nil), duration: clock.now - started)
+        let own = parseAudition(transcript, song: context.song, lastTrackId: context.lastTrackId, isTrying: context.isTrying).map(OwnRequest.audition)
+            ?? parseQuestion(transcript).map(OwnRequest.question)
+        if let own {
+            return Interpretation(intent: Intent(reply: "", ops: []), own: own, source: .rules(problem: nil), duration: clock.now - started)
         }
         if order == .rulesFirst {
             let first = rules(problem: nil)
