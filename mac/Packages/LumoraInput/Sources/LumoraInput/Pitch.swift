@@ -118,41 +118,64 @@ public struct PitchFrame: Equatable, Sendable {
     }
 }
 
-/// Groups pitch frames into notes. A frame with no pitch is silence. A note ends on silence or when the pitch
-/// moves more than `jump` semitones away from where the note settled; very short blips are dropped.
+/// Groups pitch frames into notes. A note ends when the pitch moves more than `jump` semitones away from where the
+/// note settled, or is lost for longer than `maxGap` seconds; very short blips are dropped.
+///
+/// The tracker loses a real voice for a frame or a few in the middle of a held note, so a note carries on when its
+/// pitch comes back within `maxGap`. The web app ended it at the first lost frame (`maxGap: 0`), which cut held
+/// notes into pieces.
 public struct NoteSegmenter: Sendable {
     /// The voiced frames of the note in progress, with their pitch as a (fractional) MIDI note.
     private var frames: [(time: Double, midi: Double, level: Double)] = []
+    /// When the pitch of the note in progress was lost, until it comes back or the note ends. The note ends here,
+    /// not when the wait is over.
+    private var lostAt: Double?
     private var done: [SungNote] = []
     private let jump: Double
     private let minDuration: Double
+    private let maxGap: Double
 
-    public init(jump: Double = 0.75, minDuration: Double = 0.06) {
+    /// The default `maxGap` lets a note through five lost frames (60 ms), with a little room for rounding.
+    public init(jump: Double = 0.75, minDuration: Double = 0.06, maxGap: Double = 0.065) {
         self.jump = jump
         self.minDuration = minDuration
+        self.maxGap = maxGap
     }
 
     /// Adds a frame. Returns the note it finished, if any.
     public mutating func push(_ frame: PitchFrame) -> SungNote? {
-        guard let hz = frame.hz else { return flush(at: frame.time) }
-        let voiced = (time: frame.time, midi: hzToMidi(hz), level: frame.level)
-        if frames.count >= 3, abs(voiced.midi - median(frames.map(\.midi))) > jump {
-            let finished = flush(at: frame.time)
-            frames.append(voiced)
-            return finished
+        guard let hz = frame.hz else {
+            if frames.isEmpty { return nil }
+            let lost = lostAt ?? frame.time
+            lostAt = lost
+            return frame.time - lost >= maxGap ? flush(at: frame.time) : nil
         }
+        let voiced = (time: frame.time, midi: hzToMidi(hz), level: frame.level)
+        let finished = carriesOn(voiced.midi, at: voiced.time) ? nil : flush(at: voiced.time)
+        lostAt = nil
         frames.append(voiced)
-        return nil
+        return finished
+    }
+
+    /// Whether a pitch heard now belongs to the note in progress. A note's first frames slide about as it settles,
+    /// so they all count, unless the pitch was lost in between.
+    private func carriesOn(_ midi: Double, at time: Double) -> Bool {
+        if frames.isEmpty { return true }
+        if let lostAt, time - lostAt > maxGap { return false }
+        if frames.count < 3, lostAt == nil { return true }
+        return abs(midi - median(frames.map(\.midi))) <= jump
     }
 
     /// Ends the note in progress, if any.
     @discardableResult
     public mutating func flush(at time: Double) -> SungNote? {
         let frames = self.frames
+        let ended = lostAt ?? time
         self.frames = []
+        lostAt = nil
         guard frames.count >= 2 else { return nil }
         let start = frames[0].time
-        let end = max(time, frames[frames.count - 1].time)
+        let end = max(ended, frames[frames.count - 1].time)
         if end - start < minDuration { return nil }
         let midi = median(frames.map(\.midi))
         let note = SungNote(start: start, end: end, midi: midi, hz: midiToHz(midi), level: frames.map(\.level).max()!)

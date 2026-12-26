@@ -4,6 +4,8 @@
 //   Float32 samples and sum in doubles; only the order of the additions differs (vDSP sums in SIMD lanes), which
 //   moves the last bit or two of an RMS.
 // - Whether a frame has a pitch at all: exactly.
+// The web app's segmenter ended a note at the first frame with no pitch; ours rides over short gaps. So the goldens
+// run with `maxGap: 0`, which is the web app's rule; HeldNoteTests covers the gaps.
 // - Segmenter notes: 1e-12 on times, MIDI and levels; the same notes, in the same order, exactly.
 // - The quantizer (steps, lengths, MIDI): exactly. Velocity: 1e-12.
 import Foundation
@@ -152,7 +154,7 @@ struct PitchGoldenTests {
     @Test(arguments: PitchGolden.shared.segmenter.map(\.name))
     func segmenter(named name: String) {
         let c = golden.segmenter.first { $0.name == name }!
-        var seg = c.jump.map { NoteSegmenter(jump: $0, minDuration: c.minDuration!) } ?? NoteSegmenter()
+        var seg = c.jump.map { NoteSegmenter(jump: $0, minDuration: c.minDuration!, maxGap: 0) } ?? NoteSegmenter(maxGap: 0)
         for (row, expected) in zip(c.frames, c.pushed) {
             let note = seg.push(pitchFrame(row))
             #expect(same(note, expected.note), "push at \(row[0]!): \(String(describing: note)) vs \(String(describing: expected.note))")
@@ -194,7 +196,7 @@ struct PitchGoldenTests {
             let want = pitchFrame(row)
             #expect(close(got.time, want.time) && close(got.hz, want.hz) && close(got.level, want.level), "frame at \(want.time): \(got) vs \(want)")
         }
-        var seg = NoteSegmenter()
+        var seg = NoteSegmenter(maxGap: 0)
         for f in frames { _ = seg.push(f) }
         seg.flush(at: frames.last!.time)
         #expect(seg.notes.count == c.notes.count)
