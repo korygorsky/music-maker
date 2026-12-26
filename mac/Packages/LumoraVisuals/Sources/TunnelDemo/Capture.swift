@@ -2,23 +2,33 @@ import AVFoundation
 import CoreVideo
 import Foundation
 import ImageIO
+import LumoraCore
 import LumoraVisuals
 import UniformTypeIdentifiers
 
 /// Renders the disco loop offscreen at a steady 60 fps of simulated time: PNG stills at chosen moments, and
-/// optionally an H.264 clip. The same options always give the same frames.
+/// optionally an H.264 clip. The same options always give the same frames. Given sentences, it renders the
+/// song they make instead, as the highway draws it: the offline rules read each in turn.
 struct Capture {
     var directory: URL
     var width = 1920
     var height = 1080
     var stills: [Double] = [2.5, 5.25, 8.6, 12.0, 16.5]
     var clipSeconds: Double = 0
+    var sentences: [String] = []
     static let fps = 60
 
     func run() async throws {
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         let tunnel = try TunnelOffscreen(seed: 7)
         tunnel.input.setTempo(DiscoLoop.bpm)
+        let song = sentences.isEmpty ? nil : Self.song(saying: sentences)
+        if let song {
+            tunnel.input.setTempo(song.bpm)
+            tunnel.input.show(Score(song: song))
+            let stepsPerSecond = song.bpm / 60 * 4
+            tunnel.input.followPosition { $0 * stepsPerSecond }
+        }
         let clip = clipSeconds > 0 ? try ClipWriter(url: directory.appending(path: "tunnel.mp4"), width: width, height: height) : nil
 
         let lastFrame = Int((max(stills.max() ?? 0, clipSeconds) * Double(Self.fps)).rounded(.up))
@@ -28,7 +38,7 @@ struct Capture {
         for frame in 0...lastFrame {
             let frameTime = Double(frame) * dt
             // Post the loop's notes a little ahead of their time, as the live feeder does.
-            player.post(through: frameTime + 0.1, into: tunnel.input)
+            if song == nil { player.post(through: frameTime + 0.1, into: tunnel.input) }
             if frame > 0 { tunnel.step(dt: dt) }
 
             if let clip, frameTime <= clipSeconds {
@@ -45,6 +55,22 @@ struct Capture {
             try await clip.finish()
             print(directory.appending(path: "tunnel.mp4").path)
         }
+    }
+
+    /// The song the offline rules make of these sentences, said in turn to an empty one.
+    static func song(saying sentences: [String]) -> Song {
+        var song = Song.empty()
+        var last: String?
+        for sentence in sentences {
+            let context = LocalContext(takes: [], lastTrackId: last, library: LibraryView(current: "", saved: []))
+            let intent = parseLocally(sentence, song: song, context: context)
+            if intent.ops.isEmpty { FileHandle.standardError.write(Data("nothing to do for “\(sentence)”\n".utf8)) }
+            let before = Set(song.tracks.map(\.id))
+            song = applyOps(song, intent.ops, takes: []).song
+            last = song.tracks.last { !before.contains($0.id) }?.id ?? last
+        }
+        song.playing = true
+        return song
     }
 
     private func writePNG(_ image: CGImage, to url: URL) throws {

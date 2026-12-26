@@ -3,9 +3,10 @@
 Layer 5 of [`mac/NATIVE-PLAN.md`](../../NATIVE-PLAN.md): the pink tunnel from the web app's `src/visuals/tunnel.ts` (Three.js with
 UnrealBloom), rebuilt in Metal. The web app was removed; `03a3162` is the last commit that has it. Swift 6, macOS 27.
 
-It flies down a glowing pink tunnel. Rings rush past and pulse on the kick, every played note launches a block down
-the lane in its part's color, snares and claps throw sparks, the colors shift with the music's energy, and it all
-blooms.
+It flies down a glowing pink tunnel whose floor is a road. The road is time: every note of the song sits on it
+ahead of a bright line, in its part's lane and color, as long as it lasts, and meets the line as it sounds. Thin
+lines mark the beats and strong ones the bars. Rings rush past and pulse on the kick, snares and claps throw sparks,
+the colors shift with the music's energy, and it all blooms.
 
 ## Using it
 
@@ -18,6 +19,11 @@ let input = TunnelInput()
 // In SwiftUI:
 TunnelView(input: input).ignoresSafeArea()
 
+// The road: the score the engine plays, and where the song is as heard, asked once a frame.
+input.show(Score(song: song))
+input.show(Score(song: edited), from: 64) // a change waiting for a bar line: drawn from the step it lands on
+input.followPosition { hostTime in engine.heardPosition(hostTime) } // steps and parts of a step; nil while stopped
+
 // From the audio engine's scheduler thread:
 input.setTempo(122)
 input.followEnergy { 0.4 } // 0–1, how loud the music is right now; asked once a frame
@@ -25,7 +31,14 @@ input.play(TunnelNote(role: .chords, sound: .pitched([57, 60, 64]), velocity: 0.
 input.play(TunnelNote(role: .drums, sound: .hit(.kick), velocity: 1, duration: 0.1, time: hostTime))
 ```
 
-A `TunnelNote` has LumoraCore's `Role` and `DrumHit`. The app makes one from each note the audio engine plays.
+**The road** is a pure function of the score and the position. Nothing is fed to it as it plays: it asks the score
+for the notes of the bar behind the line and the eight ahead (once per bar), draws each its distance ahead, and
+fires the kick pulse and the sparks in the frame the position crosses a hit. So what is seen is what is heard, a
+stopped song keeps its road, and a jump moves the road without firing what it passed over. A change on its way is
+drawn from the step it lands on and takes over there.
+
+**Played notes** (`play`) are the older way in, kept for a source with no score (the demo's loop): each launches a
+block down the lane as it sounds. The app doesn't use it. A `TunnelNote` has LumoraCore's `Role` and `DrumHit`.
 
 `time` is host-clock seconds (`CACurrentMediaTime()`; `AVAudioTime.seconds(forHostTime:)` converts an audio
 timestamp). The engine can post notes early, as it schedules about 100 ms ahead: the tunnel holds each one until
@@ -45,6 +58,7 @@ allocate. The engine's scheduler thread, which already works ahead of the audio,
 | `Inputs.swift` | The public input types. |
 | `TunnelInput.swift` | The thread-safe inbox (a `Mutex`), where every value is clamped, and when notes are released. |
 | `Layout.swift` | The tunnel's dimensions and pool sizes, shared by the simulation, the scene and the shaders. |
+| `Highway.swift` | The road: a score and a position → the notes ahead, their lanes, the lines, what crossed the line. Pure. |
 | `NoteMapping.swift` | A played note → a kick, sparks, or blocks: position by pitch, color by role, size by duration. Pure. |
 | `TunnelSimulation.swift` | Rings, blocks, sparks and drifters, stepped on the CPU, with frame-rate-independent easing. No Metal. |
 | `TunnelScene.swift` | The simulation → the instances the GPU draws, within fixed maximums. |
@@ -116,7 +130,10 @@ swift run -c release TunnelDemo                       # a window; stats in the c
 swift run -c release TunnelDemo --stats --fill        # fill the screen; print stats and CPU use each second
 swift run -c release TunnelDemo --stats --pause-test  # minimize from 8 s to 14 s; drawing stops
 swift run -c release TunnelDemo --capture captures --size 1920x1080 --stills 2.5,9.84,16.5 --clip 10
+swift run -c release TunnelDemo --capture captures --stills 6.1 --say "make it disco" --say "D minor 7, two bars, into F major 7, into G" --say "add a bass" --say "add drums"
 ```
+
+With `--say`, the capture is of the song those sentences make (the offline rules read each in turn), on the road.
 
 `--capture` renders offscreen at a fixed 60 fps of simulated time and needs no window: PNG stills at the given
 seconds, and with `--clip`, an H.264 `tunnel.mp4`. The same options always give the same frames. `captures/` is

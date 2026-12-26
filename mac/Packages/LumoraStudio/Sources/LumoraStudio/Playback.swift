@@ -1,5 +1,5 @@
-// What plays the song and what draws it: the audio engine, the tunnel's input, and the feed between them
-// (engine.update, the onNote wiring and meter() in main.ts).
+// What plays the song and what draws it: the audio engine and the tunnel's input, which is handed the same score
+// and reads the engine's clock (engine.update and meter() in main.ts).
 import LumoraAudio
 import LumoraCore
 import LumoraVisuals
@@ -10,9 +10,6 @@ public final class Playback {
     public let tunnel = TunnelInput()
     /// The sound is up: the device started and time is moving.
     public var isRunning: Bool { engine.isRunning }
-    /// Notes sent to the tunnel so far.
-    public private(set) var notesDrawn = 0
-    private var feed: NoteSubscription?
     /// What was last handed to the engine.
     private var sound: SongSound?
     private var isHeld = false
@@ -20,10 +17,10 @@ public final class Playback {
     init(engine: AudioEngine) {
         self.engine = engine
         tunnel.followEnergy { Float(engine.energy) }
-        feed = engine.onSchedule { [weak self] note, heardAt in
-            guard let self else { return }
-            tunnel.play(TunnelNote(note, heardAt: heardAt))
-            notesDrawn += 1
+        // The road changes where the sound does: on the step the engine says the change landed.
+        engine.onLand = { [weak self] step in
+            guard let self, let sound else { return }
+            tunnel.show(sound.score, from: step)
         }
     }
 
@@ -46,6 +43,10 @@ public final class Playback {
         if song.playing != engine.isPlaying {
             if song.playing { engine.play() } else { engine.stop() }
         }
+        // The road draws the same score, from the step it comes in on. While a take holds a change back nobody
+        // knows that step yet; `onLand` gives it when it's known, and puts right any guess a jump overtook.
+        tunnel.show(next.score, from: engine.comingStep.map { isHeld ? .max : $0 })
+        tunnel.followPosition(engine.heardPosition)
     }
 
     /// Nothing lands while a take is being sung: the singer is counting bars of the song as it was.

@@ -37,6 +37,13 @@ struct TunnelSimulation {
     private(set) var blocks: [Block?]
     private(set) var sparks: [Spark?]
     private(set) var drifters: [Drifter] = []
+    /// The road: what it draws from, where the song was last frame (kept while stopped, so a paused song's
+    /// road stays), and this frame's notes.
+    private(set) var highway = Highway()
+    private(set) var position: Double = 0
+    private(set) var marks: [Highway.Mark] = []
+    /// A frame that moves the song further than this, in steps, is a jump: nothing it passed over sounded.
+    static let mostStepsAFrame = 4.0
     private var nextBlock = 0
     private var nextSpark = 0
     private var random: SplitMix64
@@ -69,6 +76,17 @@ struct TunnelSimulation {
         bpm = frame.bpm
         energyTarget = frame.energy
         for note in frame.notes { apply(note) }
+        for shown in frame.shown { highway.show(shown.score, from: shown.step) }
+        let last = position
+        position = frame.position ?? position
+        marks = highway.marks(at: position)
+        // What happens at the line: every hit the song passed in this frame.
+        if frame.position != nil, position > last, position - last <= Self.mostStepsAFrame {
+            for mark in Highway.crossed(marks, from: last, to: position) {
+                guard let hit = mark.hit else { continue }
+                apply(TunnelNote(role: mark.role, sound: .hit(hit), velocity: mark.velocity, duration: 0, time: 0))
+            }
+        }
         step(dt: dt)
     }
 

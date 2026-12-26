@@ -293,6 +293,7 @@ public final class AudioEngine {
     private func didLand(_ landed: Scheduler.Landed) {
         guard let (id, settings, makeup) = onItsWay, id == landed.id else { return }
         onItsWay = nil
+        onLand?(landed.step)
         order = settings.map(\.id)
         let time = Double(landed.time) / sampleRate
         let shown = self.shown
@@ -309,6 +310,24 @@ public final class AudioEngine {
             }
             for new in settings { tracks[new.id].map { update($0, new) } }
             for handle in tracks.values { handle.prune() }
+        }
+    }
+
+    /// Told the step a waiting change landed on, once the clock has it: up to a bar before that step is heard,
+    /// or on the spot after a jump. A picture of the song switches to the new notes from that step.
+    public var onLand: ((_ step: Int) -> Void)?
+
+    /// Where the song is as heard at a host-clock moment (seconds, as `CACurrentMediaTime()`), in steps and parts
+    /// of a step: the clock's position moved back by the master chain's and the device's delay, so a picture drawn
+    /// from it lines up with the ear. Safe to call from any thread. It gives nil while stopped and before the device
+    /// has started. Offline there is no host clock: the moment is on the audio clock. The delays are read when
+    /// this is asked for, so ask again when the device changes.
+    public var heardPosition: @Sendable (_ host: Double) -> Double? {
+        let (scheduler, clockTime, sampleRate, delay) = (scheduler, clockTime, sampleRate, masterLatency + outputLatency)
+        let offline = mode == .offline
+        return { host in
+            guard let zero = offline ? 0 : clockTime.hostAtZero else { return nil }
+            return scheduler.position(now: Int64(((host - zero - delay) * sampleRate).rounded()))
         }
     }
 

@@ -4,7 +4,10 @@ import simd
 struct SceneInstances {
     /// The most of each kind `TunnelSimulation.instances(into:)` can emit; the renderer sizes its buffers by these.
     static let maxRings = Layout.ringCount + 1 + Layout.drifterCount * 2 // rings, the halo, a dot and ring per drifter
-    static let maxSolids = Layout.blockCapacity + Layout.drifterCount * 4 // blocks, four steps per staircase
+    /// Blocks, four steps per staircase, and the road: its lines, and as many notes as fit (a full song of
+    /// sixteenths in every lane is about two thousand).
+    static let maxSolids = Layout.blockCapacity + Layout.drifterCount * 4 + roadSolids
+    static let roadSolids = 2600
     static let maxSparks = Layout.sparkCapacity
 
     var uniforms = FrameUniforms(
@@ -90,6 +93,13 @@ extension TunnelSimulation {
             }
         }
 
+        if highway.score != nil || highway.coming != nil {
+            let roadEnd = scene.solids.count + SceneInstances.roadSolids
+            Highway.lines(at: position, lanes: highway.lanes.count, kick: kick, into: &scene.solids)
+            for mark in marks where scene.solids.count < roadEnd - 1 {
+                Highway.solids(for: mark, at: position, into: &scene.solids)
+            }
+        }
         for case let spark? in sparks {
             scene.sparks.append(SparkInstance(position: spark.position, size: 0.05))
         }

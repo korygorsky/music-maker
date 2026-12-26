@@ -57,33 +57,6 @@ struct MappingTests {
         #expect(chips.chips.count == 1)
     }
 
-    @Test("played notes reach the tunnel with their sound, loudness and the host time they're heard")
-    func tunnelNotes() throws {
-        let rig = try Rig()
-        var played: [PlayedNote] = []
-        let token = rig.engine.onSchedule { note, _ in played.append(note) }
-        rig.studio.session.load(Song(bpm: 120, key: "C minor", style: "none", progression: [ChordSlot(chord: "Cm", bars: 1)],
-                                     tracks: [Track(.chords), Track(.drums)], playing: true), takes: [])
-        rig.studio.start()
-        _ = try rig.engine.render(seconds: 1)
-        #expect(!played.isEmpty && rig.studio.playback.notesDrawn == played.count)
-        for note in played {
-            let drawn = TunnelNote(note, heardAt: 42)
-            #expect(drawn.time == 42 && drawn.duration == note.duration && drawn.velocity == Float(note.velocity))
-            #expect(drawn.role.rawValue == note.role.rawValue)
-            switch (note.event, drawn.sound) {
-            case (.note(let n), .pitched(let midis)): #expect(n.midis == midis)
-            case (.hit(let h), .hit(let hit)): #expect(h.hit.rawValue == hit.rawValue)
-            default: Issue.record("a note became a hit")
-            }
-        }
-        // They wait in the tunnel's inbox until the frame that shows them.
-        let first = try #require(played.map { $0.time + rig.engine.masterLatency }.min())
-        #expect(rig.studio.playback.tunnel.take(dueBy: first - 0.001).notes.isEmpty)
-        #expect(!rig.studio.playback.tunnel.take(dueBy: first + 0.001).notes.isEmpty)
-        token.cancel()
-    }
-
     @Test("the engine is a clock the recorder can sing to")
     func barClock() throws {
         let engine = try AudioEngine(mode: .offline, library: nil)

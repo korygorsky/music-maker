@@ -1,3 +1,4 @@
+import LumoraCore
 import Synchronization
 
 /// The tunnel's input: post notes, tempo and loudness; the view picks them up once per frame.
@@ -10,6 +11,8 @@ public final class TunnelInput: Sendable {
         var pending: [TunnelNote] = []
         var bpm: Double = 120
         var energy: @Sendable () -> Float = { 0 }
+        var position: @Sendable (Double) -> Double? = { _ in nil }
+        var shown: [(score: Score, step: Int?)] = []
     }
 
     /// What one frame takes in.
@@ -17,6 +20,10 @@ public final class TunnelInput: Sendable {
         var notes: [TunnelNote]
         var bpm: Double
         var energy: Float
+        /// The song's position at this frame, in steps; nil while it's stopped.
+        var position: Double? = nil
+        /// Scores to draw from, oldest first, each with the step it takes over at (nil: at once).
+        var shown: [(score: Score, step: Int?)] = []
     }
 
     private let state = Mutex(State())
@@ -49,12 +56,26 @@ public final class TunnelInput: Sendable {
         state.withLock { $0.energy = source }
     }
 
+    /// Draws the road from this score: the same one the engine plays, so what is seen is what is heard.
+    /// - Parameter step: the step it takes over at, for a change waiting for a bar line; nil takes over at once.
+    public func show(_ score: Score, from step: Int? = nil) {
+        state.withLock { $0.shown.append((score, step)) }
+    }
+
+    /// Asks `source` where the song is, in steps and parts of a step, at the moment a frame is seen (host-clock
+    /// seconds), once for every frame drawn, on the thread that draws. Nil while the song is stopped. The road
+    /// is tied to this: it should be the position as heard, after the output's delay.
+    public func followPosition(_ source: @escaping @Sendable (_ frameTime: Double) -> Double?) {
+        state.withLock { $0.position = source }
+    }
+
     /// Everything due by `frameTime` (host seconds), minus notes too late to draw.
     func take(dueBy frameTime: Double) -> Frame {
-        let (notes, bpm, energy) = state.withLock { state in
-            (NoteRelease.takeDue(from: &state.pending, by: frameTime), state.bpm, state.energy)
+        let (notes, bpm, energy, position, shown) = state.withLock { state in
+            defer { state.shown.removeAll() }
+            return (NoteRelease.takeDue(from: &state.pending, by: frameTime), state.bpm, state.energy, state.position, state.shown)
         }
-        return Frame(notes: notes, bpm: bpm, energy: min(max(energy(), 0), 1))
+        return Frame(notes: notes, bpm: bpm, energy: min(max(energy(), 0), 1), position: position(frameTime), shown: shown)
     }
 }
 
