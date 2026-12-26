@@ -1,5 +1,5 @@
-// Parity with the web app's src/input/pitch.ts, by golden files that scripts/input-golden.ts writes from the
-// TypeScript itself. Tolerances:
+// Parity with pitch.ts in the web app this replaced, by golden files recorded from that TypeScript before it was
+// removed. Tolerances:
 // - Pitch (Hz), RMS and meter: 1e-12 relative (measured: every case is within 1e-14). Both sides read the same
 //   Float32 samples and sum in doubles; only the order of the additions differs (vDSP sums in SIMD lanes), which
 //   moves the last bit or two of an RMS.

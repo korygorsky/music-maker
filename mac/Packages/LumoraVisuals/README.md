@@ -1,7 +1,7 @@
 # LumoraVisuals
 
-Layer 5 of [`mac/NATIVE-PLAN.md`](../../NATIVE-PLAN.md): the pink tunnel from `src/visuals/tunnel.ts` (Three.js with
-UnrealBloom), rebuilt in Metal. Swift 6, macOS 27.
+Layer 5 of [`mac/NATIVE-PLAN.md`](../../NATIVE-PLAN.md): the pink tunnel from the web app's `src/visuals/tunnel.ts` (Three.js with
+UnrealBloom), rebuilt in Metal. The web app was removed; `03a3162` is the last commit that has it. Swift 6, macOS 27.
 
 It flies down a glowing pink tunnel. Rings rush past and pulse on the kick, every played note launches a block down
 the lane in its part's color, snares and claps throw sparks, the colors shift with the music's energy, and it all

@@ -1,4 +1,4 @@
-# The Lumora Mac app, and the web hybrid it replaces.
+# The Lumora Mac app.
 # Generate the Xcode project with `xcodegen` (from this folder); the .xcodeproj is not checked in.
 name: Lumora
 options:
@@ -61,34 +61,3 @@ targets:
         # The app's client ID from the Claude Console. Its integration has to name this project's team and the bundle
         # ID above. It isn't a secret. Empty: offline rules only.
         LUMORA_CLAUDE_CLIENT_ID: clid_01XqqRKACiYG32nA18Q7oz3z
-  # The web app in a window, with native speech: the spike the native app replaces. Kept until parity.
-  LumoraWeb:
-    type: application
-    platform: macOS
-    sources:
-      - path: LumoraWeb
-    info:
-      path: LumoraWeb/Info.plist
-      properties:
-        CFBundleDisplayName: Lumora Web
-        LSApplicationCategoryType: public.app-category.music
-        NSMicrophoneUsageDescription: Lumora listens for what you ask it to play, and to the melodies you sing.
-        NSSpeechRecognitionUsageDescription: Lumora turns what you say into music on this Mac; your voice isn't sent anywhere.
-    entitlements:
-      path: LumoraWeb/LumoraWeb.entitlements
-      properties:
-        com.apple.security.device.audio-input: true
-    settings:
-      base:
-        PRODUCT_BUNDLE_IDENTIFIER: ca.gorsky.lumora.web
-        GENERATE_INFOPLIST_FILE: NO
-    postBuildScripts:
-      # The built web app (npm run build) goes into the bundle, for running without the dev server.
-      - name: Copy the web app
-        script: |
-          if [ -d "$SRCROOT/../dist" ]; then
-            rsync -a --delete "$SRCROOT/../dist/" "$TARGET_BUILD_DIR/$UNLOCALIZED_RESOURCES_FOLDER_PATH/web/"
-          else
-            echo "warning: no ../dist; run npm run build to bundle the web app"
-          fi
-        basedOnDependencyAnalysis: false

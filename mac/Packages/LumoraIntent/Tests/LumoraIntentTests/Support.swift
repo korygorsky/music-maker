@@ -5,7 +5,7 @@ import LumoraCore
 // MARK: - goldens
 
 /// One case from Golden/requests.json: what the web app was asked, and the request body it sent to Claude
-/// (written by scripts/intent-golden.ts).
+/// (recorded before the web app was removed).
 struct GoldenRequest {
     var input: [String: Any]
     var sent: [String: Any]
@@ -33,7 +33,7 @@ struct GoldenRequest {
 
     static func all() throws -> [GoldenRequest] {
         guard let url = Bundle.module.url(forResource: "requests", withExtension: "json", subdirectory: "Golden") else {
-            throw MissingGolden(description: "Golden/requests.json: run node scripts/intent-golden.ts")
+            throw MissingGolden(description: "Golden/requests.json is not in the test bundle")
         }
         let list = try JSONSerialization.jsonObject(with: Data(contentsOf: url)) as! [[String: Any]]
         return list.map { GoldenRequest(input: $0["input"] as! [String: Any], sent: $0["sent"] as! [String: Any]) }

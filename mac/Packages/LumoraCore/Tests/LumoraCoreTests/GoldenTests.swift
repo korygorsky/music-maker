@@ -1,5 +1,5 @@
-// Parity with the web app: every golden case (written by scripts/core-golden.ts from the TypeScript) must come
-// out of LumoraCore as the same JSON.
+// Parity with the web app this replaced: every golden case (recorded from its TypeScript before it was removed)
+// must come out of LumoraCore as the same JSON.
 
 import Foundation
 import Testing
