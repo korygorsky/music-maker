@@ -1,6 +1,7 @@
 import Foundation
 import LumoraCore
 import LumoraEvals
+import LumoraIntent
 import Testing
 
 struct EvalTests {
@@ -15,7 +16,7 @@ struct EvalTests {
 
     /// Whether a check holds after the edits.
     static func holds(_ line: String, _ ops: [Op] = [], command: SongCommand? = nil, reply: String = "Done") throws -> Bool {
-        try Check(line).passes(Outcome(before: loop, intent: Intent(reply: reply, ops: ops, songCommand: command)))
+        try Check(line, for: loop).passes(Outcome(before: loop, intent: Intent(reply: reply, ops: ops, songCommand: command)))
     }
 
     static func bass(_ change: (inout Track) -> Void) -> Op {
@@ -78,13 +79,31 @@ struct EvalTests {
         #expect(try !Self.holds("reply(3)", reply: ""))
     }
 
-    @Test func `a misspelt check is refused when the set is read`() {
-        #expect(throws: CheckError.self) { try Check("lowder(bass.volume)") }
-        #expect(throws: CheckError.self) { try Check("up(bass.loudness)") }
-        #expect(throws: CheckError.self) { try Check("up(bass)") }
-        #expect(throws: CheckError.self) { try Check("bpm(fast)") }
-        #expect(throws: CheckError.self) { try Check("mode(sad)") }
-        #expect(throws: CheckError.self) { try Check("faster(10") }
+    @Test func `a misspelt check, field or part is refused when the set is read`() {
+        for line in ["lowder(bass.volume)", "up(bass.loudness)", "up(bass)", "bpm(fast)", "mode(sad)", "faster(10", "up(bas.volume)",
+                     "same(tempo)", "not gone(drumz)", "up(bass.instrument)", "between(bass.octave, 6, 5)", "key(H minor)", "only(new)"] {
+            #expect(throws: CheckError.self, "\(line)") { try Check(line, for: Self.loop) }
+        }
+        // A role nobody plays yet is fine: a part of it may be added.
+        #expect(throws: Never.self) { try Check("added(pad)", for: Self.loop) }
+    }
+
+    @Test func `a check about a part that isn't there doesn't pass by default`() throws {
+        let gone = [Op(.removeTrack, trackId: "bass")]
+        #expect(try !Self.holds("same(bass.volume)", gone))
+        #expect(try !Self.holds("changed(bass.pattern)", gone))
+        #expect(try !Self.holds("changed(any.pattern)", gone))
+        #expect(try !Self.holds("same(pad)"))
+        #expect(try !Self.holds("gone(pad)"))
+        #expect(try Self.holds("is(bass.octave, 3)"))
+        #expect(try Self.holds("chords(C, C, Am:2)"))
+    }
+
+    @Test func `only also keeps the tempo, key, chords and sections`() throws {
+        let louder = Self.bass { $0.volume = 0.7 }
+        #expect(try !Self.holds("only(bass)", [louder, Op(.setTempo, bpm: 130)]))
+        #expect(try !Self.holds("only(bass)", [louder, Op(.setKey, key: "D major")]))
+        #expect(try Self.holds("same(part:keys)", [louder]))
     }
 
     @Test func `the set reads, and a third of it is held out`() throws {
@@ -98,9 +117,66 @@ struct EvalTests {
     /// The gate for the offline rules: they answer the same way every time, so no group may fall at all.
     @Test func `the offline rules pass at least what the baseline says`() async throws {
         let report = await EvalRunner.run(try EvalSet.bundled(), answeredBy: "rules", answer: Answerers.rules)
-        let baseline = try EvalBaseline.bundled()
-        #expect(baseline.passed["rules"] != nil, "baseline.json has no line for the rules")
-        #expect(baseline.fallen(report, slack: 0) == [])
+        #expect(try EvalBaseline.bundled().verdict(on: report, slack: 0) == .held)
+    }
+
+    static func report(_ name: String, passing: Int, of total: Int = 4, problem: String? = nil, stopped: Bool = false) -> EvalReport {
+        let cases = (0..<total).map { i in
+            EvalReport.CaseResult(id: "c\(i)", group: "g", held: false, say: "", rounds: [
+                .init(passed: i < passing, failed: [], problem: i == 0 ? problem : nil, ms: 1, inputTokens: 0, cachedInputTokens: 0, outputTokens: 0, cost: 0.25, answer: nil),
+            ])
+        }
+        return EvalReport(answeredBy: name, rounds: 1, cases: cases, stoppedAtCap: stopped)
+    }
+
+    @Test func `a run is held to the baseline, with slack only where asked`() {
+        let baseline = EvalBaseline(passed: ["rules": ["g": 3], "claude": ["g": 3, "h": 2]])
+        #expect(baseline.verdict(on: Self.report("rules", passing: 3), slack: 0) == .held)
+        #expect(baseline.verdict(on: Self.report("rules", passing: 2), slack: 1) == .held)
+        #expect(baseline.verdict(on: Self.report("rules", passing: 2), slack: 0) != .held)
+        #expect(baseline.verdict(on: Self.report("someone", passing: 0), slack: 0) == .noBaseline)
+        #expect(baseline.verdict(on: Self.report("rules", passing: 4, stopped: true), slack: 0) == .incomplete)
+        // A group the baseline has and the run doesn't is a fall, not a pass.
+        #expect(baseline.verdict(on: Self.report("claude", passing: 3), slack: 1) != .held)
+    }
+
+    @Test func `a baseline is only kept from a whole run`() throws {
+        var baseline = EvalBaseline()
+        #expect(throws: CheckError.self) { try baseline.keep(Self.report("claude", passing: 0, problem: "no network")) }
+        #expect(throws: CheckError.self) { try baseline.keep(Self.report("claude", passing: 2, stopped: true)) }
+        try baseline.keep(Self.report("claude", passing: 2))
+        #expect(baseline.passed == ["claude": ["g": 2]])
+    }
+
+    @Test func `a run stops before its cap, and counts a call that failed`() async throws {
+        let set = try EvalSet.bundled()
+        let price = Price(input: 5, cachedInput: 0.2, output: 20)
+        let failing: Answerer = { _, _ in EvalAnswer(intent: nil, problem: "no network") }
+        let report = await EvalRunner.run(set, answeredBy: "claude", price: price, cap: 3.5 * price.failedCall, answer: failing)
+        #expect(report.stoppedAtCap)
+        #expect(report.calls == 3)
+        #expect(abs(report.cost - 3 * price.failedCall) < 1e-9)
+        #expect(!report.complete)
+    }
+
+    @Test func `the ledger adds up, and a line it can't read stops it`() throws {
+        let file = FileManager.default.temporaryDirectory.appending(path: "lumora-ledger-\(UUID().uuidString)/spend.jsonl")
+        defer { try? FileManager.default.removeItem(at: file.deletingLastPathComponent()) }
+        let ledger = SpendLedger(file: file)
+        #expect(try ledger.total() == 0)
+        try ledger.add(.init(day: "2026-12-26", model: "m", usd: 0.25, why: "a test"))
+        try ledger.add(.init(day: "2026-12-26", model: "m", usd: 0.5, why: "a test"))
+        #expect(try ledger.total() == 0.75)
+        try Data("<<<<<<< HEAD\n".utf8).write(to: file)
+        #expect(throws: CheckError.self) { try ledger.total() }
+    }
+
+    @Test func `a saved run can be scored again`() async throws {
+        let set = try EvalSet.bundled()
+        let first = await EvalRunner.run(set, answeredBy: "rules", answer: Answerers.rules)
+        var changed = first
+        for i in changed.cases.indices { for j in changed.cases[i].rounds.indices { changed.cases[i].rounds[j].passed = false } }
+        #expect(changed.rescored(with: set).passed == first.passed)
     }
 
     @Test func `the price of a call counts uncached input at the dearest rate`() {

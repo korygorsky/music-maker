@@ -63,15 +63,15 @@ public struct EvalSet: Sendable {
         cases = []
         for c in file.cases {
             guard ids.insert(c.id).inserted else { throw CheckError(description: "two cases are called \(c.id)") }
-            guard file.songs[c.from] != nil else { throw CheckError(description: "\(c.id): there is no song called \(c.from)") }
+            guard let song = file.songs[c.from] else { throw CheckError(description: "\(c.id): there is no song called \(c.from)") }
             guard !c.expect.isEmpty else { throw CheckError(description: "\(c.id) expects nothing") }
             var checks: [Check] = []
             for line in c.expect {
-                do { checks.append(try Check(line)) } catch { throw CheckError(description: "\(c.id): \(error)") }
+                do { checks.append(try Check(line, for: song)) } catch { throw CheckError(description: "\(c.id): \(error)") }
             }
             // Unless a case asks for one, no song is saved or opened and nothing is recorded.
-            if !checks.contains(where: \.expectsCommand) { checks += try ["save", "load", "new"].map { try Check("not command(\($0))") } }
-            if !checks.contains(where: \.expectsRecord) { checks.append(try Check("not record(any)")) }
+            if !checks.contains(where: \.expectsCommand) { checks += try ["save", "load", "new"].map { try Check("not command(\($0))", for: song) } }
+            if !checks.contains(where: \.allowsRecord) { checks.append(try Check("not record(any)", for: song)) }
             cases.append(EvalCase(id: c.id, group: c.group, from: c.from, say: c.say, checks: checks, recent: c.recent ?? [], last: c.last, saved: c.saved ?? [], held: c.held ?? false))
         }
     }
@@ -89,8 +89,8 @@ public struct EvalSet: Sendable {
         return try lines.filter { !$0.isEmpty && !$0.hasPrefix("#") }.enumerated().map { i, line in
             let parts = line.split(separator: "|", maxSplits: 1).map { $0.trimmingCharacters(in: .whitespaces) }
             let from = parts.count == 2 ? parts[0] : "loop"
-            guard songs[from] != nil else { throw CheckError(description: "kory.txt: there is no song called \(from)") }
-            return EvalCase(id: "kory-\(i + 1)", group: "kory", from: from, say: parts.last!, checks: [try Check("mayRecord")], recent: [], last: nil, saved: [], held: false)
+            guard let song = songs[from] else { throw CheckError(description: "kory.txt: there is no song called \(from)") }
+            return EvalCase(id: "kory-\(i + 1)", group: "kory", from: from, say: parts.last!, checks: [try Check("mayRecord", for: song)], recent: [], last: nil, saved: [], held: false)
         }
     }
 }

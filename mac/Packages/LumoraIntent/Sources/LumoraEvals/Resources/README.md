@@ -29,21 +29,22 @@ taken away unasked).
 ## The checks
 
 A part is named by its id (`bass`), or by its role (`perc` is every percussion part). In a path, `any` is
-any part, `all` is every part.
+any part, `all` is every part. A name that is neither a part of the case's starting song nor a role is refused
+when the set is read, and so is a field or a check that doesn't exist: a misspelling can't quietly pass.
 
 | Check | Holds when |
 |---|---|
 | `nothing` | the song is as it was, and no song was saved or opened |
 | `edits(4)` | the answer made at most 4 edits |
-| `same(bpm, key, style, chords, parts, form, playing, bass, bass.volume)` | each of those is as it was (`parts`: none came or went) |
-| `changed(...)` | each of those is different |
-| `only(bass, new)` | every part not named is as it was and none came (`new` lets parts be added) |
+| `same(bpm, key, style, chords, parts, form, playing, bass, bass.volume)` | each of those is as it was (`parts`: none came or went; `chords`: the loop's chords, and `part:chords` is the chords part). A part that isn't there both times is not "the same" |
+| `changed(...)` | each of those is different, on a part that was there before and after |
+| `only(bass)` | every part not named is as it was, no other part came, and the tempo, key, chords and sections are as they were |
 | `faster`, `faster(15)`, `slower(15)` | the tempo moved that way, by at most that many percent |
 | `bpm(120)`, `bpm(110, 125)` | the tempo is that, or in that range |
 | `key(F# minor)`, `mode(minor, dorian)` | the key is one of those; its mode is one of those |
 | `darker`, `brighter` | the key's mode moved that way (phrygian, minor, dorian, mixolydian, major, lydian) |
 | `moreMinor`, `lessMinor` | more, or fewer, of the loop's bars are on a minor chord |
-| `chords(Dm7:2, Fmaj7, G)` | the loop is exactly those chords for those bars |
+| `chords(Dm7:2, Fmaj7, G)` | the loop plays those chords, bar for bar |
 | `loopBars(4)`, `style(disco)`, `playing`, `stopped` | as they read |
 | `has(bass)` | there is such a part |
 | `added(bass)`, `added(any)` | there is one that wasn't there before |
@@ -62,11 +63,18 @@ any part, `all` is every part.
 ## The baseline
 
 `baseline.json` holds how many cases passed in each group, for the rules and for each Claude model measured.
-The package's tests fail if the rules fall below it. A Claude run exits with an error if a group falls more
-than one case below it. `--keep-baseline` writes a run's counts into it; do that only in a commit that says
-why the numbers moved.
+The package's tests fail if the rules fall below it at all. A Claude run exits with an error if a group, or
+the total, falls more than one case below it. `--keep-baseline` writes a run's counts into it, and refuses a
+run that stopped at its cap or had a round with no answer. Do that only in a commit that says why the numbers
+moved.
+
+`--out report.json` saves every answer. After a check or a case changes, `--rescore report.json` checks those
+answers again without asking anyone.
 
 ## What it costs
 
-The rules are free. A Claude run adds a line to `eval-spend.jsonl` beside `Package.swift`, stops before
-`--cap` (4 USD unless given), and doesn't start if the total could pass `--budget` (20 USD unless given).
+The rules are free. Every call to Claude is written, as it is made, to
+`~/Library/Application Support/LumoraDev/eval-spend.jsonl`: one file for every checkout on this Mac, because
+the budget is one sum. A run stops before `--cap` (4 USD a model unless given) and doesn't start if the total
+could pass `--budget` (20 USD unless given). The count runs high on purpose: input not read from the cache is
+charged at the dearest rate, and a call that failed is charged as a large one.
