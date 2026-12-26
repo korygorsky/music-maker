@@ -20,7 +20,7 @@ passes keys and clicks back.
 | `Playback` | the engine and the tunnel's input, which is handed the score the engine plays |
 | `Mapping/` | Core's song as the engine's tracks and notes; the engine as the recorder's clock |
 | `TakeFlow` | a sung line: count-in, take, notes, then the words that arrive late |
-| `Panels/` | what each panel shows, one observable object each (`StreamLog`, `StatusLine`, `NoteHud`, `TrackChips`, `TapButton`, `SongsPanel`) |
+| `Panels/` | what each panel shows, one observable object each (`StreamLog`, `StatusLine`, `NoteHud`, `TrackChips`, `TapButton`, `LineUp`, `SongsPanel`). `LineUp` lines the picture up with the sound: while it's on, taps on the beat go to a `TapTest`, and what it finds becomes the engine's `pictureTrim` and is kept |
 | `Input/` | the mic meter, the keyboard shortcuts, and stand-ins for the mic (`FileMicDriver`, `NoMicDriver`) |
 | `ClaudeAccess` | App Attest with a client ID, or a stand-in that says there isn't one |
 | `LaunchOptions` | the flags for checking the app quietly (see `mac/README.md`) |

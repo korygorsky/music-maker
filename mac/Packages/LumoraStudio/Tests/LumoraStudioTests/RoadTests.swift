@@ -98,6 +98,79 @@ struct RoadTests {
         #expect(Score(song: Self.loop).notes(in: lands..<(lands + 32)) != Score(song: Self.walking).notes(in: lands..<(lands + 32)))
     }
 
+    /// When the first note of each part reached the line, against when it was heard.
+    static func firstNotes(_ road: Road, from start: Double) -> [(seen: Double, heard: Double)] {
+        let first = road.rig.played.filter { $0.time >= start }.map(\.absStep).min() ?? 0
+        return road.rig.played.filter { $0.time >= start && $0.absStep == first }.compactMap { note in
+            road.seen.first { $0.time >= start && $0.note == Road.Note(note.trackID, Double(note.absStep) + note.event.offset) }
+                .map { ($0.time, note.time + road.rig.engine.masterLatency) }
+        }
+    }
+
+    @Test func `the first notes reach the line as they're heard, not when play is pressed`() throws {
+        let road = Road()
+        road.playback.update(Self.loop, takes: [])
+        try road.run(1)
+        let first = Self.firstNotes(road, from: 0)
+        #expect(first.count >= 2)
+        // Within the frame they're heard in, not the frame the song started in.
+        for note in first { #expect(note.seen >= note.heard - 0.001 && note.seen <= note.heard + 1.0 / 60 + 0.001) }
+        #expect(try #require(first.first).heard > 2.0 / 60)
+        // And after a jump.
+        road.playback.playFromTheTop()
+        let from = road.now
+        try road.run(1)
+        let again = Self.firstNotes(road, from: from)
+        #expect(again.count >= 2)
+        for note in again { #expect(note.seen >= note.heard - 0.001 && note.seen <= note.heard + 1.0 / 60 + 0.001) }
+    }
+
+    @Test func `a correction for a device that's later than it says moves the whole road later by that much`() throws {
+        let road = Road()
+        road.rig.engine.pictureTrim = 0.2
+        road.playback.update(Self.loop, takes: [])
+        try road.run(3)
+        let late = road.seen.compactMap { seen in
+            road.rig.played.first { Road.Note($0.trackID, Double($0.absStep) + $0.event.offset) == seen.note }
+                .map { seen.time - ($0.time + road.rig.engine.masterLatency) }
+        }
+        #expect(late.count > 20)
+        #expect(late.allSatisfy { $0 >= 0.2 - 0.001 && $0 <= 0.2 + 1.0 / 60 + 0.001 })
+    }
+
+    @Test func `tapping the beat as it's heard finds how late the sound is, moves the picture, and is kept`() throws {
+        let road = Road()
+        let store = MemoryStore()
+        let lineUp = LineUp(engine: road.rig.engine, store: store)
+        #expect(lineUp.trim == 0 && lineUp.label == "LINE UP")
+        road.playback.update(Self.loop, takes: [])
+        try road.run(1)
+        // Offline a tap's moment is on the audio clock. The sound is 150 ms later than the engine believes: each
+        // tap comes that long after the moment it believes the beat is heard.
+        let engine = road.rig.engine
+        let step = 60 / engine.bpm / 4
+        func moment(ofBeat beat: Int) throws -> Double {
+            road.now + (Double(beat * 4) - (try #require(engine.heardPosition(atHost: road.now)))) * step
+        }
+        lineUp.tap(at: try moment(ofBeat: 2) + 0.15) // off: not taken
+        lineUp.toggle()
+        #expect(lineUp.isOn && lineUp.taps == 0)
+        for beat in 2..<10 {
+            #expect(lineUp.isOn && lineUp.taps == beat - 2)
+            lineUp.tap(at: try moment(ofBeat: beat) + 0.15)
+        }
+        #expect(!lineUp.isOn && abs(lineUp.trim - 0.15) < 0.0005 && engine.pictureTrim == lineUp.trim)
+        #expect(lineUp.label == "LINE UP · +150 MS")
+        // The picture now believes what the ear hears: tapped again the same way, there's nothing left to correct.
+        lineUp.toggle()
+        for beat in 2..<10 { lineUp.tap(at: try moment(ofBeat: beat)) }
+        #expect(!lineUp.isOn && abs(lineUp.trim - 0.15) < 0.0005)
+        // Kept for next time; nonsense that was kept is not used.
+        #expect(abs(LineUp(engine: try AudioEngine(mode: .offline, library: nil), store: store).trim - 0.15) < 0.0005)
+        try store.setValue("lots", forKey: LineUp.key)
+        #expect(LineUp(engine: engine, store: store).trim == 0 && engine.pictureTrim == 0)
+    }
+
     @Test func `a song started again from the top is drawn from the top`() throws {
         let road = Road()
         road.playback.update(Self.loop, takes: [])

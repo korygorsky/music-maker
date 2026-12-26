@@ -193,7 +193,14 @@ public final class AudioEngine {
         if !engine.isRunning { try engine.start() }
         if mode == .realtime { startPump() }
         // Here because this is where a new device is taken up: `deviceChanged` comes through too.
-        clockTime.heardDelay = masterLatency + outputLatency
+        clockTime.heardDelay = masterLatency + outputLatency + pictureTrim
+    }
+
+    /// How much later the sound is heard than the device says, in seconds: some outputs, wireless ones above
+    /// all, report less delay than they have. It moves `heardPosition`, and so the picture, and nothing else.
+    /// `TapTest` finds it.
+    public var pictureTrim: Double = 0 {
+        didSet { clockTime.heardDelay = masterLatency + outputLatency + pictureTrim }
     }
 
     /// Whether the audio clock is moving. False until `start()` (offline engines start themselves), and once
@@ -329,10 +336,11 @@ public final class AudioEngine {
     /// Where the song is as heard at a host-clock moment (seconds, as `CACurrentMediaTime()`), in steps and parts
     /// of a step: the clock's position moved back by the master chain's and the device's delay, so a picture drawn
     /// from it lines up with the ear. Call it from any thread. Nil while stopped and before the device has
-    /// started. Offline there is no host clock: the moment is on the audio clock.
+    /// started. Offline there is no host clock: the moment is on the audio clock. Just after play or a jump it
+    /// is a little before the step it starts from, so the first note is seen to arrive.
     public nonisolated func heardPosition(atHost host: Double) -> Double? {
         guard let zero = mode == .offline ? 0 : clockTime.hostAtZero else { return nil }
-        return scheduler.position(now: Int64(((host - zero - clockTime.heardDelay) * sampleRate).rounded()))
+        return scheduler.position(now: Int64(((host - zero - clockTime.heardDelay) * sampleRate).rounded()), runUp: true)
     }
 
     /// The step a waiting change lands on at the earliest; nil when nothing is waiting.
@@ -678,8 +686,9 @@ final class ClockTime: Sendable {
     /// The device plays each buffer at the host time stamped on it, so this ties the two clocks together.
     private let anchor = Atomic<UInt64>(0)
 
-    /// How long after a moment on this clock it is heard, in seconds: the master chain and the device. Written
-    /// when the device starts, read by whoever draws.
+    /// How long after a moment on this clock it is heard, in seconds: the master chain, the device, and the
+    /// correction to what the device says. Written when the device starts or the correction changes, read by
+    /// whoever draws.
     var heardDelay: Double {
         get { Double(bitPattern: delay.load(ordering: .acquiring)) }
         set { delay.store(newValue.bitPattern, ordering: .releasing) }

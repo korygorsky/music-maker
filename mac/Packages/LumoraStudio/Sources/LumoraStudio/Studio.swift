@@ -46,6 +46,8 @@ public final class Studio {
     public let chips = TrackChips()
     public let strip: SongStrip
     public let tapButton: TapButton
+    /// Lines the picture up with the sound; while it's on, taps go to it.
+    public let lineUp: LineUp
     public let micMeter: MicMeter
     @ObservationIgnored public private(set) lazy var songs = SongsPanel(
         library: library, document: document,
@@ -111,6 +113,7 @@ public final class Studio {
         let status = status
         self.stream = stream
         self.tapButton = tapButton
+        lineUp = LineUp(engine: parts.engine, store: parts.store)
 
         let mic = Microphone(store: parts.store, driver: parts.microphone)
         self.mic = mic
@@ -382,7 +385,8 @@ public final class Studio {
 
     /// A tap on the beat, at an event's timestamp (seconds).
     public func tapTempo(at time: Double) {
-        if isStarted { tapButton.tap(at: time) }
+        guard isStarted else { return }
+        if lineUp.isOn { lineUp.tap(at: time) } else { tapButton.tap(at: time) }
     }
 
     public func toggleOverlays() { hidesOverlays.toggle() }

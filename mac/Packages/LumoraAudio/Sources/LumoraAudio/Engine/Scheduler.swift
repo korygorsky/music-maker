@@ -220,10 +220,13 @@ final class Scheduler: Sendable {
     }
 
     /// Where the transport is at `now`, in steps and parts of a step, for drawing a playhead. Nil while stopped.
-    func position(now: Int64) -> Double? {
+    /// Before the first step sounds it waits at that step; with `runUp` it is a little before it instead, as
+    /// far as there is still to go, for a picture that shows the first note arriving.
+    func position(now: Int64, runUp: Bool = false) -> Double? {
         state.withLock { s in
             guard s.playing else { return nil }
-            return max(Double(s.startedAt), Double(s.nextStep) - (s.nextStepTime - Double(now)) / stepFrames(s.bpm))
+            let position = Double(s.nextStep) - (s.nextStepTime - Double(now)) / stepFrames(s.bpm)
+            return runUp ? position : max(Double(s.startedAt), position)
         }
     }
 
