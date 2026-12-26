@@ -70,7 +70,8 @@ library.current is the open song's name and library.saved the kept songs' names)
 Asking to open or start a song is about that song alone: send no ops with load or new.
 - undo: "undo", "take that back", "no, go back", "I liked it better before". Takes back the last change. The
   app keeps every change, so never rebuild the old song with ops: send undo alone. name: null.
-- redo: "redo", "put that back", "actually that was good". Puts back what was just taken back. name: null.
+- redo: "redo", and "put that back" or "actually that was good" right after an undo. Puts back what was just
+  taken back. After a part was taken out by an edit, "bring that back" is undo, not redo. name: null.
 - back {name}: "go back to before the piano", "undo the tempo change", "it was better before the strings".
   name: a word or two of theirs naming the change ("piano", "tempo"); the app finds the sentence that made it.
 Send no ops with undo, redo or back.
@@ -204,7 +205,8 @@ songs' names):
 Asking to open or start a song is about that song alone: send no ops with load or new.
 - do "undo": "undo", "take that back", "no, go back", "I liked it better before". Takes back the last change.
   The app keeps every change, so never rebuild the old song with ops: send undo alone. name: "".
-- do "redo": "redo", "put that back", "actually that was good". Puts back what was just taken back. name: "".
+- do "redo": "redo", and "put that back" or "actually that was good" right after an undo. Puts back what was
+  just taken back. After a part was taken out by an edit, "bring that back" is undo, not redo. name: "".
 - do "back", name: "go back to before the piano", "undo the tempo change", "it was better before the strings".
   name: a word or two of theirs naming the change ("piano", "tempo"); the app finds the sentence that made it.
 Send no ops with undo, redo or back.

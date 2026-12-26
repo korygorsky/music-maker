@@ -60,6 +60,27 @@ import Testing
         #expect(session.song.tracks.isEmpty)
     }
 
+    @Test func `edits sent along with an undo are dropped, and the conversation remembers what was taken back`() async {
+        let drums = Op(.addTrack, track: Track(.drums))
+        let producer = producer(ReplayTransport([
+            "add some chords": .answer(.reply("Chords, coming up", [chords])),
+            "add drums": .answer(.reply("Drums in", [drums])),
+            "undo and add drums": .answer(Intent(reply: "Taking that back", ops: [drums], songCommand: SongCommand(.undo))),
+            "before the drums": .answer(Intent(reply: "", ops: [drums], songCommand: SongCommand(.back, name: "drums"))),
+        ]))
+        _ = await producer.say("add some chords")
+        _ = await producer.say("add drums")
+        let turn = await producer.say("undo and add drums")
+        #expect(turn.answer == "Took back “add drums”" && turn.record == nil)
+        #expect(session.song.tracks.map(\.role) == [.chords])
+        #expect(session.canRedo && session.changes == ["add some chords"])
+        #expect(session.recent.last == Exchange(said: "undo and add drums", reply: "Took back “add drums”"))
+        _ = await producer.say("add drums")
+        // The sentence asking to go back has the word too; it isn't the change that's found.
+        #expect(await producer.say("before the drums").answer == "Back to before “add drums”")
+        #expect(session.song.tracks.map(\.role) == [.chords])
+    }
+
     @Test func `a sentence's edits go into the session`() async {
         let turn = await producer(ReplayTransport(["add some chords": .answer(.reply("Chords, coming up", [chords]))])).say("add some chords")
         #expect(session.song.tracks.map(\.id) == ["chords"])

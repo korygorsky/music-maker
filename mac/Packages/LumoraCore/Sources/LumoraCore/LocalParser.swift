@@ -605,34 +605,34 @@ private let quotes = JSRegex("^[\"“']|[\"”']$")
 private let calledOrNamed = JSRegex("^(called|named) ", "i")
 private let nameSeparators = JSRegex("[^a-z0-9]+")
 
+// "Never mind" isn't here (it cancels a thought, not an edit), and nor are "bring that back" and "put that
+// back", which mean undo after taking a part out and redo after an undo: the rules can't tell which.
 // Whole requests only, as above: "take the bass back in" or "undo" inside a longer sentence isn't one of these.
 private let opener = "^(?:(?:ok(?:ay)?|no|oops|wait|actually|please|sorry),? )*"
 private let goBackBefore = JSRegex(opener + "(?:(?:let's |can we |can you )?(?:go|take (?:it|me|us)|get|put it) back to|back to|(?:it was|i liked it) better) (?:before|how it was before|the way it was before) (?:i |we |you )?(?:added |put in |changed |made |did )?(.+?)(?: please)?$", "i")
 private let undoNamed = JSRegex(opener + "undo (?!that$|it$|this$)(?:the |that |my )?(.+?)(?: please)?$", "i")
-private let undoLast = JSRegex(opener + "(?:undo(?: that| it| this)?|take (?:that|it) back|go back(?: one| a step)?|put it back(?: (?:the way|how) it was)?|scrap that|never ?mind|(?:it was|i liked it) better before)(?: please)?$", "i")
-private let redoLast = JSRegex(opener + "(?:redo(?: that| it)?|undo the undo|bring that back|put that back)(?: please)?$", "i")
+private let undoLast = JSRegex(opener + "(?:undo(?: that| it| this)?|take (?:that|it) back|go back(?: one| a step)?|put it back(?: (?:the way|how) it was)?|scrap that|(?:it was|i liked it) better before)(?: please)?$", "i")
+private let redoLast = JSRegex(opener + "(?:redo(?: that| it)?|undo the undo)(?: please)?$", "i")
 
-/// "undo", "take that back", "redo", "go back to before the piano", "undo the piano".
-func parseHistoryCommand(_ text: String) -> SongCommand? {
-    if undoLast.test(text) { return SongCommand(.undo) }
-    if redoLast.test(text) { return SongCommand(.redo) }
-    if let named = goBackBefore.exec(text)?[1] ?? undoNamed.exec(text)?[1] { return SongCommand(.back, name: named) }
-    return nil
-}
 
 /// "save this as Sunset Disco", "save it", "load disco jam", "open the lofi one", "new song", "start over",
 /// and the history commands above.
 public func parseSongCommand(_ transcript: String, library: LibraryView) -> SongCommand? {
     let text = trailingPunctuation.replace(apostrophes.replace(JS.trim(transcript), with: "'", all: true), with: "", all: false)
-    if let history = parseHistoryCommand(text) { return history }
+    if undoLast.test(text) { return SongCommand(.undo) }
+    if redoLast.test(text) { return SongCommand(.redo) }
     if newSong.test(text) { return SongCommand(.new) }
     if let m = save.exec(text) {
         let name = cleanName(m[1] ?? "")
         return SongCommand(.save, name: name.isEmpty ? nil : name)
     }
     // "the lofi one" / "the disco song" say it's a song, so part of its name is enough; otherwise the whole name.
-    guard let m = load.exec(text), let said = m[1] else { return nil }
-    return matchingName(cleanName(said), library.saved, partial: m[2] != nil).map { SongCommand(.load, name: $0) }
+    // A kept song comes before a change of the same words: "go back to Before Sunrise" opens it.
+    if let m = load.exec(text), let said = m[1], let name = matchingName(cleanName(said), library.saved, partial: m[2] != nil) {
+        return SongCommand(.load, name: name)
+    }
+    // "go back to before the piano", "undo the piano".
+    return (goBackBefore.exec(text)?[1] ?? undoNamed.exec(text)?[1]).map { SongCommand(.back, name: $0) }
 }
 
 private func cleanName(_ raw: String) -> String {

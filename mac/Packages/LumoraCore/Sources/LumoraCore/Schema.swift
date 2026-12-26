@@ -310,9 +310,6 @@ public struct SongCommand: Codable, Equatable, Sendable {
         case save, load, new
         /// Takes back the last change; puts back the last one taken back; goes back to before a change that's named.
         case undo, redo, back
-
-        /// About this song's own history, not the songs kept on disk.
-        public var isHistory: Bool { self == .undo || self == .redo || self == .back }
     }
 
     public var action: Kind
@@ -324,6 +321,37 @@ public struct SongCommand: Codable, Equatable, Sendable {
         self.action = action
         self.name = name
     }
+
+    /// What it asks for. Claude answers in one flat shape; the app acts on this.
+    public var meaning: Meaning {
+        switch action {
+        case .save: .library(.save(as: name))
+        case .load: .library(.load(name))
+        case .new: .library(.new)
+        case .undo: .history(.undo)
+        case .redo: .history(.redo)
+        // Going back to before nothing in particular is taking back the last change.
+        case .back: .history(name.flatMap { $0.isEmpty ? nil : .back(before: $0) } ?? .undo)
+        }
+    }
+
+    public enum Meaning: Equatable, Sendable {
+        /// About the songs kept on disk.
+        case library(LibraryCommand)
+        /// About what was done to the open song.
+        case history(HistoryStep)
+    }
+}
+
+public enum LibraryCommand: Equatable, Sendable {
+    case save(as: String?)
+    case load(String?)
+    case new
+}
+
+public enum HistoryStep: Equatable, Sendable {
+    case undo, redo
+    case back(before: String)
 }
 
 /// What a sentence meant: a few words for the screen, the edits, and maybe a song command.

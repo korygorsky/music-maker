@@ -21,7 +21,7 @@ public final class Session {
 
     public private(set) var song: Song = .empty()
     /// The sung takes, oldest first.
-    public var takes: [MelodyTake] { entries.map(\.take) }
+    public var takes: [MelodyTake] { live.compactMap { id in entries.first { $0.take.id == id }?.take } }
     /// The conversation so far, oldest first.
     public private(set) var recent: [Exchange] = []
     /// The track the last sentence changed, so "make it darker" knows what "it" is.
@@ -31,11 +31,12 @@ public final class Session {
     public private(set) var generation = 0
 
     /// The takes with the serial each was last handed out or updated under (see TakeHandle).
+    /// A take that was taken back stays here while it can still be put back, so words that arrive for it late
+    /// aren't lost; `live` names the ones in the song now.
     private var entries: [(take: MelodyTake, serial: Int)] = []
+    private var live: [String] = []
     private var nextSerial = 0
-    /// The song before each change, oldest first, and the ones undone since, next to redo last.
-    private var past: [Moment] = []
-    private var undone: [Moment] = []
+    private var history = History()
     private var listeners: [(id: Int, call: (SessionChange) -> Void)] = []
     private var nextListener = 0
 
@@ -64,12 +65,13 @@ public final class Session {
     public func apply(said: String, intent: Intent) -> (result: ApplyResult, before: Song) {
         let before = song
         let applied = applyOps(before, intent.ops, takes: takes)
-        remember(said) { song = applied.song }
-
+        let touched = intent.ops.compactMap { $0.track?.id ?? $0.trackId }.filter { !$0.isEmpty }
+        remember(said) {
+            song = applied.song
+            lastTrackId = touched.last ?? lastTrackId
+        }
         recent.append(Exchange(said: said, reply: intent.reply))
         if recent.count > Self.memory { recent.removeFirst() }
-        let touched = intent.ops.compactMap { $0.track?.id ?? $0.trackId }.filter { !$0.isEmpty }
-        lastTrackId = touched.last ?? lastTrackId
 
         changed()
         return (applied, before)
@@ -78,10 +80,11 @@ public final class Session {
     /// Stores a sung melody as a new take and puts it on the track it was recorded for.
     @discardableResult
     public func addTake(_ melody: RecordedMelody, trackId: String) -> TakeHandle {
-        let take = MelodyTake(id: nextTakeId(takes), bars: melody.bars, startBar: melody.startBar, notes: melody.notes, lyrics: "")
+        let take = MelodyTake(id: nextTakeId(entries.map(\.take)), bars: melody.bars, startBar: melody.startBar, notes: melody.notes, lyrics: "")
         let handle = TakeHandle(take: take, serial: serial())
-        remember("sang a line for \(trackId)") {
+        remember("the line you sang") {
             entries.append((take, handle.serial))
+            live.append(take.id)
             song = attachTake(song, trackId: trackId, takeId: take.id)
         }
         changed()
@@ -106,7 +109,7 @@ public final class Session {
     public func setTempo(_ bpm: Double) {
         let next = applyOps(song, [Op(.setTempo, bpm: bpm)], takes: takes).song
         guard next.bpm != song.bpm else { return }
-        remember("tapped a tempo") { song = next }
+        remember("the tapped tempo") { song = next }
         changed()
     }
 
@@ -119,7 +122,8 @@ public final class Session {
     @discardableResult
     public func toggleTrack(_ trackId: String) -> Bool? {
         guard song.tracks.contains(where: { $0.id == trackId }) else { return nil }
-        remember("muted or unmuted \(trackId)") { song = toggleMuted(song, trackId: trackId) }
+        let muting = song.tracks.first { $0.id == trackId }?.muted == false
+        remember("\(muting ? "muting" : "unmuting") the \(trackId)") { song = toggleMuted(song, trackId: trackId) }
         changed()
         return song.tracks.first { $0.id == trackId }!.muted
     }
@@ -132,90 +136,55 @@ public final class Session {
         loaded.playing = true
         self.song = loaded
         entries = takes.map { ($0, serial()) }
+        live = takes.map(\.id)
         recent = []
         lastTrackId = nil
-        past = []
-        undone = []
+        history.clear()
         changed(.load)
     }
 
     // MARK: Undo
 
-    /// The song and its takes as they were before a change, and what that change was: the sentence that made it.
-    private struct Moment {
-        var change: String
-        var song: Song
-        var entries: [(take: MelodyTake, serial: Int)]
-    }
-
-    private static let remembered = 100
-
     /// What can be taken back, oldest first: the sentence behind each change.
-    public var changes: [String] { past.map(\.change) }
-    public var canRedo: Bool { !undone.isEmpty }
+    public var changes: [String] { history.names }
+    public var canRedo: Bool { history.canRedo }
 
-    /// Makes a change and, if it changed the song or its takes, keeps what was there before so it can be taken
-    /// back. Starting and stopping isn't a change to the song.
+    private var state: History.State { History.State(song: song, takeIDs: live, lastTrackId: lastTrackId) }
+
+    /// Makes a change and remembers what was there before, so it can be taken back.
     private func remember(_ change: String, _ make: () -> Void) {
-        let before = Moment(change: change, song: song, entries: entries)
+        let before = state
         make()
-        guard Self.differ(before.song, song) || before.entries.map(\.take) != takes else { return }
-        past.append(before)
-        if past.count > Self.remembered { past.removeFirst() }
-        undone = []
+        guard history.record(change, from: before, to: state) else { return }
+        // Nothing can be put back any more, so takes only a put-back would have needed can go.
+        let kept = history.takeIDs.union(live)
+        entries.removeAll { !kept.contains($0.take.id) }
     }
 
-    private static func differ(_ a: Song, _ b: Song) -> Bool {
-        var a = a
-        a.playing = b.playing
-        return a != b
-    }
-
-    /// Swaps the song for a remembered one and returns what was there. Whether it's playing stays as it is.
-    private func swap(to moment: Moment) -> Moment {
-        let here = Moment(change: moment.change, song: song, entries: entries)
-        song = moment.song
-        song.playing = here.song.playing
-        entries = moment.entries
-        return here
+    /// Goes to a remembered state and tells whoever listens. Whether the song is playing stays as it is.
+    private func go(to step: (name: String, state: History.State)?) -> String? {
+        guard let step else { return nil }
+        let playing = song.playing
+        song = step.state.song
+        song.playing = playing
+        live = step.state.takeIDs
+        lastTrackId = step.state.lastTrackId
+        changed()
+        return step.name
     }
 
     /// Takes back the last change. Returns the sentence that made it, nil when there's nothing to take back.
     @discardableResult
-    public func undo() -> String? {
-        guard let last = past.popLast() else { return nil }
-        undone.append(swap(to: last))
-        changed()
-        return last.change
-    }
+    public func undo() -> String? { go(to: history.undo(from: state)) }
 
     /// Puts back the last change taken back. Returns the sentence that made it.
     @discardableResult
-    public func redo() -> String? {
-        guard let next = undone.popLast() else { return nil }
-        past.append(swap(to: next))
-        changed()
-        return next.change
-    }
+    public func redo() -> String? { go(to: history.redo(from: state)) }
 
-    /// Goes back to before the latest change whose sentence has these words ("the piano" finds "add a piano").
-    /// Everything since can be put back, one redo at a time. Returns that sentence; nil when none matches.
+    /// Goes back to before a change that's named by what it did or what was said ("the piano" finds "add some
+    /// keys"). Returns that change's sentence; nil when none matches.
     @discardableResult
-    public func goBack(before words: String) -> String? {
-        let wanted = Self.tellingWords(words)
-        guard !wanted.isEmpty, let index = past.lastIndex(where: { wanted.isSubset(of: Self.tellingWords($0.change)) }) else { return nil }
-        let found = past[index].change
-        while past.count > index, let last = past.popLast() { undone.append(swap(to: last)) }
-        changed()
-        return found
-    }
-
-    /// The words of a sentence that tell changes apart, without endings that only mark a plural.
-    private static func tellingWords(_ text: String) -> Set<String> {
-        let skipped: Set<String> = ["the", "a", "an", "some", "that", "this", "it", "i", "we", "you", "to", "of", "in", "on", "and", "was", "were", "when", "added", "add", "put", "made", "make", "did", "change", "changed", "part", "thing", "bit", "one"]
-        let words = text.lowercased().split { !$0.isLetter && !$0.isNumber }.map(String.init)
-        return Set(words.filter { !skipped.contains($0) }.map { $0.count > 3 && $0.hasSuffix("s") ? String($0.dropLast()) : $0 })
-    }
+    public func goBack(before words: String) -> String? { go(to: history.back(before: words, from: state)) }
 
     /// For development: put a song in place without going through a sentence.
     public func replaceSong(_ song: Song) {
