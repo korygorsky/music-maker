@@ -22,6 +22,22 @@ enum NoteEffect: Equatable {
 }
 
 enum NoteMapping {
+    /// The colour a section gives the tunnel, as what the background is multiplied by. The verse is the tunnel's
+    /// own pink; the others lean away from it, each its own way. A name is known by a word inside it, loosely
+    /// ("pre-chorus 2" is a pre-chorus, and so is "presto"); one nobody knows gets a colour by its letters.
+    static func tint(ofSection name: String?) -> SIMD3<Float> {
+        guard let name = name?.lowercased() else { return .one }
+        if let known = sectionTints.first(where: { name.contains($0.word) }) { return known.tint }
+        return otherTints[name.unicodeScalars.reduce(0) { ($0 + Int($1.value)) % otherTints.count }]
+    }
+
+    private static let sectionTints: [(word: String, tint: SIMD3<Float>)] = [
+        ("intro", [0.78, 0.92, 1.3]), ("verse", [1, 1, 1]), ("pre", [1.15, 1.0, 0.85]), ("chorus", [1.35, 0.95, 0.72]),
+        ("hook", [1.35, 0.95, 0.72]), ("bridge", [0.72, 1.12, 1.22]), ("break", [0.68, 1.1, 1.05]), ("build", [1.2, 1.08, 0.78]),
+        ("drop", [1.4, 0.85, 0.85]), ("solo", [1.1, 1.15, 0.8]), ("outro", [0.85, 0.8, 1.25]),
+    ]
+    private static let otherTints: [SIMD3<Float>] = [[0.8, 1.1, 1.15], [1.2, 1.0, 0.8], [0.9, 0.85, 1.25], [1.1, 1.12, 0.85]]
+
     /// `ROLE_COLORS` in `src/visuals/tunnel.ts`, as sRGB hex.
     static func hex(for role: Role) -> UInt32 {
         switch role {

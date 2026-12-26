@@ -128,7 +128,7 @@ struct TunnelSimulation {
         let fdt = Float(dt)
         kick = Easing.decay(kick, dt: dt, ratePerSecond: Easing.kickDecayPerSecond)
         let section = highway.whereabouts(at: position)?.section
-        tint += (Highway.tint(ofSection: section) - tint) * Float(1 - exp(-dt * Easing.tintFollowPerSecond))
+        tint = Easing.follow(tint, toward: NoteMapping.tint(ofSection: section), dt: dt, ratePerSecond: Easing.tintFollowPerSecond)
         energy = Easing.follow(energy, toward: energyTarget, dt: dt, ratePerSecond: Easing.energyFollowPerSecond)
         let travel = Float(bpm / 60) * Layout.ringGap * 0.5 * fdt
 
@@ -222,6 +222,10 @@ enum Easing {
 
     /// Move `value` toward `target`, covering the same share of the gap per second whatever the frame rate.
     static func follow(_ value: Float, toward target: Float, dt: Double, ratePerSecond: Double) -> Float {
+        value + (target - value) * Float(1 - exp(-dt * ratePerSecond))
+    }
+
+    static func follow(_ value: SIMD3<Float>, toward target: SIMD3<Float>, dt: Double, ratePerSecond: Double) -> SIMD3<Float> {
         value + (target - value) * Float(1 - exp(-dt * ratePerSecond))
     }
 }

@@ -67,7 +67,8 @@ allocate. The engine's scheduler thread, which already works ahead of the audio,
 | `Inputs.swift` | The public input types. |
 | `TunnelInput.swift` | The thread-safe inbox (a `Mutex`), where every value is clamped, and when notes are released. |
 | `Layout.swift` | The tunnel's dimensions and pool sizes, shared by the simulation, the scene and the shaders. |
-| `Highway.swift` | The road: a score and a position → the notes ahead, their lanes, the lines, what crossed the line; and what is written along it: chord names, section gates, the bar count, the section's colour. Pure. |
+| `Highway.swift` | The road: a score and a position → the notes ahead, their lanes, the lines, what crossed the line, and what is written: the signs ahead, the chord sounding, the bar of the section. Pure. |
+| `HighwaySigns.swift` | Drawing what is written: chord names beside the road, section gates, and the chord and bar count on the glass. |
 | `Labels.swift` | Words: a `Label` (a word or a rectangle, in the tunnel or on the glass) and the texture each word is drawn into once, with CoreText. |
 | `NoteMapping.swift` | A played note → a kick, sparks, or blocks: position by pitch, color by role, size by duration. Pure. |
 | `TunnelSimulation.swift` | Rings, blocks, sparks and drifters, stepped on the CPU, with frame-rate-independent easing. No Metal. |

@@ -8,7 +8,8 @@ struct SceneInstances {
     /// sixteenths in every lane is about two thousand).
     static let maxSolids = Layout.blockCapacity + Layout.drifterCount * 4 + roadSolids
     static let roadSolids = 2600
-    /// A chord name for most bars on the road, a few gates, and the bar count: its words and a pip for each bar.
+    /// Room for the most the road writes, about 50: a chord name and a gate at every bar ahead (8 each), the
+    /// chord on the glass, the count's three words and its pips (`Highway.mostPips`).
     static let maxLabels = 96
     static let maxSparks = Layout.sparkCapacity
 
@@ -101,8 +102,7 @@ extension TunnelSimulation {
         if !highway.isEmpty {
             let roadEnd = scene.solids.count + SceneInstances.roadSolids
             highway.lines(at: position, kick: kick, into: &scene.solids)
-            highway.signs(at: position, labels: &scene.labels, solids: &scene.solids)
-            if scene.labels.count > SceneInstances.maxLabels { scene.labels.removeLast(scene.labels.count - SceneInstances.maxLabels) }
+            highway.signs(at: position, aspect: aspect, labels: &scene.labels, solids: &scene.solids)
             // Past what there's room for, the furthest notes go undrawn: marks come nearest bar first.
             for mark in highway.marks where scene.solids.count <= roadEnd - Highway.solidsPerMark {
                 highway.solids(for: mark, at: position, into: &scene.solids)

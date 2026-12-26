@@ -262,7 +262,7 @@ final class TunnelRenderer {
 
         func write(_ scene: SceneInstances, labels atlas: LabelAtlas) {
             let aspect = scene.uniforms.aspect
-            labelCount = Self.copy(scene.labels.map { atlas.instance(of: $0, aspect: aspect) }, into: labels)
+            labelCount = Self.copy(atlas.instances(of: scene.labels, aspect: aspect), into: labels)
             uniforms.contents().storeBytes(of: scene.uniforms, as: FrameUniforms.self)
             ringCount = Self.copy(scene.rings, into: rings)
             solidCount = Self.copy(scene.solids, into: solids)

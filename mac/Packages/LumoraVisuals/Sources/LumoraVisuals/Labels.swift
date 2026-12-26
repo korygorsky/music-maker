@@ -8,7 +8,8 @@ import simd
 /// A word or a plain rectangle to draw, before anyone knows how wide the word is.
 struct Label: Equatable {
     enum Place: Equatable {
-        /// Standing in the tunnel, facing the camera, in world units.
+        /// Standing upright in the tunnel, facing back down it, in world units. It isn't turned to the camera,
+        /// which only sways a little.
         case world(SIMD3<Float>)
         /// On the glass, from its middle: y up, 1 at the top edge, and x in the same units (so the edges are at
         /// plus and minus the picture's width over its height). Heights are in these units too.
@@ -17,8 +18,11 @@ struct Label: Equatable {
 
     /// The word; nil for a rectangle `width` wide.
     var text: String?
-    /// Its middle.
+    /// Which part of it `place` is: its middle, or the middle of its left or right end.
+    enum Anchor: Equatable { case leading, center, trailing }
+
     var place: Place
+    var anchor: Anchor = .center
     var height: Float
     /// A rectangle's width, in the units of its height. A word is as wide as its letters.
     var width: Float = 0
@@ -72,8 +76,12 @@ final class LabelAtlas {
         if cursor.x + width > Self.size.width {
             cursor = (8, cursor.row + 1)
         }
-        // Full: start over. What's on screen is asked for again next frame, so nothing is lost but a frame's work.
-        if (cursor.row + 1) * Self.rowHeight > Self.size.height { clear() }
+        // Full: start over. Words handed out before this now point at the wrong texels, so whoever is laying
+        // out a frame does it again (`instances`). It takes a hundred and some words to get here.
+        if (cursor.row + 1) * Self.rowHeight > Self.size.height {
+            clear()
+            resets += 1
+        }
 
         var pixels = [UInt8](repeating: 0, count: width * Self.rowHeight)
         pixels.withUnsafeMutableBytes { bytes in
@@ -102,6 +110,8 @@ final class LabelAtlas {
     }
 
     var count: Int { regions.count }
+    /// How many times the texture filled and started over.
+    private(set) var resets = 0
 
     private func clear() {
         regions.removeAll(keepingCapacity: true)
@@ -118,16 +128,32 @@ final class LabelAtlas {
         [Float(x) / Float(size.width), Float(y) / Float(size.height), Float(width) / Float(size.width), Float(height) / Float(size.height)]
     }
 
+    /// A frame's labels as the GPU draws them. If the texture started over part way, the ones already laid out
+    /// point at texels since rewritten, so they're all laid out again. (A frame still on its way to the screen
+    /// can show a wrong word for that one frame.)
+    func instances(of labels: [Label], aspect: Float) -> [LabelInstance] {
+        let before = resets
+        let laid = labels.map { instance(of: $0, aspect: aspect) }
+        return resets == before ? laid : labels.map { instance(of: $0, aspect: aspect) }
+    }
+
     /// A label as the GPU draws it: the unit square stretched over it, and where its word is in the texture.
     func instance(of label: Label, aspect: Float) -> LabelInstance {
         let region = label.text.map(region(for:)) ?? white
         let width = label.text == nil ? label.width : label.height * region.aspect
+        let toMiddle: Float = switch label.anchor {
+        case .leading: width / 2
+        case .center: 0
+        case .trailing: -width / 2
+        }
         switch label.place {
-        case .world(let center):
+        case .world(var center):
+            center.x += toMiddle
             return LabelInstance(
                 model: .translation(center) * .scale([width, label.height, 1]), uv: region.uv, color: label.color, space: .zero
             )
-        case .screen(let center):
+        case .screen(var center):
+            center.x += toMiddle
             // The picture is `aspect` times wider than tall, so a width in height's units shrinks by that much.
             return LabelInstance(
                 model: .translation([center.x / aspect, center.y, 0]) * .scale([width / aspect, label.height, 1]), uv: region.uv,
