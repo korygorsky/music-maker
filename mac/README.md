@@ -80,6 +80,23 @@ swift run -c release lumora-measure ~/Library/Application\ Support/Lumora/music-
 `--parts` adds each part on its own, `--wav` keeps the audio, `--synth-only` uses no recorded instruments (and so
 never downloads one). It only reads the song file.
 
+## The test set
+
+Sixty sentences someone might say, each with the song it's said to and what should come of it: the video's
+script, music words, feelings ("make it sadder"), complaints ("it's muddy"), sections, misheard speech and
+chatter. A vague request is never checked for an exact value, only for direction, scope and restraint.
+
+```bash
+cd mac/Packages/LumoraIntent
+swift run lumora-eval                                  # the offline rules: free, part of the normal tests
+LUMORA_LIVE_BEARER=$(ant auth print-credentials --access-token) swift run lumora-eval --models opus5_5 --rounds 3
+```
+
+A Claude run counts what it spends, stops at its cap, and fails if a group falls more than one case below the
+kept baseline. How to write a case, and every check, is in
+`Packages/LumoraIntent/Sources/LumoraEvals/Resources/README.md`. To try a sentence of your own, add a line to
+`kory.txt` beside it and run with `--kory`.
+
 ## What the web-view spike found (2026-12-20)
 
 Before the native app there was a spike, `LumoraWeb`: the web app in a SwiftUI window, with speech recognition done
