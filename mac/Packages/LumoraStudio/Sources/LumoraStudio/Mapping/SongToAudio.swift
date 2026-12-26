@@ -7,7 +7,6 @@ struct SongSound {
     var score: Score
     var tracks: [TrackSettings]
     var source: StepSource
-
     init(song: Song, takes: [MelodyTake]) {
         // The score works every chord and rhythm out once, here; the scheduler's thread only looks them up.
         let score = Score(song: song, takes: takes)
@@ -18,10 +17,13 @@ struct SongSound {
 }
 
 extension TrackSettings {
+    /// The part as the mix places it.
     init(_ track: Track, takes: [MelodyTake]) {
+        let place = Mix.place(of: track.role)
         self.init(
             id: track.id, role: track.role, instrument: track.instrument,
-            volume: track.volume, muted: track.muted, fx: track.fx, lyrics: track.sungLyrics(takes: takes)
+            volume: track.volume, muted: track.muted, fx: track.fx, lyrics: track.sungLyrics(takes: takes),
+            trim: place.trim, pan: place.pan
         )
     }
 }

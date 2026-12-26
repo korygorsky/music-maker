@@ -1,11 +1,13 @@
 // Renders a song offline and reports how its mix measures: loudness, peaks and balance.
 //   swift run -c release lumora-measure [song.json] [--song NAME] [--say "sentence"]... [--seconds N]
-//                                       [--wav out.wav] [--parts] [--synth-only] [--json]
+//                                       [--wav out.wav] [--parts] [--synth-only] [--cached-only] [--json]
+//   swift run -c release lumora-measure --calibrate
 // song.json is a song, a kept song, or the app's whole songs file (then --song picks one by name). With no
 // file it starts from an empty song. Each --say is read by the offline rules, in order, so a reference song
 // can be written as the sentences that make it. Silent: nothing is played, and nothing is written but --wav.
 // Recorded instruments come from the app's sample folder; one not there yet is downloaded as the app would
-// (--synth-only never downloads).
+// (--synth-only never downloads; --cached-only uses what's
+// already here and the built-in sound for the rest).
 import AVFoundation
 import Foundation
 import LumoraAudio
@@ -22,6 +24,10 @@ struct Options {
     var wav: String?
     var parts = false
     var synthOnly = false
+    /// Use the recorded instruments already on this Mac, and the built-in sound for any that isn't.
+    var cachedOnly = false
+    /// Measure every instrument alone, as it comes, and print the engine's level table (never downloads).
+    var calibrate = false
     var json = false
 
     init(_ arguments: [String]) throws {
@@ -40,6 +46,8 @@ struct Options {
             case "--wav": wav = try value(for: argument)
             case "--parts": parts = true
             case "--synth-only": synthOnly = true
+            case "--cached-only": cachedOnly = true
+            case "--calibrate": calibrate = true
             case "--json": json = true
             default:
                 guard !argument.hasPrefix("--"), file == nil else { throw Usage(description: "don't know what to do with \(argument)") }
@@ -87,14 +95,28 @@ func line(_ m: MixMeasurement) -> String {
     "\(decibels(m.loudness, "LUFS")), true peak \(decibels(m.truePeak, "dBTP"))" + (m.clippedSamples > 0 ? ", \(m.clippedSamples) clipped" : "")
 }
 
+/// The recorded instruments already on this Mac: one not here is never downloaded.
+func keptLibrary() -> SampleLibrary {
+    struct NotKept: Error {}
+    return SampleLibrary(cache: SampleCache(fetch: { _ in throw NotKept() }))
+}
+
 @MainActor
 func run() async throws {
     let options = try Options(Array(CommandLine.arguments.dropFirst()))
+    if options.calibrate { return print(try await Calibration.table(library: keptLibrary())) }
     let (name, start, takes) = try load(options)
-    let (song, warnings) = SpokenSong.make(from: start, takes: takes, name: name, saying: options.sentences)
+    let (song, unheard) = SpokenSong.make(from: start, takes: takes, name: name, saying: options.sentences)
     guard song.tracks.contains(where: { !$0.muted }) else { throw Usage(description: "the song has no parts playing: nothing to measure") }
 
-    let library: SampleLibrary? = options.synthOnly ? nil : SampleLibrary()
+    let library: SampleLibrary? = options.synthOnly ? nil : options.cachedOnly ? keptLibrary() : SampleLibrary()
+    var warnings = unheard
+    if let library {
+        // A recorded instrument that can't be had plays its built-in sound, which the mix expects to be told.
+        for instrument in Set(song.tracks.filter { !$0.muted }.map(\.instrument)).sorted(by: { $0.rawValue < $1.rawValue }) {
+            do { try await library.preload(instrument) } catch { warnings.append("\(instrument) plays its built-in sound: its recordings aren't on this Mac") }
+        }
+    }
     let audio = try await SongRender.render(song, takes: takes, seconds: options.seconds, library: library)
     if let wav = options.wav {
         let settings: [String: Any] = [AVFormatIDKey: kAudioFormatLinearPCM, AVSampleRateKey: audio.format.sampleRate, AVNumberOfChannelsKey: audio.format.channelCount,

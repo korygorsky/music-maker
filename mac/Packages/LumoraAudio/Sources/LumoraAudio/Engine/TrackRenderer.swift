@@ -49,7 +49,8 @@ struct Ducker {
 /// What the main side hands the render thread, picked up with a try-lock once per block.
 struct TrackInbox {
     var fx = Fx()
-    var gain = 1.0           // volume^1.6, 0 when muted or removed
+    var gain = 1.0           // volume^1.6 with the instrument's level and the mix's trim, 0 when muted or removed
+    var pan = 0.0            // -1 left to 1 right
     var instrument: (dsp: InstrumentDSP, generation: Int)?
 }
 
@@ -71,6 +72,7 @@ final class TrackRenderer: @unchecked Sendable {
     private var oldFramesLeft = 0
     private var inserts: InsertChain
     private var gain = Smoothed(0)
+    private var balance = (left: Smoothed(1), right: Smoothed(1))
     private var ducker: Ducker
     private var pending: UnsafeMutablePointer<TrackCommand>
     private var pendingCount = 0
@@ -85,6 +87,8 @@ final class TrackRenderer: @unchecked Sendable {
         inbox = OSAllocatedUnfairLock(uncheckedState: TrackInbox())
         inserts = InsertChain(sampleRate: sampleRate)
         gain.setTime(0.1 / 3, sampleRate: sampleRate) // engine.ts ramps volume over 0.1 s
+        balance.left.setTime(0.1 / 3, sampleRate: sampleRate)
+        balance.right.setTime(0.1 / 3, sampleRate: sampleRate)
         ducker = Ducker(sampleRate: sampleRate)
         pending = .allocate(capacity: Self.pendingCapacity)
         left = .allocate(capacity: Self.maxFrames)
@@ -139,21 +143,25 @@ final class TrackRenderer: @unchecked Sendable {
         inserts.process(left: left, right: right, frames: n)
 
         for f in 0..<n {
-            let g = Float(gain.next() * ducker.next(at: start + Int64(f)))
-            left[f] *= g
-            right[f] *= g
+            let g = gain.next() * ducker.next(at: start + Int64(f))
+            left[f] *= Float(g * balance.left.next())
+            right[f] *= Float(g * balance.right.next())
         }
     }
 
     private func pickUp() {
-        let taken = inbox.withLockIfAvailableUnchecked { box -> (Fx, Double, (InstrumentDSP, Int)?) in
+        let taken = inbox.withLockIfAvailableUnchecked { box -> (Fx, Double, Double, (InstrumentDSP, Int)?) in
             let swap = box.instrument
             box.instrument = nil
-            return (box.fx, box.gain, swap)
+            return (box.fx, box.gain, box.pan, swap)
         }
-        guard let (fx, target, swap) = taken else { return }
+        guard let (fx, target, pan, swap) = taken else { return }
         inserts.set(fx)
         gain.target = target
+        // A balance, not a pan law: the far side is turned down and the near side left alone, so a part in the
+        // middle is untouched and nothing gets louder.
+        balance.left.target = min(1, max(0, 1 - pan))
+        balance.right.target = min(1, max(0, 1 + pan))
         if let (dsp, generation) = swap, generation != currentGeneration {
             // Let go of the instrument still ringing out before saying so, so the main side frees it, not us.
             let dropped = old != nil ? oldGeneration : nil

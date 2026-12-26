@@ -128,18 +128,22 @@ offline renders, not by ear.
   the dry signal need an A/B by ear.
 - **Compressor ratio.** AUDynamicsProcessor has no ratio setting. Its headroom (10 dB) stands in
   for Tone's 3:1, which is close but not the same curve.
-- **Limiter.** AUPeakLimiter has no ceiling setting, so the -1 dB ceiling comes from the main
-  mixer's volume after it.
+- **Limiter.** AUPeakLimiter has no ceiling setting and holds samples, not the peaks between them, so
+  the ceiling comes from the main mixer's volume after it: -2.5 dB, which keeps true peaks under -1 dB.
+  The mix's make-up sits before it, on a mixer whose volume glides: the limiter is driven 12 dB harder
+  than it was and that mixer takes off what the song doesn't need.
 - **Tempo ramps.** The web ramps tempo over 0.4 s (`transport.bpm.rampTo`). Here a change lands at
   the next step, as the brief asked. Big jumps will sound more sudden.
 - **Ducking** happens per track, before the sends. The web ducks its final output, after the
   limiter. So here a reverb or delay tail already ringing isn't ducked, and the compressor sees
   the quieter mix and squeezes it less. The measured dip is still 8 to 12 dB. Ducking the master
   output exactly needs a small custom `AUAudioUnit` after the limiter.
-- **Sampled vs synth levels** differ in places. The levels are the web's tuned values, but with the
-  native sampler some sit apart from their synth fallback (peak dB, sampled minus synth): organ +6.8,
-  brass +8.3, strings -8.1, rimshot -8.4, cowbell -6.2. The rest are within ±4 dB. Worth a listen
-  in the app before changing anything: the web may differ in the same way.
+- **Levels** are now set by the automatic mix, not by the web's tuned values: the engine brings every
+  instrument to one loudness in each role it plays (`InstrumentLevel`, a table that `lumora-measure
+  --calibrate` prints), with
+  its recordings matched to its synth patch inside the instrument so the two swap without a jump, and the
+  app places each part by its role (`Mix` in LumoraStudio). Checked by measurement on eighteen songs
+  (`mac/mix-check.sh`); nobody has listened yet.
 - **Five Wurlitzer `.m4a` files** upstream can't be decoded by Core Audio (db4f, g4pp, f2f, g4ff,
   ab3f). The loader tries `.ogg` first, as Chrome does, and falls back to `.m4a`; any region still
   missing is played by its nearest neighbour.

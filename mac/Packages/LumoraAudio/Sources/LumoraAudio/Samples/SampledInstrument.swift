@@ -133,11 +133,12 @@ final class SampledInstrument: InstrumentDSP {
     private var loaded: LoadedBank?
     private var bank: SampleBank? { loaded?.bank }
 
-    init(synth: InstrumentDSP, part: SampledPart, sampleRate: Double) {
+    /// - Parameter matching: what to add to the recordings, in dB, so they are as loud as the synth patch.
+    init(synth: InstrumentDSP, part: SampledPart, sampleRate: Double, matching: Double = 0) {
         self.synth = synth
         self.part = part
         incoming = BankSlot(drums: part.drums)
-        gain = Float(part.level * channelGain(part.source))
+        gain = Float(part.level * channelGain(part.source) * dbToGain(matching))
         sampler = Sampler(sampleRate: sampleRate)
     }
 
