@@ -209,6 +209,15 @@ struct SectionsKeptTrueTests {
         #expect(result.warnings.contains("nothing would play in the breakdown, so drums stays in"))
     }
 
+    @Test func theOneThatComesBackCanBeHeard() {
+        var song = band()
+        song.tracks[song.tracks.count - 1].muted = true
+        let heard = song.tracks.filter { !$0.muted }.map(\.id)
+        let result = apply(song, Op(.setSections, sections: [Section(name: "hush", bars: 4, silent: song.tracks.map(\.id))]))
+        #expect(result.song.sections[0].silent.count == song.tracks.count - 1)
+        #expect(!result.song.sections[0].silent.contains(heard.last!))
+    }
+
     @Test func aSectionCantSilenceEveryone() {
         let result = apply(band(), Op(.setSections, sections: [Section(name: "hush", bars: 4, silent: band().tracks.map(\.id))]))
         #expect(result.song.sections[0].silent.count == band().tracks.count - 1)
@@ -286,7 +295,7 @@ struct SectionsOfflineTests {
     @Test func aSectionTheSongNamedItselfCanBeLooped() {
         let song = applyOps(band(), [Op(.setSections, sections: [Section(name: "bridge", bars: 8), Section(name: "pre chorus", bars: 8)])], takes: []).song
         #expect(say("loop the bridge", song).ops == [Op(.loopSection, section: "bridge")])
-        #expect(say("go to the pre chorus", song).ops == [Op(.loopSection, section: "pre_chorus")])
+        #expect(say("work on the pre chorus", song).ops == [Op(.loopSection, section: "pre_chorus")])
     }
 
     @Test func theChorusEffectIsStillAnEffect() {
@@ -301,6 +310,7 @@ struct SectionsOfflineTests {
         let song = arranged()
         let ops = say("drop the bass in the verse", song).ops
         #expect(ops.count == 1 && ops[0].action == .setSections)
+        #expect(say("drop the bass in the verse", song).reply == "Bass out of the verse")
         let after = applyOps(song, ops, takes: []).song
         #expect(after.tracks.contains { $0.id == "bass" })
         #expect(after.sections.filter { $0.name == "verse" }.allSatisfy { $0.silent.contains("bass") })
@@ -308,6 +318,12 @@ struct SectionsOfflineTests {
         // Only the one counted.
         let second = applyOps(song, say("no drums... drop the drums in the second verse", song).ops, takes: []).song
         #expect(second.sections.filter { $0.name == "verse" }.map { $0.silent.contains("drums") } == [false, true])
+        // A section that isn't there leaves the part alone: it isn't taken out of the song instead.
+        let missing = say("drop the bass in the third verse", song)
+        #expect(missing.ops.isEmpty && missing.reply == "There's no third verse")
+        // "Before the chorus" isn't the chorus, and these are about the effect and the bass, not a section to loop.
+        #expect(formOps("cut the drums before the chorus", song).isEmpty)
+        #expect(formOps("only chorus, no reverb", song).isEmpty)
         // With no sections it means what it always did.
         #expect(say("drop the bass in the verse", band()).ops == [Op(.removeTrack, trackId: "bass")])
     }

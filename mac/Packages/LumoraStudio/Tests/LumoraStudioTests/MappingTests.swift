@@ -113,13 +113,13 @@ struct SectionPlaybackTests {
         rig.studio.session.load(song, takes: [])
         rig.studio.start()
         _ = try rig.engine.render(seconds: 1)
-        #expect(rig.studio.playback.sectionText == "intro 1/2")
+        #expect(rig.studio.strip.sectionText == "intro 1/2")
         // The bass sits the intro out, and is back for the chorus.
         _ = try rig.engine.render(seconds: 2.5)
         #expect(!played.contains { $0.trackID == "bass" } && played.contains { $0.trackID == "chords" })
         _ = try rig.engine.render(seconds: 2.5)
         #expect(played.contains { $0.trackID == "bass" && $0.absStep >= 32 })
-        #expect(rig.studio.playback.sectionText?.hasPrefix("chorus") == true)
+        #expect(rig.studio.strip.sectionText?.hasPrefix("chorus") == true)
         _ = token
     }
 
@@ -143,7 +143,7 @@ struct SectionPlaybackTests {
         rig.studio.session.load(loop(), takes: [])
         rig.studio.start()
         _ = try rig.engine.render(seconds: 5) // two and a half bars into the loop
-        #expect(rig.engine.currentStep > 32 && rig.studio.playback.sectionText == nil)
+        #expect(rig.engine.currentStep > 32 && rig.studio.strip.sectionText == nil)
         await rig.say("make it a full song, about a minute")
         let song = rig.studio.session.song
         #expect(song.sections.map(\.name) == ["intro", "verse", "chorus", "outro"])
@@ -151,26 +151,26 @@ struct SectionPlaybackTests {
         #expect(rig.studio.stream.entries.contains { $0.text.contains(#""action": "arrange.build_song""#) && $0.text.contains(#""length": "1:04""#) })
         _ = try rig.engine.render(seconds: 0.5)
         // It starts from the top, and the stream says where it is.
-        #expect(rig.engine.currentStep < 16 && rig.studio.playback.sectionText == "intro 1/8")
+        #expect(rig.engine.currentStep < 16 && rig.studio.strip.sectionText == "intro 1/8")
         rig.scheduler.advance(by: 1)
         #expect(rig.studio.stream.header.map(\.text).joined().contains(#""section": "intro 1/8""#))
 
         await rig.say("loop the chorus")
         #expect(rig.studio.session.song.form?.looping == 2)
         _ = try rig.engine.render(seconds: 0.5)
-        #expect(rig.studio.playback.sectionText?.hasPrefix("chorus") == true)
+        #expect(rig.studio.strip.sectionText?.hasPrefix("chorus") == true)
 
         await rig.say("play the whole song")
         #expect(rig.studio.session.song.form?.looping == nil)
         _ = try rig.engine.render(seconds: 0.5)
-        #expect(rig.studio.playback.sectionText == "intro 1/8")
+        #expect(rig.studio.strip.sectionText == "intro 1/8")
 
         // Asked for again while it's already playing through, it still goes back to the top.
         _ = try rig.engine.render(seconds: 20)
-        #expect(rig.studio.playback.sectionText?.hasPrefix("verse") == true)
+        #expect(rig.studio.strip.sectionText?.hasPrefix("verse") == true)
         await rig.say("from the top")
         _ = try rig.engine.render(seconds: 0.5)
-        #expect(rig.studio.playback.sectionText == "intro 1/8")
+        #expect(rig.studio.strip.sectionText == "intro 1/8")
     }
 }
 
@@ -229,10 +229,12 @@ struct SongStripTests {
         #expect(before > 0.3 && before < 0.6)
 
         rig.studio.scrub(toBar: 12)
+        // Straight away, before the first step there has sounded: not the bar before.
+        #expect(rig.studio.strip.bar() == 12)
         _ = try rig.engine.render(seconds: 1)
         let after = try #require(rig.studio.strip.bar())
         #expect(after > 12.3 && after < 12.6)
-        #expect(rig.studio.playback.sectionText == "chorus 1/4")
+        #expect(rig.studio.strip.sectionText == "chorus 1/4")
         #expect(played.contains { $0.absStep == 192 } && !played.contains { (16..<192).contains($0.absStep) })
 
         // Paused, there is no playhead and nowhere to jump.

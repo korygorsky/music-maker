@@ -206,7 +206,7 @@ public final class Studio {
 
     /// Keeps the stream's clock moving.
     private func tick() {
-        stream.showSession(session.song, section: playback.sectionText)
+        stream.showSession(session.song, section: strip.sectionText)
         _ = scheduler.schedule(after: .seconds(1)) { [weak self] in self?.tick() }
     }
 
@@ -220,7 +220,7 @@ public final class Studio {
         isPlaying = song.playing
         chips.show(song)
         strip.show(song)
-        stream.showSession(song, section: playback.sectionText)
+        stream.showSession(song, section: strip.sectionText)
     }
 
     private func showListenState() {
@@ -317,6 +317,7 @@ public final class Studio {
     private func log(_ event: SongEvent) {
         guard isStarted else { return }
         // Another song with sections is heard from its start, not from where the last one had got to.
+        // (No take can be under way: switching songs drops it first, in the document's onSwitch.)
         if case .opened = event, session.song.form != nil { playback.playFromTheTop() }
         let (action, name) = switch event {
         case .saved(let name): ("session.save", name)
@@ -346,15 +347,15 @@ public final class Studio {
         session.togglePlaying()
     }
 
-    /// A chip was clicked: that track goes quiet, or comes back.
     /// Jumps to the top of a bar along the song strip. Not under someone singing: the take is counting bars
     /// from where the song was.
     public func scrub(toBar bar: Int) {
         guard isStarted, !takes.isSinging else { return }
         strip.jump(toBar: bar)
-        stream.showSession(session.song, section: playback.sectionText)
+        stream.showSession(session.song, section: strip.sectionText)
     }
 
+    /// A chip was clicked: that track goes quiet, or comes back.
     public func toggleTrack(_ id: String) {
         guard let muted = session.toggleTrack(id) else { return }
         stream.log(muted ? "track.mute" : "track.unmute", StreamField("track", .string(id)))

@@ -84,12 +84,16 @@ public struct Timeline: Equatable, Sendable {
         looping = form.looping.flatMap { spans.indices.contains($0) ? $0 : nil }
     }
 
+    /// The bars the song goes round: the section being looped, else all of them.
+    public var played: Range<Int> {
+        looping.map { spans[$0].startBar..<spans[$0].startBar + spans[$0].bars } ?? 0..<totalBars
+    }
+
     public func place(at absStep: Int) -> Place {
+        let bar = played.lowerBound + mod(absStep, played.count * stepsPerBar) / stepsPerBar
         if let looping {
-            let span = spans[looping]
-            return Place(index: looping, span: span, barInSection: mod(absStep, span.bars * stepsPerBar) / stepsPerBar, leadsInto: nil)
+            return Place(index: looping, span: spans[looping], barInSection: bar - spans[looping].startBar, leadsInto: nil)
         }
-        let bar = mod(absStep, totalBars * stepsPerBar) / stepsPerBar
         let index = spans.firstIndex { bar < $0.startBar + $0.bars } ?? spans.count - 1
         let span = spans[index]
         let barIn = bar - span.startBar
@@ -132,8 +136,10 @@ func tidyForm(_ song: inout Song, _ warnings: inout [String]) {
     let audible = Set(song.tracks.filter { !$0.muted }.map(\.id))
     for i in form.sections.indices {
         var silent = form.sections[i].silent.filter(ids.contains)
-        while !audible.isEmpty, audible.isSubset(of: silent), let back = silent.popLast() {
-            warnings.append("nothing would play in the \(form.sections[i].name), so \(back) stays in")
+        // Of the parts that can be heard: bringing a muted one back in would change nothing.
+        if !audible.isEmpty, audible.isSubset(of: silent), let back = silent.lastIndex(where: audible.contains) {
+            warnings.append("nothing would play in the \(form.sections[i].name), so \(silent[back]) stays in")
+            silent.remove(at: back)
         }
         form.sections[i].silent = silent
     }

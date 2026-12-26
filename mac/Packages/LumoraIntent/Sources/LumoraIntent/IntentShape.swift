@@ -24,11 +24,12 @@ enum IntentShape {
     /// Claude's JSON as LumoraCore's Intent, decoded and validated as LumoraCore reads any intent.
     static func decode(_ json: String) throws -> Intent {
         var intent = try JSONDecoder().decode(Intent.self, from: Data(json.utf8))
-        // The form's fields are never null in the answer; an empty one is an op that doesn't use it.
+        // The form's fields are never null in the answer: each means something only on its own action.
         for i in intent.ops.indices {
-            if intent.ops[i].action != .setSections { intent.ops[i].sections = nil }
-            if (intent.ops[i].seconds ?? 0) <= 0 { intent.ops[i].seconds = nil }
-            if intent.ops[i].section?.isEmpty == true { intent.ops[i].section = nil }
+            let action = intent.ops[i].action
+            if action != .setSections { intent.ops[i].sections = nil }
+            if action != .arrangeSong || (intent.ops[i].seconds ?? 0) <= 0 { intent.ops[i].seconds = nil }
+            if action != .loopSection || intent.ops[i].section?.isEmpty == true { intent.ops[i].section = nil }
         }
         return intent
     }

@@ -13,8 +13,6 @@ public final class Playback {
     /// Notes sent to the tunnel so far.
     public private(set) var notesDrawn = 0
     private var feed: NoteSubscription?
-    /// The sections of the song that's playing, to say which one it's in.
-    private var timeline: Timeline?
 
     init(engine: AudioEngine) {
         self.engine = engine
@@ -33,7 +31,6 @@ public final class Playback {
         let sound = SongSound(song: song, takes: takes)
         engine.setStepSource(sound.source)
         engine.setTracks(sound.tracks)
-        timeline = sound.timeline
         if song.playing != engine.isPlaying {
             if song.playing { engine.play() } else { engine.stop() }
         }
@@ -45,11 +42,5 @@ public final class Playback {
         guard engine.isPlaying else { return }
         engine.stop()
         engine.play()
-    }
-
-    /// Where the song is, for a song with sections: "verse 3/16", the bar within the section.
-    public var sectionText: String? {
-        guard let place = timeline?.place(at: engine.currentStep) else { return nil }
-        return "\(place.span.name) \(place.barInSection + 1)/\(place.span.bars)"
     }
 }

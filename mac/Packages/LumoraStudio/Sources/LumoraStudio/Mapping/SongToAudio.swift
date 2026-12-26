@@ -6,8 +6,6 @@ import LumoraCore
 struct SongSound {
     var tracks: [TrackSettings]
     var source: StepSource
-    /// The song's sections laid out, when it has any.
-    var timeline: Timeline?
 
     init(song: Song, takes: [MelodyTake]) {
         // A song edited by hand could repeat an id; the engine keeps one track per id, so the first wins.
@@ -19,7 +17,6 @@ struct SongSound {
         }
         // The arrangement works every chord and rhythm out once, here; the scheduler's thread only looks them up.
         let arrangement = Arrangement(song: song, takes: takes)
-        timeline = arrangement.timeline
         source = { [byID] id, step in
             byID[id].map { arrangement.events(for: $0, at: step) } ?? []
         }

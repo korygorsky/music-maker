@@ -18,15 +18,17 @@ public struct SongMap: Equatable, Sendable {
     public let totalBars: Int
     /// The parts are sections; else they're the chords of one loop.
     public let isSong: Bool
-    /// The section being stayed on, if one is: the playhead keeps to it.
+    /// The section being stayed on, if one is.
     public let looping: Int?
+    /// The bars the playhead goes round: the section being looped, else all of them.
+    public let played: Range<Int>
     public let bpm: Double
 
     public init(_ song: Song) {
         bpm = song.bpm
         if let timeline = Timeline(song) {
             parts = timeline.spans.enumerated().map { Part(id: $0, label: $1.name.replacing("_", with: " "), startBar: $1.startBar, bars: $1.bars) }
-            (totalBars, isSong, looping) = (timeline.totalBars, true, timeline.looping)
+            (totalBars, isSong, looping, played) = (timeline.totalBars, true, timeline.looping, timeline.played)
             return
         }
         var start = 0
@@ -36,12 +38,7 @@ public struct SongMap: Equatable, Sendable {
             start += slot.bars
         }
         parts = chords.isEmpty ? [Part(id: 0, label: "", startBar: 0, bars: song.loopBars)] : chords
-        (totalBars, isSong, looping) = (song.loopBars, false, nil)
-    }
-
-    /// The bars the playhead goes round: the section being looped, else all of them.
-    public var played: Range<Int> {
-        looping.map { parts[$0].startBar..<parts[$0].startBar + parts[$0].bars } ?? 0..<totalBars
+        (totalBars, isSong, looping, played) = (song.loopBars, false, nil, 0..<song.loopBars)
     }
 
     /// Where a step since play falls, in bars from the left.
@@ -59,6 +56,13 @@ public struct SongMap: Equatable, Sendable {
     /// The part a bar is in.
     public func part(atBar bar: Double) -> Part {
         parts.last { Double($0.startBar) <= bar } ?? parts[0]
+    }
+
+    /// "verse 3/16", for the stream's header. Nil in a loop.
+    public func sectionText(atBar bar: Double) -> String? {
+        guard isSong else { return nil }
+        let part = part(atBar: bar)
+        return "\(part.label) \(Int(bar) - part.startBar + 1)/\(part.bars)"
     }
 
     /// "verse, bar 3 of 16", or "Dm7, bar 2 of 4" in a loop.
@@ -92,6 +96,9 @@ public final class SongStrip {
     /// Where the playhead is, in bars from the left; nil while nothing plays. It moves all the time, so it's
     /// asked for each frame, not observed.
     public func bar() -> Double? { engine.position.map(map.bar(atStep:)) }
+
+    /// Where the song is, for a song with sections: "verse 3/16".
+    public var sectionText: String? { bar().flatMap(map.sectionText(atBar:)) }
 
     func jump(toBar bar: Int) { engine.seek(toStep: map.step(forBar: bar)) }
 }
