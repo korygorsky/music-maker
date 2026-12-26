@@ -16,20 +16,27 @@ public struct TunnelView: NSViewRepresentable {
     public let input: TunnelInput
     /// Called about once a second with frame-rate and timing numbers; for a debug overlay or the console.
     public var onStats: (@MainActor (TunnelStats) -> Void)?
+    /// Called when the picture is clicked, with the part whose lane was under the click (studio look), or nil.
+    public var onClick: (@MainActor (_ part: String?) -> Void)?
 
-    public init(input: TunnelInput, onStats: (@MainActor (TunnelStats) -> Void)? = nil) {
+    public init(
+        input: TunnelInput, onStats: (@MainActor (TunnelStats) -> Void)? = nil, onClick: (@MainActor (_ part: String?) -> Void)? = nil
+    ) {
         self.input = input
         self.onStats = onStats
+        self.onClick = onClick
     }
 
     public func makeNSView(context: Context) -> TunnelMTKView {
         let view = TunnelMTKView(input: input)
         view.onStats = onStats
+        view.onClick = onClick
         return view
     }
 
     public func updateNSView(_ view: TunnelMTKView, context: Context) {
         view.onStats = onStats
+        view.onClick = onClick
     }
 }
 
@@ -41,6 +48,9 @@ public final class TunnelMTKView: MTKView {
     private static let log = Logger(subsystem: "Lumora", category: "Visuals")
 
     var onStats: (@MainActor (TunnelStats) -> Void)?
+    var onClick: (@MainActor (String?) -> Void)?
+    /// Where the mouse went down, until it comes up.
+    private var pressedAt: CGPoint?
 
     private let input: TunnelInput
     /// Nil only if Metal couldn't start (logged); the view then stays empty.
@@ -80,6 +90,28 @@ public final class TunnelMTKView: MTKView {
 
     isolated deinit {
         windowObservers.forEach(NotificationCenter.default.removeObserver)
+    }
+
+    /// A point of a view `size` big, from its bottom left, as the picture has it: -1 to 1 each way, y up.
+    static func picturePoint(_ at: CGPoint, in size: CGSize) -> SIMD2<Float> {
+        SIMD2(Float(at.x / size.width) * 2 - 1, Float(at.y / size.height) * 2 - 1)
+    }
+
+    /// How far the mouse may move between going down and coming up and still be a click, in points.
+    static let clickSlop: CGFloat = 4
+
+    public override func mouseDown(with event: NSEvent) {
+        guard onClick != nil else { return super.mouseDown(with: event) }
+        pressedAt = convert(event.locationInWindow, from: nil)
+    }
+
+    /// A click is the mouse coming up where it went down: pressing and dragging away is not one.
+    public override func mouseUp(with event: NSEvent) {
+        guard let onClick, let pressedAt, bounds.width > 0, bounds.height > 0 else { return super.mouseUp(with: event) }
+        self.pressedAt = nil
+        let at = convert(event.locationInWindow, from: nil)
+        guard hypot(at.x - pressedAt.x, at.y - pressedAt.y) <= Self.clickSlop else { return }
+        onClick(simulation.lane(at: Self.picturePoint(at, in: bounds.size), aspect: Float(bounds.width / bounds.height)))
     }
 
     public override func viewDidMoveToWindow() {

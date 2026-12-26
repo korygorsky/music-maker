@@ -8,7 +8,8 @@
 //                                              render stills (and an 8 s clip) offscreen into DIR, then exit;
 //                                              with --say, of the song those sentences make, on the highway;
 //                                              --then "sentence" [--landing 12] shows that change waiting for
-//                                              a bar line; --sing draws a sung line's trail
+//                                              a bar line; --sing draws a sung line's trail; --stage is
+//                                              the stage look
 import Foundation
 
 func value(after flag: String) -> String? {
@@ -30,6 +31,7 @@ if let directory = value(after: "--capture") {
     capture.then = zip(CommandLine.arguments, CommandLine.arguments.dropFirst()).filter { $0.0 == "--then" }.map(\.1)
     if let landing = value(after: "--landing").flatMap({ Int($0) }) { capture.landing = landing }
     capture.sings = CommandLine.arguments.contains("--sing")
+    capture.isStage = CommandLine.arguments.contains("--stage")
     if let clip = value(after: "--clip").flatMap(Double.init) {
         capture.clipSeconds = clip
     }

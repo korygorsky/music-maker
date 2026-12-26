@@ -9,7 +9,7 @@ struct SceneInstances {
     static let maxSolids = Layout.blockCapacity + Layout.drifterCount * 4 + roadSolids + VoiceTrail.capacity
     static let roadSolids = 2600
     /// Room for the most the road writes, about 50: a chord name and a gate at every bar ahead (8 each), the
-    /// chord on the glass, the count's three words and its pips (`Highway.mostPips`).
+    /// chord on the glass, the count's three words and its pips (`Highway.mostPips`), and a name for each lane.
     static let maxLabels = 96
     static let maxSparks = Layout.sparkCapacity
 
@@ -42,15 +42,29 @@ extension TunnelSimulation {
     /// The unit cube scaled to a note block (tunnel.ts's `BoxGeometry(0.62, 0.14, 0.62)`).
     static let blockSize: SIMD3<Float> = [0.62, 0.14, 0.62]
 
+    /// The camera, for a picture `aspect` times as wide as it is tall.
+    func viewProjection(aspect: Float) -> float4x4 {
+        .perspective(fovyRadians: Self.fieldOfViewDegrees * .pi / 180, aspect: aspect, near: 0.1, far: 400)
+            * .lookAt(eye: cameraPosition, target: Self.cameraTarget, up: [0, 1, 0])
+    }
+
+    /// The part whose lane is under a point of the picture, in the studio look: x and y from -1 to 1, y up.
+    func lane(at point: SIMD2<Float>, aspect: Float) -> String? {
+        guard look.isWritten else { return nil }
+        // The line of sight from the eye through the point, and where it meets the road.
+        let through = viewProjection(aspect: aspect).inverse * SIMD4(point.x, point.y, 1, 1)
+        let (eye, far) = (cameraPosition, SIMD3(through.x, through.y, through.z) / through.w)
+        let fall = eye.y - far.y
+        guard fall > 0, eye.y > Highway.roadY else { return nil } // looking level or up: never reaches the road
+        let on = eye + (far - eye) * ((eye.y - Highway.roadY) / fall)
+        return highway.lane(atX: on.x, z: on.z)
+    }
+
     /// Writes this frame's draw lists.
     func instances(into scene: inout SceneInstances, aspect: Float, sceneSize: SIMD2<Float>) {
         scene.removeAll()
-        let projection = float4x4.perspective(
-            fovyRadians: Self.fieldOfViewDegrees * .pi / 180, aspect: aspect, near: 0.1, far: 400
-        )
-        let view = float4x4.lookAt(eye: cameraPosition, target: Self.cameraTarget, up: [0, 1, 0])
         scene.uniforms = FrameUniforms(
-            viewProjection: projection * view, time: Float(time), energy: energy, kick: kick, aspect: aspect,
+            viewProjection: viewProjection(aspect: aspect), time: Float(time), energy: energy, kick: kick, aspect: aspect,
             sceneSize: sceneSize, bloomStrength: bloomStrength, tint: SIMD4(tint, 1)
         )
 
@@ -103,7 +117,10 @@ extension TunnelSimulation {
             let roadEnd = scene.solids.count + SceneInstances.roadSolids
             highway.lines(at: position, kick: kick, into: &scene.solids)
             highway.landingLine(at: position, into: &scene.solids)
+            let written = scene.labels.count
             highway.signs(at: position, aspect: aspect, labels: &scene.labels, solids: &scene.solids)
+            // The stage has nothing written on it: the gates stand, without their names.
+            if !look.isWritten { scene.labels.removeSubrange(written...) }
             // Past what there's room for, the furthest notes go undrawn: marks come nearest bar first.
             for mark in highway.marks where scene.solids.count <= roadEnd - Highway.solidsPerMark {
                 highway.solids(for: mark, at: position, into: &scene.solids)

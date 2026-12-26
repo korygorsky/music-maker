@@ -25,8 +25,13 @@ final class Keyboard {
         }
     }
 
-    /// Takes the keyboard back from the text box, or a button.
-    func leaveFocus() { window?.makeFirstResponder(nil) }
+    /// Takes the keyboard back from the text box, or a button; true when one of them had it.
+    @discardableResult
+    func leaveFocus() -> Bool {
+        let hadIt = focus == .textEntry || focus == .control
+        window?.makeFirstResponder(nil)
+        return hadIt
+    }
 
     private var focus: KeyboardFocus {
         if studio.songs.isOpen { return .songsPanel }

@@ -302,9 +302,32 @@ extension Highway {
     /// Where a mark sits across the road, by its part's lane as the lanes are now; nil when its part has none.
     func place(_ mark: Mark) -> (x: Float, width: Float)? {
         guard let lane = lanes.firstIndex(of: mark.trackID) else { return nil }
-        let width = Layout.laneWidth / Float(lanes.count)
-        let left = -Layout.laneWidth / 2 + width * Float(lane)
+        let (left, width) = edges(ofLane: lane)
         return (left + width * (0.5 + mark.across), max(0.07, width * mark.span))
+    }
+
+    /// A lane's left edge and its width.
+    func edges(ofLane lane: Int) -> (left: Float, width: Float) {
+        let width = Layout.laneWidth / Float(lanes.count)
+        return (-Layout.laneWidth / 2 + width * Float(lane), width)
+    }
+
+    /// How much of the road can be clicked: from just this side of the line (nearer is under the app's footer) to
+    /// a few bars on. Further off the lanes are too thin to tell apart, and a click would pick one by chance.
+    static let clickable = (near: Float(0.3), bars: 3)
+
+    /// The part whose lane a point on the road is in, where the road can be clicked.
+    func lane(atX x: Float, z: Float) -> String? {
+        let far = Self.z(stepsAhead: Double(Self.clickable.bars * stepsPerBar))
+        guard !lanes.isEmpty, z <= Self.strikeZ + Self.clickable.near, z >= far else { return nil }
+        let lane = Int(((x + Layout.laneWidth / 2) / Layout.laneWidth * Float(lanes.count)).rounded(.down))
+        return lanes.indices.contains(lane) ? lanes[lane] : nil
+    }
+
+    /// Whether a part is muted, in the latest score: a mute is heard at once, though with another change waiting
+    /// it reaches the road as part of what waits.
+    func isMuted(_ part: String) -> Bool {
+        (coming?.score ?? playing.last?.score)?.tracks.first { $0.id == part }?.muted ?? false
     }
 
     /// A mark as a bar on the road: as long as it lasts, reaching the line as it sounds. The line takes it in: what

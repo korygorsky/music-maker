@@ -2,7 +2,7 @@
 import simd
 
 extension Highway {
-    /// How a section's name is written: "Verse", as it was said.
+    /// How a section's or a part's name is written: "Verse", as it was said.
     static func title(_ section: String) -> String { section.prefix(1).uppercased() + section.dropFirst() }
 
     /// The gate's two posts and its beam.
@@ -48,6 +48,21 @@ extension Highway {
             ))
         }
         if let here = whereabouts(at: position) { Self.count(here, aspect: aspect, into: &labels) }
+        laneNames(into: &labels)
+    }
+
+    static let laneNameRise: Float = 0.3
+
+    /// Each part's name standing over its lane at the line; a muted part's is dim. Nearer than the line is under
+    /// the app's footer.
+    private func laneNames(into labels: inout [Label]) {
+        for (lane, part) in lanes.enumerated() {
+            let (left, width) = edges(ofLane: lane)
+            labels.append(Label(
+                text: Self.title(part), place: .world([left + width / 2, Self.roadY + Self.laneNameRise, Self.strikeZ]),
+                height: min(0.14, width * 0.22), color: SIMD4(repeating: isMuted(part) ? 0.3 : Glass.ink)
+            ))
+        }
     }
 
     /// A chord to come, standing left of the road at the bar it starts on. It dims as it reaches the line, where

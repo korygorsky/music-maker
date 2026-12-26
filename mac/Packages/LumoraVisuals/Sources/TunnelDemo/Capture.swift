@@ -21,12 +21,15 @@ struct Capture {
     var landing = 12
     /// Draws a sung line's trail: a slow wave around the A below middle C.
     var sings = false
+    /// The stage look: nothing written, more glow.
+    var isStage = false
     static let fps = 60
 
     func run() async throws {
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         let tunnel = try TunnelOffscreen(seed: 7)
         tunnel.input.setTempo(DiscoLoop.bpm)
+        if isStage { tunnel.input.setLook(.stage) }
         let spoken = sentences.isEmpty ? nil : await SpokenSong.make(saying: sentences)
         for warning in spoken?.warnings ?? [] { FileHandle.standardError.write(Data("\(warning)\n".utf8)) }
         var song = spoken?.song

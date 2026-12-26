@@ -14,6 +14,10 @@ A change waiting for its bar line is seen coming: a bright line across the road 
 what it adds as ghosts, fainter and see-through, solid once it lands. While someone sings, their pitch leaves a
 trail rising from the line (`TunnelInput.sing`), across the whole road and not yet in the sung part's lane.
 
+The one scene has two looks (`TunnelInput.setLook`). *Studio*, for making, is all of the above with each part's
+name on its lane, and a click on a lane is reported with its part (`TunnelView`'s `onClick`). *Stage*, for the
+projector, has nothing written and more glow.
+
  Rings rush past and pulse on the kick, snares and claps throw sparks,
 the colors shift with the music's energy, and it all blooms.
 
