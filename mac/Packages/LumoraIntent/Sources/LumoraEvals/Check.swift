@@ -67,7 +67,7 @@ enum Field: Sendable, Equatable {
         var table: [String: @Sendable (Track) -> Double] = [
             "volume": { $0.volume }, "octave": { Double($0.octave) }, "transpose": { Double($0.transpose) },
             "humanize": { $0.humanize }, "swing": { $0.swing },
-            "complexity": { $0.dial.complexity }, "intensity": { $0.dial.intensity }, "fills": { $0.dial.fills }, "feel": { $0.dial.feel },
+            "complexity": { $0.dials.complexity }, "intensity": { $0.dials.intensity }, "fills": { $0.dials.fills }, "feel": { $0.dials.feel },
             // A rate as notes to the bar: 1/16 is 16.
             "rate": { Double($0.rate.rawValue.dropFirst(2)) ?? 0 },
         ]
@@ -354,8 +354,10 @@ enum Term: Sendable, Equatable {
             let change = Self.minorShare(o.after) - Self.minorShare(o.before)
             return up ? change > 0.01 : change < -0.01
         case .sharedSwing(let up):
-            let change = (o.after.swing ?? 0) - (o.before.swing ?? 0)
-            return up ? change > 0.01 : change < -0.01
+            // Every part that was there swings more (or less) than it did, and they all swing alike.
+            let changes = o.before.tracks.compactMap { was in o.after.tracks.first { $0.id == was.id }.map { $0.swing - was.swing } }
+            let alike = Set(o.after.tracks.map(\.swing)).count == 1
+            return alike && !changes.isEmpty && changes.allSatisfy { up ? $0 > 0.01 : $0 < -0.01 }
         case .richness(let up):
             // The same roots, bar for bar, with more notes in the chords, or fewer.
             let roots: (Song) -> [Int?] = { $0.progression.flatMap { slot in Array(repeating: parseChord(slot.chord)?.root, count: slot.bars) } }
@@ -415,7 +417,7 @@ enum Term: Sendable, Equatable {
 
     /// Modes from darkest to brightest.
     private static func brightness(_ key: String) -> Int {
-        [Mode.phrygian, .minor, .dorian, .mixolydian, .major, .lydian].firstIndex(of: parseKey(key).mode) ?? 0
+        modesByBrightness.firstIndex(of: parseKey(key).mode) ?? 0
     }
 
     /// How many notes the loop's chords have, bar by bar.

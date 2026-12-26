@@ -45,7 +45,7 @@ when the set is read, and so is a field or a check that doesn't exist: a misspel
 | `darker`, `brighter` | the key's mode moved that way (phrygian, minor, dorian, mixolydian, major, lydian) |
 | `moreMinor`, `lessMinor` | more, or fewer, of the loop's bars are on a minor chord |
 | `richer`, `plainer` | the loop's chords keep their roots and have more notes (sevenths, ninths), or fewer |
-| `moreSwing`, `lessSwing` | the song's shared swing rose, or fell |
+| `moreSwing`, `lessSwing` | every part swings more, or less, than it did, and they all swing alike |
 | `chords(Dm7:2, Fmaj7, G)` | the loop plays those chords, bar for bar |
 | `loopBars(4)`, `style(disco)`, `playing`, `stopped` | as they read |
 | `has(bass)` | there is such a part |

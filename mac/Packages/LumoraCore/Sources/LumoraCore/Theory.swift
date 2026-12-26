@@ -264,7 +264,7 @@ private let plainer: [String: String] = [
 private let richerSevenths: [String: String] = ["maj7": "maj9", "M7": "maj9", "m7": "m9", "7": "9"]
 
 /// A chord one step richer (a plain chord gains its seventh, the key's own when it belongs to the key; a
-/// seventh gains its ninth) or one step plainer. One that has no such step stays as written.
+/// seventh gains its ninth, when the key has that note) or one step plainer. One that has no such step stays as written.
 public func chordSymbol(_ symbol: String, richer: Bool, in key: Key) -> String {
     guard let chord = parseChord(symbol) else { return symbol }
     let quality: String
@@ -272,6 +272,8 @@ public func chordSymbol(_ symbol: String, richer: Bool, in key: Key) -> String {
         guard let less = plainer[chord.quality] else { return chord.symbol }
         quality = less
     } else if let more = richerSevenths[chord.quality] {
+        // The ninth only when the key has it: Em7 in C major stays, where Em9 would bring an F sharp.
+        guard key.scale.contains(mod(chord.root + 2 - key.tonic, 12)) else { return chord.symbol }
         quality = more
     } else {
         let plain = sameAs[chord.quality] ?? chord.quality
@@ -283,7 +285,9 @@ public func chordSymbol(_ symbol: String, richer: Bool, in key: Key) -> String {
         guard let seventh = own ?? borrowed else { return chord.symbol }
         quality = seventh
     }
-    return "\(chord.rootName)\(quality)\(chord.slash ? "/\(spellPitchClass(chord.bass, in: key))" : "")"
+    // The bass of a slash chord stays as it was written.
+    let bass = chord.slash ? chord.symbol.split(separator: "/").last.map { "/\($0)" } ?? "" : ""
+    return "\(chord.rootName)\(quality)\(bass)"
 }
 
 /// Moves chord symbols from one key to another. In a mode change, a chord that belongs to the old key becomes

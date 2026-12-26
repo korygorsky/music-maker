@@ -84,11 +84,23 @@ Send no ops with undo, redo or back.
         var melody: String
         var melodyCleared: String
         var sections: String
-        /// What a part's dials are and the plain words that turn them: only in the format that can write them.
+        /// Which parts "swing it" is, with no part named. Every part where a part's swing is one short field;
+        /// the drums where it means sending the part whole, and every part at once was too long an answer.
+        var swingIt = "the same swing on every part"
+        /// What is said of a part's dials, and the plain words that turn them where they can be turned.
         var dials = ""
         var dialWords = ""
 
-        static let full = Words(none: "null", melody: "melody_id", melodyCleared: "melody_id then goes null", sections: "set_sections")
+        static let full = Words(
+            none: "null", melody: "melody_id", melodyCleared: "melody_id then goes null", sections: "set_sections",
+            swingIt: "the drums' swing (the bass's too if it plays sixteenths)",
+            dials: """
+
+            - dials (complexity, intensity, fills, feel), when a track shows them: how busily and how hard it plays its
+              pattern. They aren't yours to set here, and a track keeps them when you send it. For "busier" or "harder",
+              change the pattern, steps or volume.
+            """
+        )
         static let compact = Words(
             none: "\"none\"", melody: "melody", melodyCleared: "and melody to \"none\"", sections: "a sections op",
             dials: """
@@ -104,8 +116,6 @@ Send no ops with undo, redo or back.
               "gentler" / "more energy" = intensity; "more fills" = fills on the drums; "laid back" / "lazy" = feel up,
               "pushing" / "urgent" = feel down; "stiff" / "robotic" = humanize 0. With no part named: the drums, or the
               part they changed last. Keep the pattern unless they ask for another.
-            - "more bounce" / "swing it" / "shuffle" with no part named: set swing on "song", one swing for every part,
-              0-1 (up by about 0.25; "straight" = 0). song.swing is there once it has been set.
             """
         )
     }
@@ -144,7 +154,9 @@ How to hear requests:
 - "darker" / "sadder" / "brighter" / "happier" with no part named: the key, same tonic, one mode along
   phrygian, minor, dorian, mixolydian, major, lydian (darkest first). Said of a part, it is that part's filter.
 - "jazzier" / "richer chords": the same chords with sevenths (then ninths). "plainer" / "simpler chords": the
-  same chords without them. Send the whole loop.\(words.dialWords)
+  same chords without them. Send the whole loop.
+- "more bounce" / "swing it" / "shuffle" with no part named: \(words.swingIt), up by about 0.25 and at
+  least 0.3; "straight" / "no swing" = 0. With a part named, that part's swing.\(words.dialWords)
 - "arpeggiator ... sparkling on top": arp track, sparkle, octave 5-6, rate 1/16, some delay and reverb.
 - "Leslie" = leslie 0.6-0.9. "a kind of phaser" = phaser ~0.5. "more X" raises it by ~0.3; "no X" sets 0.
 - A tambourine, shaker, clap, cowbell, conga: a perc track with that instrument, id = the instrument name.
@@ -166,7 +178,7 @@ How to hear requests:
     }
 
     private static let fullEnd = """
-Available actions: \(IntentShape.actions.joined(separator: ", ")). \
+Available actions: \(Action.allCases.map(\.rawValue).joined(separator: ", ")). \
 Valid patterns overall: \(Pattern.allCases.map(\.rawValue).joined(separator: ", ")).
 """
 
@@ -183,8 +195,7 @@ Return:
 - command: {do: "none", name: ""} unless they ask to save, open or start a song.
 
 Every op has the same five fields: do, on, set, chords, sections. Leave the ones an op doesn't use empty ("" or []).
-- do "set", on "song", set [{field, to}]: bpm, key ("D minor"), style ("disco") or swing ("0.4": one swing for
-  every part, 0 straight to 1). `to` is always text.
+- do "set", on "song", set [{field, to}]: bpm, key ("D minor") or style ("disco"). `to` is always text.
   key: the app moves the chords into the new key itself. Same mode: same chords, new key. Between major and
   minor: the key's own chords take the new key's quality, borrowed chords (and the major V in minor) keep
   theirs. Same notes (D minor to F major): the chords stay. For a key change set the key alone; add a chords

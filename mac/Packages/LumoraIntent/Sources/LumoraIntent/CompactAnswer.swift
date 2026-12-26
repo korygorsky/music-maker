@@ -15,7 +15,7 @@ struct CompactAnswer: Decodable {
 
     /// The song's own values, as a `set` on "song" names them.
     enum SongField: String, CaseIterable {
-        case bpm, key, style, swing
+        case bpm, key, style
     }
 
     /// A part's values, as a `set` names them. The effects come after these, as "fx.reverb" and so on.
@@ -114,8 +114,6 @@ struct CompactAnswer: Decodable {
                 case .bpm:
                     if let bpm = Double(change.to), bpm.isFinite { ops.append(Op(.setTempo, bpm: bpm)) } else { notes.append("bpm \(change.to)") }
                 case .key: ops.append(Op(.setKey, key: change.to))
-                case .swing:
-                    if let swing = Double(change.to), swing.isFinite { ops.append(Op(.setSwing, amount: swing)) } else { notes.append("swing \(change.to)") }
                 case .style:
                     style = change.to.trimmingCharacters(in: .whitespaces).lowercased()
                     ops.append(Op(.setStyle, style: change.to))
@@ -174,7 +172,7 @@ struct CompactAnswer: Decodable {
 
         if let dial = Dials.fields.first(where: { $0.name == change.field }) {
             guard let number else { return false }
-            track.dial[keyPath: dial.path] = number
+            track.dials[keyPath: dial.path] = number
             return true
         }
         guard let field = TrackField(rawValue: change.field) else {

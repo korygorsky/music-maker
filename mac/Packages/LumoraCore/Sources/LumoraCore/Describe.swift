@@ -27,8 +27,6 @@ public func describeOp(_ op: Op, before: Song, after: Song) -> JSONValue {
         return obj(action("compose.set_tempo"), ("bpm", .number(after.bpm)))
     case .setKey:
         return obj(action("compose.set_key"), ("key", .string(after.key)))
-    case .setSwing:
-        return obj(action("feel.set_swing"), ("swing", .number(JS.round2(after.swing ?? 0))))
     case .setStyle:
         return obj(action("compose.set_style"), ("style", .string(after.style)))
     case .setProgression:
@@ -80,8 +78,8 @@ private func describeUpdate(_ t: Track, before: Song) -> JSONValue {
     if let prev {
         if abs(prev.volume - t.volume) > 0.01 { out.append(JSONMember("volume", .number(JS.round2(t.volume)))) }
         if abs(prev.humanize - t.humanize) > 0.01 { out.append(JSONMember("humanize", .number(JS.round2(t.humanize)))) }
-        for field in Dials.fields where abs(prev.dial[keyPath: field.path] - t.dial[keyPath: field.path]) > 0.01 {
-            out.append(JSONMember(field.name, .number(JS.round2(t.dial[keyPath: field.path]))))
+        for field in Dials.fields where abs(prev.dials[keyPath: field.path] - t.dials[keyPath: field.path]) > 0.01 {
+            out.append(JSONMember(field.name, .number(JS.round2(t.dials[keyPath: field.path]))))
         }
         if prev.transpose != t.transpose { out.append(JSONMember("transpose", .number(Double(t.transpose)))) }
         if prev.muted != t.muted { out.append(JSONMember("muted", .bool(t.muted))) }

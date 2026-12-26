@@ -150,7 +150,7 @@ public struct Fx: Codable, Equatable, Hashable, Sendable {
 
 /// How a part plays what it plays, as a few dials that plain words turn: "busier", "harder", "more fills",
 /// "laid back". Zero is the part as its pattern has it.
-public struct Dials: Equatable, Hashable, Sendable {
+public struct Dials: Codable, Equatable, Hashable, Sendable {
     /// Simpler (-1) to busier (1): the weaker notes between the beats drop out, or quiet ones come in.
     public var complexity: Double
     /// Gentler (-1) to harder (1): how hard every note is played.
@@ -165,6 +165,27 @@ public struct Dials: Equatable, Hashable, Sendable {
         self.intensity = intensity
         self.fills = fills
         self.feel = feel
+    }
+
+    enum CodingKeys: String, CodingKey { case complexity, intensity, fills, feel }
+
+    /// A dial that isn't written is at zero.
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.init()
+        for field in Self.fields {
+            guard let key = CodingKeys(stringValue: field.name) else { continue }
+            self[keyPath: field.path] = try c.decodeIfPresent(Double.self, forKey: key) ?? 0
+        }
+    }
+
+    /// Only the dials that are turned are written.
+    public func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        for field in Self.fields where self[keyPath: field.path] != 0 {
+            guard let key = CodingKeys(stringValue: field.name) else { continue }
+            try c.encode(self[keyPath: field.path], forKey: key)
+        }
     }
 
     /// The dials by name, with how far each turns.
@@ -193,29 +214,11 @@ public struct Track: Codable, Equatable, Hashable, Sendable {
     @Nullable public var melodyId: String?
     /// Words a vocal sings; nil sings the words of its take.
     @Nullable public var lyrics: String?
-    // The part's dials (Dials), each written beside the track's other values and only when it's turned. They
-    // aren't one object in the file because every shape Claude's answer can take counts against a limit.
-    @IfPresent private var complexity: Double?
-    @IfPresent private var intensity: Double?
-    @IfPresent private var fills: Double?
-    @IfPresent private var feel: Double?
+    /// How the part plays its pattern. Written only while a dial is turned, so older songs read and write as
+    /// they always did.
+    @WhenTurned public var dials: Dials
 
-    /// The dials, turned or not.
-    public var dial: Dials {
-        get { Dials(complexity: complexity ?? 0, intensity: intensity ?? 0, fills: fills ?? 0, feel: feel ?? 0) }
-        set {
-            func written(_ value: Double) -> Double? { value == 0 ? nil : value }
-            (complexity, intensity, fills, feel) = (written(newValue.complexity), written(newValue.intensity), written(newValue.fills), written(newValue.feel))
-        }
-    }
-
-    /// The dials when any is turned; nil is all of them at zero.
-    public var dials: Dials? {
-        get { dial == Dials() ? nil : dial }
-        set { dial = newValue ?? Dials() }
-    }
-
-    public init(id: String, role: Role, instrument: Instrument, pattern: Pattern, steps: String?, octave: Int, transpose: Int, volume: Double, muted: Bool, rate: Rate, humanize: Double, swing: Double, fx: Fx, melodyId: String?, lyrics: String?, dials: Dials? = nil) {
+    public init(id: String, role: Role, instrument: Instrument, pattern: Pattern, steps: String?, octave: Int, transpose: Int, volume: Double, muted: Bool, rate: Rate, humanize: Double, swing: Double, fx: Fx, melodyId: String?, lyrics: String?, dials: Dials = Dials()) {
         self.id = id
         self.role = role
         self.instrument = instrument
@@ -234,11 +237,10 @@ public struct Track: Codable, Equatable, Hashable, Sendable {
         self.dials = dials
     }
 
-
     enum CodingKeys: String, CodingKey {
         case id, role, instrument, pattern, steps, octave, transpose, volume, muted, rate, humanize, swing, fx
         case melodyId = "melody_id"
-        case lyrics, complexity, intensity, fills, feel
+        case lyrics, dials
     }
 
     /// Whether the track plays a sung take rather than its own pattern.
@@ -266,10 +268,8 @@ public struct Song: Codable, Equatable, Hashable, Sendable {
     public var playing: Bool
     /// The song's sections (Sections.swift). Nil: the loop is the whole song, and is written as it always was.
     @IfPresent public var form: SongForm?
-    /// One swing for every part, 0 (straight) to 1. Nil: each part keeps its own.
-    @IfPresent public var swing: Double?
 
-    public init(bpm: Double, key: String, style: String, progression: [ChordSlot], tracks: [Track], playing: Bool, form: SongForm? = nil, swing: Double? = nil) {
+    public init(bpm: Double, key: String, style: String, progression: [ChordSlot], tracks: [Track], playing: Bool, form: SongForm? = nil) {
         self.bpm = bpm
         self.key = key
         self.style = style
@@ -277,7 +277,6 @@ public struct Song: Codable, Equatable, Hashable, Sendable {
         self.tracks = tracks
         self.playing = playing
         self.form = form
-        self.swing = swing
     }
 }
 
@@ -289,7 +288,6 @@ public struct SongView: Codable, Equatable, Sendable {
     public var progression: [ChordSlot]
     public var tracks: [Track]
     @IfPresent public var form: SongForm?
-    @IfPresent public var swing: Double?
 
     public init(_ song: Song) {
         bpm = song.bpm
@@ -298,7 +296,6 @@ public struct SongView: Codable, Equatable, Sendable {
         progression = song.progression
         tracks = song.tracks
         form = song.form
-        swing = song.swing
     }
 }
 
@@ -317,7 +314,6 @@ public enum Action: String, Codable, CaseIterable, Sendable {
     case setSections = "set_sections"
     case arrangeSong = "arrange_song"
     case loopSection = "loop_section"
-    case setSwing = "set_swing"
 }
 
 /// One edit, as one flat object with nullable fields (structured outputs handle a single shape most reliably).
@@ -334,10 +330,9 @@ public struct Op: Codable, Equatable, Sendable {
     @IfPresent public var sections: [Section]? // set_sections: the whole form, in order
     @IfPresent public var seconds: Double? // arrange_song: how long the song should run
     @IfPresent public var section: String? // loop_section: the section to stay on (nil: play the song through)
-    @IfPresent public var amount: Double? // set_swing: how much, 0-1
 
     /// makeOp: every field not given is nil.
-    public init(_ action: Action, bpm: Double? = nil, key: String? = nil, style: String? = nil, progression: [ChordSlot]? = nil, track: Track? = nil, trackId: String? = nil, bars: Int? = nil, sections: [Section]? = nil, seconds: Double? = nil, section: String? = nil, amount: Double? = nil) {
+    public init(_ action: Action, bpm: Double? = nil, key: String? = nil, style: String? = nil, progression: [ChordSlot]? = nil, track: Track? = nil, trackId: String? = nil, bars: Int? = nil, sections: [Section]? = nil, seconds: Double? = nil, section: String? = nil) {
         self.action = action
         self.bpm = bpm
         self.key = key
@@ -349,13 +344,12 @@ public struct Op: Codable, Equatable, Sendable {
         self.sections = sections
         self.seconds = seconds
         self.section = section
-        self.amount = amount
     }
 
     enum CodingKeys: String, CodingKey {
         case action, bpm, key, style, progression, track
         case trackId = "track_id"
-        case bars, sections, seconds, section, amount
+        case bars, sections, seconds, section
     }
 }
 
@@ -661,6 +655,30 @@ public struct NullableWholeNumber: Codable, Hashable, Sendable {
     public func encode(to encoder: Encoder) throws {
         var c = encoder.singleValueContainer()
         if let wrappedValue { try c.encode(wrappedValue) } else { try c.encodeNil() }
+    }
+}
+
+/// A part's dials in a file: left out while none is turned, and all at zero when they aren't there.
+@propertyWrapper
+public struct WhenTurned: Codable, Equatable, Hashable, Sendable {
+    public var wrappedValue: Dials
+
+    public init(wrappedValue: Dials) { self.wrappedValue = wrappedValue }
+
+    public init(from decoder: Decoder) throws { wrappedValue = try Dials(from: decoder) }
+
+    public func encode(to encoder: Encoder) throws { try wrappedValue.encode(to: encoder) }
+}
+
+extension KeyedDecodingContainer {
+    public func decode(_ type: WhenTurned.Type, forKey key: Key) throws -> WhenTurned {
+        try decodeIfPresent(type, forKey: key) ?? WhenTurned(wrappedValue: Dials())
+    }
+}
+
+extension KeyedEncodingContainer {
+    public mutating func encode(_ value: WhenTurned, forKey key: Key) throws {
+        if value.wrappedValue != Dials() { try encode(value.wrappedValue, forKey: key) }
     }
 }
 

@@ -96,9 +96,6 @@ public func applyOps(_ song: Song, _ ops: [Op], takes: [MelodyTake]) -> ApplyRes
                 }
                 next.key = keyName(to)
             }
-        case .setSwing:
-            // One swing for the whole band, so the parts' own no longer count.
-            if let amount = op.amount, amount.isFinite { next.swing = clamp(amount, 0, 1) }
         case .setStyle:
             if let style = op.style, !style.isEmpty { next.style = JS.slice(JS.lowercase(JS.trim(style)), 0, 40) }
         case .setProgression:
@@ -186,19 +183,24 @@ func trackIndex(in song: Song, _ idOrRole: String) -> Int? {
     return song.tracks.firstIndex { $0.id == key } ?? song.tracks.firstIndex { $0.role.rawValue == key }
 }
 
-/// Adds or replaces a track; returns the song and the id the track ended up with. An update whose id is new
-/// replaces the part with the same role ("make the bassline more live").
+/// The part a sent track takes the place of: the one with its id, or for an update whose id is new, the one
+/// with the same role ("make the bassline more live"). Nil when it would be a new part.
+public func replacedTrack(by raw: Track, in tracks: [Track], updating: Bool) -> Int? {
+    tracks.firstIndex { $0.id == slug(raw.id) } ?? (updating ? tracks.firstIndex { $0.role == raw.role } : nil)
+}
+
+/// Adds or replaces a track; returns the song and the id the track ended up with.
 private func upsertTrack(_ song: Song, _ raw: Track, replacing: Bool, takes: [MelodyTake]) -> (song: Song, id: String) {
-    let existing = song.tracks.firstIndex { $0.id == slug(raw.id) }
-    let sameRole = replacing && existing == nil ? song.tracks.firstIndex { $0.role == raw.role } : nil
     var next = song
-    if let index = existing ?? sameRole {
+    if let index = replacedTrack(by: raw, in: song.tracks, updating: replacing) {
         let id = song.tracks[index].id
         next.tracks[index] = sanitizeTrack(raw.with { $0.id = id }, takes: takes)
         return (next, id)
     }
     var track = sanitizeTrack(raw, takes: takes)
     if song.tracks.contains(where: { $0.id == track.id }) { track.id = uniqueId(in: song, base: track.id) }
+    // A band that all swings alike is swinging together ("swing it"), so a part that joins swings with it.
+    if track.swing == 0, song.tracks.count > 1, let band = song.tracks.first?.swing, song.tracks.allSatisfy({ $0.swing == band }) { track.swing = band }
     next.tracks.append(track)
     return (next, track.id)
 }
@@ -266,18 +268,19 @@ public func sanitizeTrack(_ raw: Track, takes: [MelodyTake]) -> Track {
         melodyId: melodyId,
         // Nil means "sing the take's own words", so a vocal follows whichever take it plays.
         lyrics: lyrics,
-        dials: sanitizeDials(raw.dial, role: role)
+        dials: sanitizeDials(raw.dials, role: role)
     )
 }
 
-/// Each dial within its range, fills only on drums, and nil when none is turned.
-private func sanitizeDials(_ raw: Dials, role: Role) -> Dials? {
+/// Each dial within its range, and fills only on drums.
+private func sanitizeDials(_ raw: Dials, role: Role) -> Dials {
     var dials = Dials()
-    for field in Dials.fields where field.name != "fills" || role == .drums {
+    for field in Dials.fields {
         let value = raw[keyPath: field.path]
         dials[keyPath: field.path] = value.isFinite ? clamp(value, field.range.lowerBound, field.range.upperBound) : 0
     }
-    return dials == Dials() ? nil : dials
+    if role != .drums { dials.fills = 0 }
+    return dials
 }
 
 private func sanitizeProgression(_ slots: [ChordSlot], _ warnings: inout [String]) -> [ChordSlot] {

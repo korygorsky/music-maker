@@ -223,11 +223,25 @@ public struct Arrangement: Sendable {
         /// stringHash(track.id), so two tracks don't drift in lockstep.
         let salt: Int
         let dials: Dials
+        /// Whether the rhythm has a note on a beat. One that has none (an off-beat skank) is never thinned:
+        /// the simpler dial leaves the beats, and there would be nothing left.
+        var onTheBeat: Bool {
+            guard case .chords(let rhythm) = play else {
+                guard case .bass(let rhythm) = play else { return true }
+                return Self.strikesABeat(rhythm)
+            }
+            return Self.strikesABeat(rhythm)
+        }
+
+        private static func strikesABeat(_ rhythm: [RhythmStep]) -> Bool {
+            rhythm.indices.contains { if $0 % 4 == 0, case .hit = rhythm[$0] { true } else { false } }
+        }
 
         init(_ track: Track, takes: [String: MelodyTake], middleNotes: [String: Int]) {
             self.track = track
-            dials = track.dial
+            dials = track.dials
             salt = stringHash(track.id)
+            func rhythm(_ steps: String) -> [RhythmStep] { compileRhythm(Array(steps.utf8)) }
             if track.playsTake {
                 // A take with no notes, or no bars (which never lines up with a step), plays nothing.
                 guard let id = track.melodyId, let take = takes[id], let middle = middleNotes[id], take.bars != 0 else {
@@ -238,8 +252,8 @@ public struct Arrangement: Sendable {
                 return
             }
             play = switch track.role.family {
-            case .harmony: .chords(compileRhythm(Array((track.steps ?? chordRhythm(track.pattern)).utf8)))
-            case .bass: .bass(compileRhythm(Array((track.steps ?? bassRhythm(track.pattern)).utf8)))
+            case .harmony: .chords(rhythm(track.steps ?? chordRhythm(track.pattern)))
+            case .bass: .bass(rhythm(track.steps ?? bassRhythm(track.pattern)))
             case .arp: .arp
             case .melody: .silent // lead and vocal always play a take (above)
             case .drums: .drums(drumLines(track.pattern), fills: track.pattern == .liveGroove)
@@ -305,31 +319,70 @@ public struct Arrangement: Sendable {
             fill = step >= from && !(sitsOut && next.silent.contains(track.id))
         }
         if sitsOut, !fill { return [] }
-        if case .drums = part.play, !sitsOut { fill = fill || dialledFill(part, absStep) }
+        if case .drums(_, let live) = part.play, !sitsOut { fill = fill || ownFill(part, live: live, absStep, place) }
         let played = rawEvents(part, absStep, step, fill: fill)
         // A fill is played whole, whatever the dial.
         return (fill ? played : thinnedOrFilled(played, part, absStep, step)).map { feel($0, part, absStep, step) }
     }
 
-    /// The fills dial: the last bar of every eight, every four, or every other bar is a fill.
-    private func dialledFill(_ part: Part, _ absStep: Int) -> Bool {
+    /// A drummer's own fills: the live drummer's on the loop's last bar, and the fills dial's on the last bar
+    /// of every eight, four or two. Those are counted back from the end of the section (of the loop, in a song
+    /// with no sections; over as many loops as it takes when the loop is shorter), so one always leads back to
+    /// the top and they fall in the same bars every time round.
+    private func ownFill(_ part: Part, live: Bool, _ absStep: Int, _ place: Timeline.Place?) -> Bool {
+        let bar = mod(absStep, loopSteps) / stepsPerBar
+        if live, loopBars >= 2, bar == loopBars - 1 { return true }
         let fills = part.dials.fills
         guard fills > 0, absStep >= 0 else { return false }
         let every = fills >= 0.75 ? 2 : fills >= 0.4 ? 4 : 8
-        return (absStep / stepsPerBar + 1) % every == 0
+        if let place { return (place.span.bars - 1 - place.barInSection) % every == 0 }
+        let loopsPerFill = max(1, Int((Double(every) / Double(loopBars)).rounded()))
+        return (loopBars - 1 - bar) % every == 0 && (absStep / loopSteps + 1) % loopsPerFill == 0
     }
 
-    /// The busier/simpler dial. Simpler drops what's played between the beats, the sixteenths first and then
-    /// the off-beat eighths; busier puts quiet notes into the gaps there. The same steps every time round.
+    /// The busier/simpler dial, which never touches the beat itself. Simpler takes away what's played between
+    /// the beats, the sixteenths over the first half of its turn and the off-beat eighths over the second;
+    /// busier puts quiet notes into the gaps there. The same steps every time round the loop.
     private func thinnedOrFilled(_ played: [StepEvent], _ part: Part, _ absStep: Int, _ step: Int) -> [StepEvent] {
         let busy = part.dials.complexity
         guard busy != 0, step % 4 != 0 else { return played }
-        if case .take = part.play { return played } // a sung line is what was sung
-        let weight = step % 2 == 0 ? 0.66 : 0.33 // how much the step matters; the beat itself is never touched
+        let sixteenth = step % 2 == 1
         let chance = hash(mod(absStep, loopSteps), part.salt + 31)
-        if busy < 0 { return -busy > weight * (0.75 + 0.25 * chance) ? [] : played }
-        guard played.isEmpty, chance < busy * (step % 2 == 0 ? 0.25 : 0.5) else { return played }
+        if busy < 0 {
+            guard -busy > (sixteenth ? 0 : 0.5) + 0.5 * chance else { return played }
+            return played.filter { !canGo($0, part, absStep) }
+        }
+        guard played.isEmpty, !isHeld(part, absStep), chance < busy * (sixteenth ? 0.6 : 0.3) else { return played }
         return ghost(part, absStep, step)
+    }
+
+    /// What the simpler dial may take: a drummer's hats and percussion (never the kick, snare or clap, which
+    /// are the beat wherever they fall), an arp's notes, a rhythm's short notes. Never a note the rhythm holds,
+    /// a sung line, or anything from a rhythm with no note on a beat.
+    private func canGo(_ event: StepEvent, _ part: Part, _ absStep: Int) -> Bool {
+        switch part.play {
+        case .take, .silent: return false
+        case .perc, .arp: return true
+        case .drums:
+            guard case .hit(let hit) = event else { return false }
+            return ![DrumHit.kick, .snare, .clap].contains(hit.hit)
+        case .chords, .bass: return part.onTheBeat && !isHeld(part, absStep)
+        }
+    }
+
+    /// Whether the part's rhythm holds a note over this step, or strikes one here that it then holds.
+    private func isHeld(_ part: Part, _ absStep: Int) -> Bool {
+        let rhythm: [RhythmStep]
+        switch part.play {
+        case .chords(let steps), .bass(let steps): rhythm = steps
+        case .take, .arp, .drums, .perc, .silent: return false
+        }
+        guard !rhythm.isEmpty else { return false }
+        switch rhythm[mod(absStep, rhythm.count)] {
+        case .rest: return false
+        case .hit(let hit): return hit.ring != nil
+        case .hold: return true
+        }
     }
 
     /// A quiet extra note for a busier part: the chord or its root again, a brushed hat or snare.
@@ -356,7 +409,7 @@ public struct Arrangement: Sendable {
         case .chords(let rhythm): chordEvents(part.track, rhythm, absStep, step)
         case .bass(let rhythm): bassEvents(part.track, rhythm, absStep, step)
         case .arp: arpEvents(part.track, absStep, step)
-        case .drums(let lines, let fills): drumEvents(lines, fills: fills, sectionFill: fill, absStep, step)
+        case .drums(let lines, _): drumEvents(lines, fill: fill, step)
         case .perc(let rhythm): percEvents(rhythm, absStep)
         case .silent: []
         }
@@ -451,9 +504,7 @@ public struct Arrangement: Sendable {
         }
     }
 
-    private func drumEvents(_ lines: [DrumLine], fills: Bool, sectionFill: Bool, _ absStep: Int, _ step: Int) -> [StepEvent] {
-        let lastBar = mod(absStep, loopSteps) / stepsPerBar == loopBars - 1
-        let fill = sectionFill || fills && lastBar && loopBars >= 2
+    private func drumEvents(_ lines: [DrumLine], fill: Bool, _ step: Int) -> [StepEvent] {
         var out: [HitEvent] = []
         for (hit, line) in fill ? liveFillLines : lines {
             let ch = line[step]
@@ -475,12 +526,12 @@ public struct Arrangement: Sendable {
     /// How much harder, or gentler, the intensity dial plays at full turn.
     static let intensityGain = 0.4
 
-    /// Swing pushes the off 16ths late (the song's shared swing when it has one, else the part's own); humanize
+    /// Swing pushes the off 16ths late; humanize
     /// nudges timing and velocity by a fixed pseudo-random amount; the feel dial sits the part behind or ahead
     /// of the beat, and the intensity dial plays it harder or gentler.
     private func feel(_ e: StepEvent, _ part: Part, _ absStep: Int, _ step: Int) -> StepEvent {
         var offset = e.offset + part.dials.feel * Self.feelSteps
-        if step % 2 == 1 { offset += (song.swing ?? part.track.swing) * 0.33 }
+        if step % 2 == 1 { offset += part.track.swing * 0.33 }
         let h = part.track.humanize
         let salt = part.salt
         if h > 0 { offset += (hash(absStep, salt + 11) - 0.5) * h * 0.3 }
