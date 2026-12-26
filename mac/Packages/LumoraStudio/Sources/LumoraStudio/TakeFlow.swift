@@ -12,8 +12,6 @@ final class TakeFlow {
     private let recorder: MelodyRecorder
     private let session: Session
     private let hud: NoteHud
-    /// Told the pitch being sung, as a MIDI note with its fraction, and nil when it stops: for the tunnel's trail.
-    var onPitch: (Double?) -> Void = { _ in }
     private let status: StatusLine
     private let stream: StreamLog
     private let scheduler: Scheduler
@@ -24,6 +22,8 @@ final class TakeFlow {
     /// Someone is singing against the song as it stands (true), or no longer is (false): from a take being
     /// asked for until its notes are about to be kept, or until it ends without any.
     var onSinging: (Bool) -> Void = { _ in }
+    /// Told the pitch being sung, as a MIDI note with its fraction, and nil when it stops: for the tunnel's trail.
+    var onPitch: (Double?) -> Void = { _ in }
 
     /// One take, from being asked for to its last words.
     private final class Take {

@@ -4,8 +4,8 @@ import simd
 struct SceneInstances {
     /// The most of each kind `TunnelSimulation.instances(into:)` can emit; the renderer sizes its buffers by these.
     static let maxRings = Layout.ringCount + 1 + Layout.drifterCount * 2 // rings, the halo, a dot and ring per drifter
-    /// Blocks, four steps per staircase, and the road: its lines, and as many notes as fit (a full song of
-    /// sixteenths in every lane is about two thousand).
+    /// Blocks, four steps per staircase, the road (its lines, and as many notes as fit: a full song of
+    /// sixteenths in every lane is about two thousand), and the trail of a sung line.
     static let maxSolids = Layout.blockCapacity + Layout.drifterCount * 4 + roadSolids + VoiceTrail.capacity
     static let roadSolids = 2600
     /// Room for the most the road writes, about 50: a chord name and a gate at every bar ahead (8 each), the

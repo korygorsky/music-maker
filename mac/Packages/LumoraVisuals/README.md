@@ -8,7 +8,13 @@ ahead of a bright line, in its part's lane and color, as long as it lasts, and m
 lines mark the beats and strong ones the bars. Each chord's name stands beside the road at the bar it starts on,
 and the one sounding now is written on the glass. A section is a place: it tints the tunnel its own colour, the
 next one comes as a gate across the road with its name on it, and the top of the glass says which bar of it this
-is ("Verse · bar 3 of 8") over a pip for every bar. A change waiting for its bar line is seen coming: a bright line across the road where it lands, and beyond it what it adds as ghosts, faint and see-through, solid once it lands. While someone sings, their pitch leaves a trail rising from the line (`TunnelInput.sing`). Rings rush past and pulse on the kick, snares and claps throw sparks,
+is ("Verse · bar 3 of 8") over a pip for every bar.
+
+A change waiting for its bar line is seen coming: a bright line across the road where it lands, and beyond it
+what it adds as ghosts, fainter and see-through, solid once it lands. While someone sings, their pitch leaves a
+trail rising from the line (`TunnelInput.sing`), across the whole road and not yet in the sung part's lane.
+
+ Rings rush past and pulse on the kick, snares and claps throw sparks,
 the colors shift with the music's energy, and it all blooms.
 
 ## Using it

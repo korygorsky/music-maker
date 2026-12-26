@@ -42,6 +42,24 @@ struct GhostTests {
         #expect(road.marks.filter { $0.start < 31.5 }.allSatisfy { !$0.isComing })
     }
 
+    @Test func `a sung pitch sits across the road as the same note sits across its lane`() {
+        #expect(Highway.across(pitch: 57) == Highway.across(pitch: 81) && Highway.across(pitch: 57.5) > Highway.across(pitch: 57))
+        let road = HighwayTests.road(Score(song: HighwayTests.song(.bass)), at: 3)
+        let midis = Score(song: HighwayTests.song(.bass)).notes(in: 0..<16).compactMap { note -> Int? in
+            if case .note(let played) = note.event { played.midis.first } else { nil }
+        }
+        #expect(!midis.isEmpty && road.marks.prefix(midis.count).map(\.across) == midis.map { Highway.across(pitch: Double($0)) })
+    }
+
+    @Test func `a ghost that reaches the line before its landing is told still strikes: it is sounding`() {
+        var simulation = TunnelSimulation(seed: 1)
+        let drums = Score(song: HighwayTests.song(.drums))
+        simulation.advance(taking: HighwayTests.frame(at: 60, showing: [(Self.before, .now), (Score(song: HighwayTests.song(.bass)), .now), (drums, .waiting(step: 64))]), dt: 1 / 60)
+        simulation.advance(taking: HighwayTests.frame(at: 63.5), dt: 1 / 60)
+        simulation.advance(taking: HighwayTests.frame(at: 64.2), dt: 1 / 60)
+        #expect(simulation.struck.contains { $0.isComing && $0.hit == .kick } && simulation.kick > 0.5)
+    }
+
     @Test func `once it lands its notes are solid, and a change with no bar yet shows nothing`() {
         var road = Self.road(waitingAt: 64)
         road.show(Self.after, .landed(step: 64))
@@ -105,8 +123,14 @@ struct GhostTests {
         input.sing(nil)
         simulation.advance(taking: input.take(dueBy: 0), dt: 1 / 60)
         #expect(simulation.trail.points.count == 2)
+        // A full trail over a full road still fits what the renderer has room for.
+        input.show(HighwayTests.band)
+        input.followPosition { _ in 40 }
+        input.sing(60)
+        for _ in 0..<400 { simulation.advance(taking: input.take(dueBy: 0), dt: 1 / 1000) }
+        #expect(simulation.trail.points.count == VoiceTrail.capacity)
         var scene = SceneInstances()
         simulation.instances(into: &scene, aspect: 16 / 9, sceneSize: [1280, 720])
-        #expect(scene.solids.count <= SceneInstances.maxSolids)
+        #expect(scene.solids.count <= SceneInstances.maxSolids && scene.solids.count > VoiceTrail.capacity)
     }
 }
