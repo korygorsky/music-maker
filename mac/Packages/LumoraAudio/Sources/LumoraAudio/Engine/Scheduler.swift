@@ -22,6 +22,8 @@ final class Scheduler: Sendable {
         var step: Int
         /// Sample time of that bar line.
         var time: Int64
+        /// Not on a bar line: a stop or a jump brought it in where the song was.
+        var atOnce = false
     }
 
     /// A change on its way: what replaces the notes, the parts and the tempo, and the bar line it lands on.
@@ -117,6 +119,15 @@ final class Scheduler: Sendable {
 
     /// The step a waiting change lands on at the earliest; nil when nothing is waiting.
     var comingStep: Int? { state.withLock { $0.coming?.step } }
+
+    /// The bar line a waiting change lands on as things stand. Nil when nothing waits, and while it's held: nobody
+    /// knows the bar until the take ends.
+    var landingStep: Int? {
+        state.withLock { s in
+            guard s.playing, !s.held, let coming = s.coming else { return nil }
+            return (max(coming.step, s.nextStep) + stepsPerBar - 1) / stepsPerBar * stepsPerBar
+        }
+    }
 
     var isPlaying: Bool { state.withLock { $0.playing } }
 
@@ -222,7 +233,7 @@ final class Scheduler: Sendable {
         guard let coming = s.coming else { return }
         if let source = coming.source { s.source = source }
         if let slots = coming.slots { s.setSlots(slots) }
-        s.landed = Landed(id: coming.id, step: s.nextStep, time: time)
+        s.landed = Landed(id: coming.id, step: s.nextStep, time: time, atOnce: true)
         s.coming = nil
     }
 

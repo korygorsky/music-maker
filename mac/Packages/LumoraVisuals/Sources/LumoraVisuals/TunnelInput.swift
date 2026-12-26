@@ -1,6 +1,8 @@
+import LumoraCore
 import Synchronization
 
-/// The tunnel's input: post notes, tempo and loudness; the view picks them up once per frame.
+/// The tunnel's input: the score to draw the road from and where the song is, the tempo and the loudness (and, for
+/// a source with no score, notes as they sound); the view picks them up once per frame.
 ///
 /// Post from any thread, but not from inside an audio render callback: posting takes a short lock that the drawing
 /// thread also takes once a frame. The engine's scheduler thread (the one that looks ahead and schedules notes) is
@@ -10,6 +12,8 @@ public final class TunnelInput: Sendable {
         var pending: [TunnelNote] = []
         var bpm: Double = 120
         var energy: @Sendable () -> Float = { 0 }
+        var position: @Sendable (Double) -> Double? = { _ in nil }
+        var shown: [(score: Score, arrival: Arrival)] = []
     }
 
     /// What one frame takes in.
@@ -17,6 +21,10 @@ public final class TunnelInput: Sendable {
         var notes: [TunnelNote]
         var bpm: Double
         var energy: Float
+        /// The song's position at this frame, in steps; nil while it's stopped.
+        var position: Double? = nil
+        /// Scores to draw the road from, in the order they were shown, each with how it takes over.
+        var shown: [(score: Score, arrival: Arrival)] = []
     }
 
     private let state = Mutex(State())
@@ -49,12 +57,28 @@ public final class TunnelInput: Sendable {
         state.withLock { $0.energy = source }
     }
 
+    /// Draws the road from this score: the same one the engine plays, so what is seen is what is heard.
+    /// - Parameter arrival: how it takes over from the one before, as the engine says it: at once, waiting for a
+    ///   bar line, or landed on one. Pass every one the engine reports and the road follows it through jumps,
+    ///   takes and one change overtaking another.
+    public func show(_ score: Score, _ arrival: Arrival = .now) {
+        state.withLock { $0.shown.append((score, arrival)) }
+    }
+
+    /// Asks `source` where the song is, in steps and parts of a step, at the moment a frame is seen (host-clock
+    /// seconds), once for every frame drawn, on the thread that draws. Nil while the song is stopped. The road
+    /// is tied to this: it should be the position as heard, after the output's delay.
+    public func followPosition(_ source: @escaping @Sendable (_ frameTime: Double) -> Double?) {
+        state.withLock { $0.position = source }
+    }
+
     /// Everything due by `frameTime` (host seconds), minus notes too late to draw.
     func take(dueBy frameTime: Double) -> Frame {
-        let (notes, bpm, energy) = state.withLock { state in
-            (NoteRelease.takeDue(from: &state.pending, by: frameTime), state.bpm, state.energy)
+        let (notes, bpm, energy, position, shown) = state.withLock { state in
+            defer { state.shown.removeAll() }
+            return (NoteRelease.takeDue(from: &state.pending, by: frameTime), state.bpm, state.energy, state.position, state.shown)
         }
-        return Frame(notes: notes, bpm: bpm, energy: min(max(energy(), 0), 1))
+        return Frame(notes: notes, bpm: bpm, energy: min(max(energy(), 0), 1), position: position(frameTime), shown: shown)
     }
 }
 

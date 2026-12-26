@@ -63,7 +63,6 @@ public final class AudioEngine {
     private var onItsWay: (id: Int, settings: [TrackSettings], makeup: Double?)?
     /// Counts every `show`, so a landing can tell whether it is still the latest word.
     private var shown = 0
-    private var landings = 0
     private var listeners: [UUID: @MainActor (PlayedNote, Double) -> Void] = [:]
     /// Offline: what to do once the render passes these times.
     private var waiting: [(time: Double, work: @MainActor () -> Void)] = []
@@ -119,6 +118,7 @@ public final class AudioEngine {
         bpm = 120
         if mode == .offline {
             try engine.start()
+            clockTime.heardDelay = masterLatency
         } else {
             configObserver = NotificationCenter.default.addObserver(
                 forName: .AVAudioEngineConfigurationChange, object: engine, queue: .main
@@ -192,6 +192,8 @@ public final class AudioEngine {
     public func start() throws {
         if !engine.isRunning { try engine.start() }
         if mode == .realtime { startPump() }
+        // Here because this is where a new device is taken up: `deviceChanged` comes through too.
+        clockTime.heardDelay = masterLatency + outputLatency
     }
 
     /// Whether the audio clock is moving. False until `start()` (offline engines start themselves), and once
@@ -248,7 +250,9 @@ public final class AudioEngine {
     /// new levels, effects and mutes at once; everything else waits: a part on its way out plays to the bar
     /// line, and a new part or a new instrument starts there, at the place in the mix it was given and with
     /// the make-up of the song it belongs to (nil leaves the make-up as it is).
-    public func show(_ settings: [TrackSettings], source: @escaping StepSource, bpm: Double, makeup: Double? = nil, landing: Landing) {
+    /// - Returns: this show's number, which `onArrival` names it by.
+    @discardableResult
+    public func show(_ settings: [TrackSettings], source: @escaping StepSource, bpm: Double, makeup: Double? = nil, landing: Landing) -> Int {
         shown += 1
         let newTempo = abs(scheduler.settledBpm - bpm) > 0.01 ? bpm : nil
         guard landing == .onBar, scheduler.isPlaying else {
@@ -256,7 +260,8 @@ public final class AudioEngine {
             scheduler.setSource(source)
             if let newTempo { self.bpm = newTempo }
             if let makeup { self.makeup = makeup }
-            return setTracks(settings)
+            setTracks(settings)
+            return shown
         }
         let wanted = Dictionary(settings.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
         // A part made for an earlier waiting change that this one doesn't want was never heard: it can go now.
@@ -278,9 +283,9 @@ public final class AudioEngine {
             }
         }
         scheduler.setTracks(slots(order.compactMap { tracks[$0]?.settings }))
-        landings += 1
-        onItsWay = (landings, settings, makeup)
-        scheduler.land(id: landings, source: source, slots: slots(settings), bpm: newTempo, now: clockTime.value.load(ordering: .acquiring))
+        onItsWay = (shown, settings, makeup)
+        scheduler.land(id: shown, source: source, slots: slots(settings), bpm: newTempo, now: clockTime.value.load(ordering: .acquiring))
+        return shown
     }
 
     private func slots(_ settings: [TrackSettings]) -> [Scheduler.Slot] {
@@ -291,6 +296,8 @@ public final class AudioEngine {
     /// changing (a new instrument on a part that stays, a part going, the echo's time) follows when that bar
     /// line reaches the ear.
     private func didLand(_ landed: Scheduler.Landed) {
+        // Also when something newer is waiting by now: the notes this one brought still play from its bar line.
+        if !landed.atOnce { onArrival?(landed.id, .landed(step: landed.step)) }
         guard let (id, settings, makeup) = onItsWay, id == landed.id else { return }
         onItsWay = nil
         order = settings.map(\.id)
@@ -312,11 +319,32 @@ public final class AudioEngine {
         }
     }
 
+    /// Told whenever the score a show brought takes over differently from how `show` said it would: it landed on
+    /// a bar line, the song started, stopped or jumped (whatever was waiting plays from there), or a take began
+    /// or ended while it waited. `show` is the number `show` returned. With `arrival` after each `show`, this is
+    /// everything a picture of the song needs to draw the notes that are heard at every step.
+    public var onArrival: ((_ show: Int, _ arrival: Arrival) -> Void)?
+
+    /// How the latest show takes over, as things stand.
+    public var arrival: Arrival { onItsWay == nil ? .now : .waiting(step: scheduler.landingStep) }
+
+    /// Where the song is as heard at a host-clock moment (seconds, as `CACurrentMediaTime()`), in steps and parts
+    /// of a step: the clock's position moved back by the master chain's and the device's delay, so a picture drawn
+    /// from it lines up with the ear. Call it from any thread. Nil while stopped and before the device has
+    /// started. Offline there is no host clock: the moment is on the audio clock.
+    public nonisolated func heardPosition(atHost host: Double) -> Double? {
+        guard let zero = mode == .offline ? 0 : clockTime.hostAtZero else { return nil }
+        return scheduler.position(now: Int64(((host - zero - clockTime.heardDelay) * sampleRate).rounded()))
+    }
+
     /// The step a waiting change lands on at the earliest; nil when nothing is waiting.
     public var comingStep: Int? { scheduler.comingStep }
 
     /// Holds waiting changes back while a take is sung; they land on the first bar line after.
-    public func holdLanding(_ on: Bool) { scheduler.hold(on) }
+    public func holdLanding(_ on: Bool) {
+        scheduler.hold(on)
+        if onItsWay != nil { onArrival?(shown, arrival) }
+    }
 
     public var isPlaying: Bool { scheduler.isPlaying }
 
@@ -330,6 +358,7 @@ public final class AudioEngine {
     public func seek(toStep step: Int) {
         scheduler.seek(to: step, now: clockTime.value.load(ordering: .acquiring))
         scheduler.takeLanded().map(didLand)
+        onArrival?(shown, .now)
     }
 
     /// The audio clock now, in seconds: the end of the last buffer rendered, so it moves a buffer at a time and
@@ -358,12 +387,14 @@ public final class AudioEngine {
     public func play() {
         scheduler.play(now: clockTime.value.load(ordering: .acquiring))
         if mode == .realtime { beginActivity() }
+        onArrival?(shown, .now)
     }
 
     public func stop() {
         scheduler.stop()
         scheduler.takeLanded().map(didLand)
         endActivity()
+        onArrival?(shown, .now)
     }
 
     /// Where the notes come from: Core's `eventsAt` for each track and absolute step.
@@ -648,6 +679,14 @@ final class ClockTime: Sendable {
     /// The host-clock seconds at sample time 0 (a Double's bits; 0 until a buffer with a host time is rendered).
     /// The device plays each buffer at the host time stamped on it, so this ties the two clocks together.
     private let anchor = Atomic<UInt64>(0)
+
+    /// How long after a moment on this clock it is heard, in seconds: the master chain and the device. Written
+    /// when the device starts, read by whoever draws.
+    var heardDelay: Double {
+        get { Double(bitPattern: delay.load(ordering: .acquiring)) }
+        set { delay.store(newValue.bitPattern, ordering: .releasing) }
+    }
+    private let delay = Atomic<UInt64>(0)
 
     var hostAtZero: Double? {
         let bits = anchor.load(ordering: .acquiring)

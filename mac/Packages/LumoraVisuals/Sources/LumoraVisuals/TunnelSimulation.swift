@@ -37,6 +37,17 @@ struct TunnelSimulation {
     private(set) var blocks: [Block?]
     private(set) var sparks: [Spark?]
     private(set) var drifters: [Drifter] = []
+    /// The road, and where the song was last frame (kept while it's stopped, so a paused song's road stays).
+    private(set) var highway = Highway()
+    private(set) var position: Double = 0
+    /// A frame that moves the song further than this, in steps, or back by more than `wobble`, is a jump: nothing
+    /// it passed over sounded. A jump or a start lands on a step, and what sounds within `landing` of it fires.
+    static let mostStepsAFrame = 4.0
+    static let wobble = 0.5
+    static let landing = 0.25
+    private var isStopped = true
+    /// The marks that reached the line in the last frame.
+    private(set) var struck: [Highway.Mark] = []
     private var nextBlock = 0
     private var nextSpark = 0
     private var random: SplitMix64
@@ -69,11 +80,33 @@ struct TunnelSimulation {
         bpm = frame.bpm
         energyTarget = frame.energy
         for note in frame.notes { apply(note) }
+        for shown in frame.shown { highway.show(shown.score, shown.arrival) }
+        follow(frame.position)
         step(dt: dt)
     }
 
-    mutating func apply(_ note: TunnelNote) {
-        switch NoteMapping.effect(of: note, bpm: bpm) {
+    /// Moves the road to where the song is, and fires what happens at the line for every hit it passed.
+    private mutating func follow(_ heard: Double?) {
+        defer { isStopped = heard == nil }
+        struck = []
+        guard let heard else { return highway.move(to: position) }
+        let moved = heard - position
+        // The clock can read a hair early while the tempo eases; the road doesn't go back for that.
+        if !isStopped, moved <= 0, moved > -Self.wobble { return highway.move(to: position) }
+        let jumped = isStopped || moved < 0 || moved > Self.mostStepsAFrame
+        let last = jumped ? heard - Self.landing : position
+        position = heard
+        highway.move(to: position)
+        struck = Highway.crossed(highway.marks, from: last, to: position)
+        for mark in struck {
+            if let hit = mark.hit { strike(NoteMapping.effect(of: hit, velocity: mark.velocity)) }
+        }
+    }
+
+    mutating func apply(_ note: TunnelNote) { strike(NoteMapping.effect(of: note, bpm: bpm)) }
+
+    private mutating func strike(_ effect: NoteEffect) {
+        switch effect {
         case .kick(let strength):
             kick = max(kick, strength)
         case .sparks(let count, let velocity):
