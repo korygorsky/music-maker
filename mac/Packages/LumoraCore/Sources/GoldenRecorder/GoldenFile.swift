@@ -52,15 +52,24 @@ public final class GoldenFile: Sendable {
         sourceLocation: SourceLocation = #_sourceLocation
     ) {
         if !matches, Self.recording {
-            record(actual(), at: path)
+            record(actual(), at: path, sourceLocation: sourceLocation)
             return
         }
-        #expect(matches, comment(), sourceLocation: sourceLocation)
+        #expect(matches, comment() ?? "\(url.lastPathComponent) at \(path)", sourceLocation: sourceLocation)
     }
 
     /// Notes a new value for the one at `path`. `save()` writes it.
-    func record(_ value: JSONValue, at path: [GoldenStep]) {
-        recorded.withLock { $0[path] = value }
+    /// Two expectations can check one golden value (a take's notes, reached two ways). If they'd record
+    /// different values the file can't satisfy both, which is a failure recording can't fix.
+    func record(_ value: JSONValue, at path: [GoldenStep], sourceLocation: SourceLocation = #_sourceLocation) {
+        let other = recorded.withLock { values -> JSONValue? in
+            if let existing = values[path], existing != value { return existing }
+            values[path] = value
+            return nil
+        }
+        if let other {
+            Issue.record("\(url.lastPathComponent) at \(path): two expectations disagree about what to record (\(JavaScriptJSON.compact(other).prefix(200)) and \(JavaScriptJSON.compact(value).prefix(200)))", sourceLocation: sourceLocation)
+        }
     }
 
     /// Writes the recorded values over the file. Does nothing when none were recorded. Saving again, with more
@@ -76,19 +85,20 @@ public final class GoldenFile: Sendable {
                 let range = try spans.range(of: path, in: url)
                 let text: String
                 switch layout {
-                case .compact: text = JSText.compact(value)
-                case .indented: text = JSText.indented(value, by: spans.indent(at: range.lowerBound))
+                case .compact: text = JavaScriptJSON.compact(value)
+                case .indented: text = JavaScriptJSON.indented(value, by: spans.indent(at: range.lowerBound))
                 }
                 edits.append((range, text))
             }
-            // A value inside another recorded value is already part of it.
-            let outermost = edits.filter { edit in
-                !edits.contains { $0.range != edit.range && $0.range.lowerBound <= edit.range.lowerBound && edit.range.upperBound <= $0.range.upperBound }
+            // In file order, a value that holds others before them. Values in JSON nest or sit apart, so one
+            // that starts before the last kept one ends is inside it, and already part of it.
+            edits.sort { ($0.range.lowerBound, $1.range.upperBound) < ($1.range.lowerBound, $0.range.upperBound) }
+            var outermost: [(range: Range<Int>, text: String)] = []
+            for edit in edits where outermost.last.map({ edit.range.lowerBound >= $0.range.upperBound }) ?? true {
+                outermost.append(edit)
             }
             // Last in the file first, so the earlier ranges still point at the right bytes.
-            for edit in outermost.sorted(by: { $0.range.lowerBound > $1.range.lowerBound }) {
-                bytes.replaceSubrange(edit.range, with: Array(edit.text.utf8))
-            }
+            for edit in outermost.reversed() { bytes.replaceSubrange(edit.range, with: Array(edit.text.utf8)) }
             try Data(bytes).write(to: url, options: .atomic)
             print("[record] \(url.lastPathComponent): \(outermost.count) value\(outermost.count == 1 ? "" : "s") recorded")
         }
@@ -139,11 +149,17 @@ struct Spans {
     /// The values directly inside an object or array, by where it starts.
     private var children: [Int: [(key: String?, range: Range<Int>)]] = [:]
 
-    init(bytes: [UInt8]) { self.bytes = bytes }
+    /// The whole value, found once: it is the whole file.
+    private var root: Range<Int> = 0..<0
+
+    init(bytes: [UInt8]) {
+        self.bytes = bytes
+        let start = skipSpace(0)
+        root = start..<end(ofValueAt: start)
+    }
 
     mutating func range(of path: [GoldenStep], in url: URL) throws -> Range<Int> {
-        var start = skipSpace(0)
-        var range = start..<end(ofValueAt: start)
+        var range = root
         for (depth, step) in path.enumerated() {
             let inside = try members(at: range.lowerBound)
             let found: Range<Int>? = switch step {
@@ -154,7 +170,6 @@ struct Spans {
                 throw GoldenPathError(description: "\(url.lastPathComponent) has no value at \(path.prefix(depth + 1)): is the test bundle's copy older than the file?")
             }
             range = found
-            start = found.lowerBound
         }
         return range
     }
@@ -229,7 +244,7 @@ struct Spans {
 
 /// The goldens were first written by JavaScript, so new values are written its way: the same numbers
 /// (`1e-7`, not `1e-07`) and the same escapes. A recorded value then reads like its neighbours.
-enum JSText {
+enum JavaScriptJSON {
     static func compact(_ value: JSONValue) -> String {
         switch value {
         case .null: "null"

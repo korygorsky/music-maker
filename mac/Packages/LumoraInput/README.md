@@ -90,9 +90,11 @@ swift test                    # passes against the new goldens
 - **Only `Golden/pitch.json` is rewritten.** The signals (`Golden/frames.f32`, `Audio/*.wav`) and the inputs
   in `pitch.json` (each segmenter case's frames, each quantizer case's notes, each take's start and tempo) stay
   as they are.
-- **Only what doesn't match is rewritten.** A value within its tolerance is left alone and the rest of the file
-  is kept byte for byte, so a record run with no change in behaviour changes nothing. A list (a phrase's
-  frames, a segmenter's notes) is rewritten item by item, or whole when its length changed.
+- **Only what doesn't match is rewritten.** A value that passes its check is left alone and the rest of the
+  file is kept byte for byte, so a record run with no change in behaviour changes nothing. A check covers one
+  note, one frame or one quantized take, and what fails is rewritten whole: when one number in a note moves,
+  the note's other numbers are written as Swift has them too, last bit included. A list (a phrase's frames, a
+  segmenter's notes) is rewritten item by item, or whole when its length changed.
 - It prints what it did (`[record] pitch.json: 58 values recorded`). Recording makes the tests pass whatever
   the code does, so read the diff.
 - To add a case, add a line to `pitch.json` by hand with its inputs and an empty value of the right kind for

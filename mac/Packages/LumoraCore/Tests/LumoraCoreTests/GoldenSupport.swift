@@ -32,21 +32,32 @@ struct GoldenValue {
     func decoded<T: Decodable>(_ type: T.Type = T.self) -> T { value.decoded(T.self) }
 }
 
+/// The golden files in the source tree, where a record run writes. Apart from their values, so naming a file
+/// (as each suite's `.saves` does when tests are listed) doesn't parse it.
+enum GoldenFiles {
+    static let theory = GoldenFile("theory.json")
+    static let ops = GoldenFile("ops.json")
+    static let patterns = GoldenFile("patterns.json")
+    static let parser = GoldenFile("parser.json")
+    static let validation = GoldenFile("validation.json")
+    static let misc = GoldenFile("misc.json")
+}
+
 /// The golden files, parsed once.
 enum Golden {
-    static let theory = load("theory")
-    static let ops = load("ops")
-    static let patterns = load("patterns")
-    static let parser = load("parser")
-    static let validation = load("validation")
-    static let misc = load("misc")
+    static let theory = load("theory", GoldenFiles.theory)
+    static let ops = load("ops", GoldenFiles.ops)
+    static let patterns = load("patterns", GoldenFiles.patterns)
+    static let parser = load("parser", GoldenFiles.parser)
+    static let validation = load("validation", GoldenFiles.validation)
+    static let misc = load("misc", GoldenFiles.misc)
 
-    private static func load(_ name: String) -> GoldenValue {
+    private static func load(_ name: String, _ file: GoldenFile) -> GoldenValue {
         guard let url = Bundle.module.url(forResource: name, withExtension: "json", subdirectory: "Golden") else {
             fatalError("No golden \(name).json in Tests/LumoraCoreTests/Golden")
         }
         do {
-            return GoldenValue(file: GoldenFile("\(name).json"), path: [], value: try JSONValue(parsing: Data(contentsOf: url)))
+            return GoldenValue(file: file, path: [], value: try JSONValue(parsing: Data(contentsOf: url)))
         } catch {
             fatalError("Can't read golden \(name).json: \(error)")
         }
@@ -153,7 +164,9 @@ func expectSame(_ actual: JSONValue, _ expected: GoldenValue, ordered: Bool = fa
 }
 
 /// Expects a number to be near enough the golden one, by the test's own measure. A record run keeps a golden
-/// number that is near enough, and writes Swift's over one that isn't.
+/// number that is near enough, and writes Swift's over one that isn't (or isn't a number: a new case's null).
 func expectClose(_ actual: Double, _ expected: GoldenValue, _ close: (_ actual: Double, _ expected: Double) -> Bool, _ context: @autoclosure () -> String, sourceLocation: SourceLocation = #_sourceLocation) {
-    expected.file.expect(close(actual, expected.number), at: expected.path, recording: .number(actual), "\(context()) = \(actual), expected \(expected.number)", sourceLocation: sourceLocation)
+    var golden: Double?
+    if case .number(let n) = expected.value { golden = n }
+    expected.file.expect(golden.map { close(actual, $0) } ?? false, at: expected.path, recording: .number(actual), "\(context()) = \(actual), expected \(expected.value.text)", sourceLocation: sourceLocation)
 }

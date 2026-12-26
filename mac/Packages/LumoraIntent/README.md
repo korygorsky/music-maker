@@ -88,7 +88,7 @@ The schema is the one part that isn't recorded in place. The file still holds it
 (`$ref`s, enums without a type, the TypeScript SDK's integer-range notes), and the test compares it as Foundation
 Models says it. The first time the schema changes, a record run replaces it whole with the schema Swift sends,
 which is a diff of about 1,100 lines across the two cases, once. After that a schema change shows as only the
-lines that changed. The recorder is LumoraCore's `GoldenRecorder` target (test support; see LumoraCore's README).
+lines that changed (the package sends the schema's keys sorted, so their order doesn't move between runs). The recorder is LumoraCore's `GoldenRecorder` target (test support; see LumoraCore's README).
 
 `LUMORA_RECORD=1` is also what makes the live tests rewrite `Golden/answers.json`, but only when they run
 (`LUMORA_LIVE=1`): a plain `LUMORA_RECORD=1 swift test` never calls the API.

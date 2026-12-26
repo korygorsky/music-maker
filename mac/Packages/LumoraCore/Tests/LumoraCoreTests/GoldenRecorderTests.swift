@@ -15,11 +15,11 @@ struct GoldenRecorderTests {
         (9007199254740993, "9007199254740992"), (Double.nan, "null"), (Double.infinity, "null"),
     ])
     func numbers(_ c: (Double, String)) {
-        #expect(JSText.number(c.0) == c.1)
+        #expect(JavaScriptJSON.number(c.0) == c.1)
     }
 
     @Test func strings() {
-        #expect(JSText.string("a \"b\" \\ /\n\t\u{08}\u{0C}\u{01} é 🎹") == #""a \"b\" \\ /\n\t\b\f\u0001 é 🎹""#)
+        #expect(JavaScriptJSON.string("a \"b\" \\ /\n\t\u{08}\u{0C}\u{01} é 🎹") == #""a \"b\" \\ /\n\t\b\f\u0001 é 🎹""#)
     }
 
     private static let text = """
@@ -73,6 +73,7 @@ struct GoldenRecorderTests {
         file.record(.object([JSONMember("z", .array([.number(3), .string("é")]))]), at: ["cases", 0, "out"])
         // Inside a value that's recorded whole: the whole value wins.
         file.record(.number(9), at: ["cases", 0, "out", "x"])
+        file.record(.number(13), at: ["last"])
         file.record(.number(13), at: ["last"])
         try file.save()
         let expected = Self.text

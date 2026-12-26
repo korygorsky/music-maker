@@ -90,7 +90,7 @@ This unblocks two things that were waiting on it, neither done yet:
 
 - fixing the TypeScript bugs listed below that the goldens pin, such as `parseKey("D Minor")`: fix, record,
   review the diff;
-- dropping `JSMath` and `JSText` where matching JavaScript to the last bit no longer matters. Recording with
+- dropping `JSMath` and `JSText.swift`'s `JS` helpers where matching JavaScript to the last bit no longer matters. Recording with
   Darwin's `sin` in place of `JSMath.sin` would show exactly which velocities move.
 
 The first goldens were made on Apple silicon with Node 22, which matters for `Math.sin` (next section).

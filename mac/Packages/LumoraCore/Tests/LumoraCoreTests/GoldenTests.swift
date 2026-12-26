@@ -18,7 +18,7 @@ private func takeSet(_ name: String) -> [MelodyTake] {
 
 private func optional<T: Encodable>(_ value: T?) -> JSONValue { value.map(json) ?? .null }
 
-@Suite("Golden: theory", .saves(Golden.theory.file))
+@Suite("Golden: theory", .saves(GoldenFiles.theory))
 struct TheoryGoldenTests {
     let g = Golden.theory
 
@@ -95,7 +95,7 @@ struct TheoryGoldenTests {
     }
 }
 
-@Suite("Golden: song ops", .saves(Golden.ops.file))
+@Suite("Golden: song ops", .saves(GoldenFiles.ops))
 struct OpsGoldenTests {
     let g = Golden.ops
     var songs: [String: Song] {
@@ -169,7 +169,7 @@ struct OpsGoldenTests {
     }
 }
 
-@Suite("Golden: patterns", .saves(Golden.patterns.file))
+@Suite("Golden: patterns", .saves(GoldenFiles.patterns))
 struct PatternsGoldenTests {
     let g = Golden.patterns
     var songs: [String: Song] {
@@ -249,7 +249,7 @@ struct PatternsGoldenTests {
     }
 }
 
-@Suite("Golden: the offline rules", .saves(Golden.parser.file))
+@Suite("Golden: the offline rules", .saves(GoldenFiles.parser))
 struct ParserGoldenTests {
     let g = Golden.parser
     var library: LibraryView { g.at("library").decoded() }
@@ -323,7 +323,7 @@ struct ParserGoldenTests {
     }
 }
 
-@Suite("Golden: validation", .saves(Golden.validation.file))
+@Suite("Golden: validation", .saves(GoldenFiles.validation))
 struct ValidationGoldenTests {
     let g = Golden.validation
 
@@ -375,7 +375,7 @@ struct ValidationGoldenTests {
     }
 }
 
-@Suite("Golden: tap tempo and song names", .saves(Golden.misc.file))
+@Suite("Golden: tap tempo and song names", .saves(GoldenFiles.misc))
 struct MiscGoldenTests {
     let g = Golden.misc
 
