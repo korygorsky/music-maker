@@ -104,12 +104,19 @@ func keptLibrary() -> SampleLibrary {
 @MainActor
 func run() async throws {
     let options = try Options(Array(CommandLine.arguments.dropFirst()))
-    if options.calibrate { return print(try await Calibration.tables(library: keptLibrary())) }
+    if options.calibrate { return print(try await Calibration.table(library: keptLibrary())) }
     let (name, start, takes) = try load(options)
-    let (song, warnings) = SpokenSong.make(from: start, takes: takes, name: name, saying: options.sentences)
+    let (song, unheard) = SpokenSong.make(from: start, takes: takes, name: name, saying: options.sentences)
     guard song.tracks.contains(where: { !$0.muted }) else { throw Usage(description: "the song has no parts playing: nothing to measure") }
 
     let library: SampleLibrary? = options.synthOnly ? nil : options.cachedOnly ? keptLibrary() : SampleLibrary()
+    var warnings = unheard
+    if let library {
+        // A recorded instrument that can't be had plays its built-in sound, which the mix expects to be told.
+        for instrument in Set(song.tracks.filter { !$0.muted }.map(\.instrument)).sorted(by: { $0.rawValue < $1.rawValue }) {
+            do { try await library.preload(instrument) } catch { warnings.append("\(instrument) plays its built-in sound: its recordings aren't on this Mac") }
+        }
+    }
     let audio = try await SongRender.render(song, takes: takes, seconds: options.seconds, library: library)
     if let wav = options.wav {
         let settings: [String: Any] = [AVFormatIDKey: kAudioFormatLinearPCM, AVSampleRateKey: audio.format.sampleRate, AVNumberOfChannelsKey: audio.format.channelCount,

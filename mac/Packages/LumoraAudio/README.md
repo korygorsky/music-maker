@@ -139,9 +139,10 @@ offline renders, not by ear.
   the quieter mix and squeezes it less. The measured dip is still 8 to 12 dB. Ducking the master
   output exactly needs a small custom `AUAudioUnit` after the limiter.
 - **Levels** are now set by the automatic mix, not by the web's tuned values: the engine brings every
-  instrument to one loudness (`InstrumentLevel`, a table that `lumora-measure --calibrate` prints), with
+  instrument to one loudness in each role it plays (`InstrumentLevel`, a table that `lumora-measure
+  --calibrate` prints), with
   its recordings matched to its synth patch inside the instrument so the two swap without a jump, and the
-  app places each part by its role (`Mix` in LumoraStudio). Checked by measurement on twelve songs
+  app places each part by its role (`Mix` in LumoraStudio). Checked by measurement on eighteen songs
   (`mac/mix-check.sh`); nobody has listened yet.
 - **Five Wurlitzer `.m4a` files** upstream can't be decoded by Core Audio (db4f, g4pp, f2f, g4ff,
   ab3f). The loader tries `.ogg` first, as Chrome does, and falls back to `.m4a`; any region still

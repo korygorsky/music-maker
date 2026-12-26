@@ -33,7 +33,7 @@ public enum SongRender {
         var heard = song
         heard.playing = true
         heard.form?.looping = nil
-        let makeup = Mix.makeup(for: heard)
+        let makeup = Mix.makeup(for: heard, takes: takes, recorded: library != nil)
         if let solo {
             guard heard.tracks.contains(where: { $0.id == solo }) else { throw Failure.noSuchPart(solo) }
             for i in heard.tracks.indices where heard.tracks[i].id != solo { heard.tracks[i].muted = true }

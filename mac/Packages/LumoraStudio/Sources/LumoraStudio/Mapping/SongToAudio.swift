@@ -7,11 +7,7 @@ struct SongSound {
     var score: Score
     var tracks: [TrackSettings]
     var source: StepSource
-    /// What brings these parts together to the mix's loudness, in dB.
-    var makeup: Double
-
     init(song: Song, takes: [MelodyTake]) {
-        makeup = Mix.makeup(for: song)
         // The score works every chord and rhythm out once, here; the scheduler's thread only looks them up.
         let score = Score(song: song, takes: takes)
         self.score = score

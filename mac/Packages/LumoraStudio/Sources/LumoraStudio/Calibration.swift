@@ -18,42 +18,27 @@ public enum Calibration {
         }
     }
 
-    /// Every instrument with the role it is measured in: the first that offers it.
-    public static var instruments: [(instrument: Instrument, role: Role)] {
-        var seen: Set<Instrument> = []
-        return Role.allCases.flatMap { role in
-            role.instruments.filter { seen.insert($0).inserted }.map { ($0, role) }
-        }
-    }
+    /// Drums and percussion are levelled by their peak, less this: how far a full kit's peak sits over its
+    /// loudness. Hits are placed by how hard they hit, not by how much of the bar they fill: a clap on two and
+    /// four is as loud as a clap on every beat.
+    static let peakToLoudness = 16.0
 
-    /// How loud the instrument is alone, as `InstrumentLevel.measured` holds it; nil if it made no sound.
+    /// How loud the instrument is alone in this role, as `InstrumentLevel.measured` holds it; nil if it made
+    /// no sound.
     /// - Parameter library: nil measures the synth patch. With a library the recordings are measured, and it
     ///   is an error if they didn't play.
-    public static func level(of instrument: Instrument, as role: Role, library: SampleLibrary? = nil) async throws -> Double? {
-        func heard(playing pattern: Pattern) async throws -> MixMeasurement {
-            try await measure(Track(role).with { $0.instrument = instrument; $0.pattern = pattern }, library: library)
+    public static func sound(of instrument: Instrument, as role: Role, library: SampleLibrary? = nil) async throws -> InstrumentLevel.Sound? {
+        var heard: [(pattern: Pattern, measured: MixMeasurement)] = []
+        // Only a tune plays a take; any other part asked to has nothing of its own to measure.
+        for pattern in role.patterns where pattern != .melody || role.patterns == [.melody] {
+            heard.append((pattern, try await measure(Track(role).with { $0.instrument = instrument; $0.pattern = pattern }, library: library)))
         }
-        let usual = try await heard(playing: role.patterns[0])
-        // Hits are placed by how hard they hit, not by how much of the bar they fill: a clap on two and four is
-        // as loud as a clap on every beat. Their peak stands in, less what separates a full kit's peak from its
-        // loudness.
-        if role.isRhythmic { return usual.truePeak.map { $0 - InstrumentLevel.peakToLoudness } }
-        // The chords' usual pattern holds one chord for the bar. A piano or a pluck dies away over a bar and
-        // would read as quiet as its tail, and a pad struck every eighth never opens up: each is as loud as
-        // the louder of held and struck.
-        guard role == .chords, let held = usual.loudness, let struck = try await heard(playing: .pulse).loudness else { return usual.loudness }
-        return max(held, struck)
-    }
-
-    /// How far a part playing this pattern sits from the level its instrument was measured at, in dB, as
-    /// `Mix.fill` holds it: a busy beat is louder than a sparse one that hits as hard. Nil if it made no sound.
-    /// A drum kit's beats differ from kit to kit, so each is measured on its own, with its recordings if
-    /// `library` is given; every other role is measured on its first instrument.
-    public static func fill(of pattern: Pattern, as role: Role, on kit: Instrument? = nil, library: SampleLibrary? = nil) async throws -> Double? {
-        let instrument = kit ?? role.instruments[0]
-        let heard = try await measure(Track(role).with { $0.pattern = pattern; $0.instrument = instrument }, library: library)
-        guard let loudness = heard.loudness, let level = try await level(of: instrument, as: role, library: library) else { return nil }
-        return loudness - level
+        let level = role.isRhythmic
+            ? heard[0].measured.truePeak.map { $0 - peakToLoudness }
+            : heard.compactMap(\.measured.loudness).max()
+        guard let level else { return nil }
+        let patterns = heard.compactMap { part in part.measured.loudness.map { (part.pattern, $0 - level) } }
+        return InstrumentLevel.Sound(level, Dictionary(uniqueKeysWithValues: patterns))
     }
 
     /// One part alone, as it comes: at the measured volume with no effects, unlevelled and unplaced, over
@@ -88,29 +73,28 @@ public enum Calibration {
         return MixMeter.measure(try engine.render(seconds: engine.startLead + seconds + SongRender.tail))
     }
 
-    /// The tables as Swift: `InstrumentLevel.measured`, then `Mix.fill` and `Mix.beats`. Recordings come from `library`, which
-    /// must hold every instrument that has them.
-    public static func tables(library: SampleLibrary) async throws -> String {
-        var lines = ["// InstrumentLevel.swift", "    public static let measured: [Instrument: (synth: Double, sampled: Double?)] = ["]
-        for (instrument, role) in instruments {
-            guard let synth = try await level(of: instrument, as: role) else { continue }
-            let sampled = library.hasSamples(instrument) ? try await level(of: instrument, as: role, library: library) : nil
-            lines.append(String(format: "        .%@: (%.1f, %@),", "\(instrument)", synth, sampled.map { String(format: "%.1f", $0) } ?? "nil"))
+    /// `InstrumentLevel+Measured.swift`, whole. Recordings come from `library`, which must hold every
+    /// instrument that has them.
+    public static func table(library: SampleLibrary) async throws -> String {
+        func swift(_ sound: InstrumentLevel.Sound, patterns: [Pattern]) -> String {
+            let fills = patterns.compactMap { pattern in sound.patterns[pattern].map { String(format: ".%@: %.1f", "\(pattern)", $0) } }
+            return String(format: "Sound(%.1f, [%@])", sound.level, fills.joined(separator: ", "))
         }
-        lines += ["    ]", "", "// Mix.swift", "    static let fill: [Role: [Pattern: Double]] = ["]
-        func row(_ name: String, _ role: Role, kit: Instrument? = nil) async throws {
-            var fills: [String] = []
-            let recorded = kit.map(library.hasSamples) ?? false
-            for pattern in role.patterns {
-                if let fill = try await fill(of: pattern, as: role, on: kit, library: recorded ? library : nil) {
-                    fills.append(String(format: ".%@: %.1f", "\(pattern)", fill))
-                }
+        var lines = [
+            "// Printed by `lumora-measure --calibrate`: paste the whole of what it prints over this file.",
+            "import LumoraCore", "",
+            "extension InstrumentLevel {",
+            "    public static let measured: [Role: [Instrument: (synth: Sound, sampled: Sound?)]] = [",
+        ]
+        for role in Role.allCases {
+            lines.append("        .\(role): [")
+            for instrument in role.instruments {
+                guard let synth = try await sound(of: instrument, as: role) else { continue }
+                let sampled = library.hasSamples(instrument) ? try await sound(of: instrument, as: role, library: library) : nil
+                lines.append("            .\(instrument): (\(swift(synth, patterns: role.patterns)), \(sampled.map { swift($0, patterns: role.patterns) } ?? "nil")),")
             }
-            if !fills.isEmpty { lines.append("        .\(name): [\(fills.joined(separator: ", "))],") }
+            lines.append("        ],")
         }
-        for role in Role.allCases where role != .drums { try await row("\(role)", role) }
-        lines += ["    ]", "    static let beats: [Instrument: [Pattern: Double]] = ["]
-        for kit in Role.drums.instruments { try await row("\(kit)", .drums, kit: kit) }
-        return (lines + ["    ]"]).joined(separator: "\n")
+        return (lines + ["    ]", "}"]).joined(separator: "\n")
     }
 }

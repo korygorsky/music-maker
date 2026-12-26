@@ -61,6 +61,8 @@ public final class AudioEngine {
     private var order: [String] = []
     /// The parts a change waiting for its bar line will bring, and the number that change goes by in the clock.
     private var onItsWay: (id: Int, settings: [TrackSettings], makeup: Double?)?
+    /// Counts every `show`, so a landing can tell whether it is still the latest word.
+    private var shown = 0
     private var landings = 0
     private var listeners: [UUID: @MainActor (PlayedNote, Double) -> Void] = [:]
     /// Offline: what to do once the render passes these times.
@@ -247,6 +249,7 @@ public final class AudioEngine {
     /// line, and a new part or a new instrument starts there, at the place in the mix it was given and with
     /// the make-up of the song it belongs to (nil leaves the make-up as it is).
     public func show(_ settings: [TrackSettings], source: @escaping StepSource, bpm: Double, makeup: Double? = nil, landing: Landing) {
+        shown += 1
         let newTempo = abs(scheduler.settledBpm - bpm) > 0.01 ? bpm : nil
         guard landing == .onBar, scheduler.isPlaying else {
             onItsWay = nil
@@ -267,7 +270,6 @@ public final class AudioEngine {
             heardNow.volume = new.volume
             heardNow.muted = new.muted
             heardNow.fx = new.fx
-            // Not the trim: it is the part's place in the mix that's coming, and lands with it.
             update(handle, heardNow)
         }
         for new in settings where tracks[new.id] == nil {
@@ -293,9 +295,10 @@ public final class AudioEngine {
         onItsWay = nil
         order = settings.map(\.id)
         let time = Double(landed.time) / sampleRate
+        let shown = self.shown
         wait(until: heardAt(time) ?? time + masterLatency) { [weak self] in
-            // Unless something newer has taken over since.
-            guard let self, order == settings.map(\.id) else { return }
+            // Unless something newer has been shown since: this would put the old levels and make-up back.
+            guard let self, self.shown == shown else { return }
             delay.delayTime = 60 / scheduler.steadyBpm * 0.75
             if let makeup { self.makeup = makeup }
             let staying = Set(order).union(onItsWay?.settings.map(\.id) ?? [])
@@ -479,7 +482,7 @@ public final class AudioEngine {
     /// Sends the track's level, balance and effects to its renderer.
     private func level(_ handle: TrackHandle) {
         let s = handle.settings
-        let dB = s.trim + (levelled ? InstrumentLevel.trim(s.instrument) : 0)
+        let dB = s.trim + (levelled ? InstrumentLevel.trim(s.instrument, as: s.role) : 0)
         let gain = s.muted ? 0 : InstrumentLevel.gain(ofVolume: s.volume) * dbToGain(dB)
         handle.renderer.inbox.withLockUnchecked { box in
             box.fx = s.fx
@@ -495,7 +498,7 @@ public final class AudioEngine {
         if let library, let part = sampledPart(s.instrument) {
             // The recordings take over at the synth's loudness, in the same block they start in.
             let sampled = SampledInstrument(synth: synth, part: part, sampleRate: sampleRate,
-                                            matching: levelled ? InstrumentLevel.recordingsToSynth(s.instrument) : 0)
+                                            matching: levelled ? InstrumentLevel.recordingsToSynth(s.instrument, as: s.role) : 0)
             dsp = sampled
             let slot = sampled.incoming
             let load = Task.detached(priority: .userInitiated) {
