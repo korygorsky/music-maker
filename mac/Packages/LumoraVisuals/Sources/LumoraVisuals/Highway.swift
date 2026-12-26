@@ -44,6 +44,9 @@ struct Highway {
     private(set) var lanes: [String] = []
     /// Every note from `barsBehind` behind the line to `barsAhead` ahead, as of the last `move`.
     private(set) var marks: [Mark] = []
+    /// What is written along the road, in the order it comes: from `barsBehind` behind, so the chord sounding
+    /// now is among them, to `barsAhead` ahead.
+    private(set) var signs: [Sign] = []
     /// The notes of each bar, worked out once, and the bar `marks` was put together for.
     private var bars: [Int: [Mark]] = [:]
     private var bar: Int?
@@ -85,10 +88,59 @@ struct Highway {
         bar = now
         bars = bars.filter { wanted.contains($0.key) }
         marks.removeAll(keepingCapacity: true)
+        signs.removeAll(keepingCapacity: true)
         for bar in wanted {
             if bars[bar] == nil { bars[bar] = notes(inBar: bar) }
             marks += bars[bar] ?? []
+            signs += Self.signs(atBar: bar, of: score(at: bar * stepsPerBar))
         }
+    }
+
+    /// Something written on the road at a bar line.
+    struct Sign: Equatable {
+        enum Kind: Equatable {
+            /// A chord's name, where it starts.
+            case chord
+            /// A section's name, where it starts: a gate across the road.
+            case section
+        }
+
+        var kind: Kind
+        var text: String
+        var step: Int
+    }
+
+    private static func signs(atBar bar: Int, of score: Score?) -> [Sign] {
+        guard let score else { return [] }
+        let step = bar * stepsPerBar
+        var signs: [Sign] = []
+        if let place = score.place(at: step), place.barInSection == 0 {
+            signs.append(Sign(kind: .section, text: place.span.name, step: step))
+        }
+        if let chord = score.chord(at: step), chord.barInSlot == 0 {
+            signs.append(Sign(kind: .chord, text: chord.chord.symbol, step: step))
+        }
+        return signs
+    }
+
+    /// Where the song is among its bars: the section the line is in and the bar within it, or with no sections
+    /// the bar within the chords' round.
+    struct Whereabouts: Equatable {
+        /// The section's name; nil for a song with none.
+        var section: String?
+        /// Counted from 0.
+        var bar: Int
+        var bars: Int
+    }
+
+    func whereabouts(at position: Double) -> Whereabouts? {
+        let step = Int(position.rounded(.down))
+        guard let score = score(at: step) else { return nil }
+        if let place = score.place(at: step) {
+            return Whereabouts(section: place.span.name, bar: place.barInSection, bars: place.span.bars)
+        }
+        guard score.loopBars > 0, !score.tracks.isEmpty else { return nil }
+        return Whereabouts(section: nil, bar: (step / stepsPerBar) % score.loopBars, bars: score.loopBars)
     }
 
     /// The marks that sound after `from` and by `to`, in steps: what crossed the line in a frame.
@@ -216,3 +268,88 @@ extension Highway {
         ))
     }
 }
+
+/// What is written along the road: chord names, section gates, and where the song is among its bars.
+extension Highway {
+    /// The colour a section gives the tunnel, as what the background is multiplied by. The verse is the tunnel's
+    /// own pink; the others lean away from it, each its own way, and a name nobody knows gets one by its letters.
+    static func tint(ofSection name: String?) -> SIMD3<Float> {
+        guard let name = name?.lowercased() else { return .one }
+        let known: [(String, SIMD3<Float>)] = [
+            ("intro", [0.78, 0.92, 1.3]), ("verse", [1, 1, 1]), ("pre", [1.15, 1.0, 0.85]), ("chorus", [1.35, 0.95, 0.72]),
+            ("hook", [1.35, 0.95, 0.72]), ("bridge", [0.72, 1.12, 1.22]), ("break", [0.68, 1.1, 1.05]), ("build", [1.2, 1.08, 0.78]),
+            ("drop", [1.4, 0.85, 0.85]), ("solo", [1.1, 1.15, 0.8]), ("outro", [0.85, 0.8, 1.25]),
+        ]
+        if let match = known.first(where: { name.contains($0.0) }) { return match.1 }
+        let others: [SIMD3<Float>] = [[0.8, 1.1, 1.15], [1.2, 1.0, 0.8], [0.9, 0.85, 1.25], [1.1, 1.12, 0.85]]
+        return others[name.unicodeScalars.reduce(0) { ($0 + Int($1.value)) % others.count }]
+    }
+
+    /// How a section's name is written: "Verse", as it was said.
+    static func written(_ section: String) -> String { section.prefix(1).uppercased() + section.dropFirst() }
+
+    func signs(at position: Double, labels: inout [Label], solids: inout [SolidInstance]) {
+        // The chord sounding now is written on the glass until the next arrives; the ones to come stand at their bars.
+        let sounding = signs.last { $0.kind == .chord && Double($0.step) <= position }
+        let edge = Layout.laneWidth / 2
+        for sign in signs {
+            let ahead = Double(sign.step) - position
+            switch sign.kind {
+            case .chord:
+                if sign == sounding {
+                    // On the glass by the line: beside the road it would run off the picture's edge.
+                    labels.append(Label(text: sign.text, place: .screen([-1.15, -0.74]), height: 0.16, color: SIMD4(repeating: 0.78)))
+                }
+                guard ahead > 0 else { continue }
+                // Kept under the glow's threshold, so the letters stay sharp; gone as it reaches the line, where
+                // it would leave the picture and the glass takes it over.
+                let seen = Self.fade(stepsAhead: ahead) * 0.6 * Float(min(1, ahead / 4))
+                labels.append(Label(
+                    text: sign.text, place: .world([-edge - 0.6, Self.roadY + 0.3, Self.z(stepsAhead: ahead)]),
+                    height: 0.36, color: SIMD4(repeating: seen)
+                ))
+            case .section:
+                // A gate is driven through: gone once it's passed.
+                guard ahead > 0 else { continue }
+                let seen = Self.fade(stepsAhead: ahead)
+                let z = Self.z(stepsAhead: ahead)
+                let color = SIMD4(Self.tint(ofSection: sign.text) * 0.75 * seen, seen)
+                let (height, post): (Float, Float) = (3.2, 0.1)
+                for x in [-edge - 0.15, edge + 0.15] {
+                    solids.append(SolidInstance(
+                        model: .translation([x, Layout.laneY + height / 2, z]) * .scale([post, height, post]), color: color
+                    ))
+                }
+                solids.append(SolidInstance(
+                    model: .translation([0, Layout.laneY + height, z]) * .scale([Layout.laneWidth + 0.3 + post, post, post]), color: color
+                ))
+                labels.append(Label(
+                    text: Self.written(sign.text), place: .world([0, Layout.laneY + height + 0.45, z]), height: 0.6,
+                    color: SIMD4(repeating: seen)
+                ))
+            }
+        }
+        guard let here = whereabouts(at: position) else { return }
+        // On the glass, top middle: the section and the bar in it, over a pip for every bar, this one lit.
+        let count = "bar \(here.bar + 1) of \(here.bars)"
+        labels.append(Label(
+            text: here.section.map { "\(Self.written($0))  ·  \(count)" } ?? count, place: .screen([0, 0.86]), height: 0.085,
+            color: SIMD4(repeating: 0.78)
+        ))
+        let pips = min(here.bars, Self.mostPips)
+        let gap: Float = min(0.075, 2.4 / Float(pips))
+        for pip in 0..<pips {
+            let lit: Float = pip == here.bar % pips ? 1 : pip < here.bar % pips ? 0.45 : 0.18
+            labels.append(Label(
+                text: nil, place: .screen([(Float(pip) - Float(pips - 1) / 2) * gap, 0.775]), height: 0.022,
+                width: gap * 0.7, color: SIMD4(repeating: lit)
+            ))
+        }
+    }
+
+    /// The most pips drawn; a longer section's pips come round again.
+    static let mostPips = 32
+    /// The gate's two posts and its beam.
+    static let solidsPerGate = 3
+}
+

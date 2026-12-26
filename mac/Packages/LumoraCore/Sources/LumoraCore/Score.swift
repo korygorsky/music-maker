@@ -68,6 +68,9 @@ public struct Score: Sendable {
 
     public func chord(at step: Int) -> ChordAtStep? { arrangement.chord(at: step) }
 
+    /// How many bars the chords take to come round.
+    public var loopBars: Int { arrangement.loopBars }
+
     /// The section a step is in, when the song has sections.
     public func place(at step: Int) -> Timeline.Place? { arrangement.timeline?.place(at: step) }
 

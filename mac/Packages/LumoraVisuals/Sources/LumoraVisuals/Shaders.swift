@@ -17,7 +17,9 @@ enum Shaders {
         float time, energy, kick, aspect;
         float2 sceneSize;
         float bloomStrength, padding;
+        float4 tint;
     };
+    struct LabelInstance { float4x4 model; float4 uv; float4 color; float4 space; };
     struct RingInstance { float4x4 model; float4 color; float innerRadius, outerRadius; float2 padding; };
     struct SolidInstance { float4x4 model; float4 color; };
     struct SparkInstance { float3 position; float size; };
@@ -67,7 +69,7 @@ enum Shaders {
         float3 col = mix(mix(hot, magenta, saturate(shift)), violet, smoothstep(0.1, 1.1, r + clouds * 0.25));
         col += float3(1.0, 0.8, 0.95) * (0.16 + kick * 0.2) * exp(-r * 8.0);
         col *= 0.42 + 0.3 * clouds + energy * 0.2;
-        return float4(col, 1.0);
+        return float4(col * u.tint.rgb, 1.0);
     }
 
     // ---- The lane: a glowing strip on the floor, bright near the camera. -----------------------------------------
@@ -138,6 +140,32 @@ enum Shaders {
         out.position = u.viewProjection * (solid.model * float4(CUBE[CUBE_INDEX[vid]], 1.0));
         out.color = solid.color;
         return out;
+    }
+
+    // ---- Labels: words from the label texture, standing in the tunnel or on the glass. ----------------------------
+
+    struct LabelOut {
+        float4 position [[position]];
+        float2 uv;
+        float4 color;
+    };
+
+    vertex LabelOut labelVertex(uint vid [[vertex_id]], uint iid [[instance_id]],
+                                const device LabelInstance *labels [[buffer(1)]],
+                                constant FrameUniforms &u [[buffer(0)]]) {
+        LabelInstance label = labels[iid];
+        float2 corner = float2(vid & 1, vid >> 1); // a strip: top left, top right, bottom left, bottom right
+        float4 placed = label.model * float4(corner.x - 0.5, 0.5 - corner.y, 0.0, 1.0);
+        LabelOut out;
+        out.position = label.space.x > 0.5 ? placed : u.viewProjection * placed;
+        out.uv = label.uv.xy + corner * label.uv.zw;
+        out.color = label.color;
+        return out;
+    }
+
+    fragment float4 labelFragment(LabelOut in [[stage_in]], texture2d<float> atlas [[texture(0)]]) {
+        constexpr sampler s(filter::linear, address::clamp_to_edge);
+        return in.color * atlas.sample(s, in.uv).r;
     }
 
     // ---- Sparks: square points sized by distance, like three.js PointsMaterial. --------------------------------

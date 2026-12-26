@@ -178,7 +178,8 @@ struct BloomTests {
 /// The Swift structs the GPU reads must match the layouts of their MSL twins in `Shaders.swift`.
 struct ShaderLayoutTests {
     @Test func stridesMatchTheShaderStructs() {
-        #expect(MemoryLayout<FrameUniforms>.stride == 96)
+        #expect(MemoryLayout<FrameUniforms>.stride == 112)
+        #expect(MemoryLayout<LabelInstance>.stride == 112)
         #expect(MemoryLayout<RingInstance>.stride == 96)
         #expect(MemoryLayout<SolidInstance>.stride == 80)
         #expect(MemoryLayout<SparkInstance>.stride == 32)

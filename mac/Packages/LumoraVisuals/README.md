@@ -5,7 +5,10 @@ UnrealBloom), rebuilt in Metal. The web app was removed; `03a3162` is the last c
 
 It flies down a glowing pink tunnel whose floor is a road. The road is time: every note of the song sits on it
 ahead of a bright line, in its part's lane and color, as long as it lasts, and meets the line as it sounds. Thin
-lines mark the beats and strong ones the bars. Rings rush past and pulse on the kick, snares and claps throw sparks,
+lines mark the beats and strong ones the bars. Each chord's name stands beside the road at the bar it starts on,
+and the one sounding now is written on the glass. A section is a place: it tints the tunnel its own colour, the
+next one comes as a gate across the road with its name on it, and the top of the glass says which bar of it this
+is ("Verse · bar 3 of 8") over a pip for every bar. Rings rush past and pulse on the kick, snares and claps throw sparks,
 the colors shift with the music's energy, and it all blooms.
 
 ## Using it
@@ -64,7 +67,8 @@ allocate. The engine's scheduler thread, which already works ahead of the audio,
 | `Inputs.swift` | The public input types. |
 | `TunnelInput.swift` | The thread-safe inbox (a `Mutex`), where every value is clamped, and when notes are released. |
 | `Layout.swift` | The tunnel's dimensions and pool sizes, shared by the simulation, the scene and the shaders. |
-| `Highway.swift` | The road: a score and a position → the notes ahead, their lanes, the lines, what crossed the line. Pure. |
+| `Highway.swift` | The road: a score and a position → the notes ahead, their lanes, the lines, what crossed the line; and what is written along it: chord names, section gates, the bar count, the section's colour. Pure. |
+| `Labels.swift` | Words: a `Label` (a word or a rectangle, in the tunnel or on the glass) and the texture each word is drawn into once, with CoreText. |
 | `NoteMapping.swift` | A played note → a kick, sparks, or blocks: position by pitch, color by role, size by duration. Pure. |
 | `TunnelSimulation.swift` | Rings, blocks, sparks and drifters, stepped on the CPU, with frame-rate-independent easing. No Metal. |
 | `TunnelScene.swift` | The simulation → the instances the GPU draws, within fixed maximums. |
