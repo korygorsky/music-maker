@@ -93,11 +93,12 @@ extension TunnelSimulation {
             }
         }
 
-        if highway.score != nil || highway.coming != nil {
+        if !highway.isEmpty {
             let roadEnd = scene.solids.count + SceneInstances.roadSolids
-            Highway.lines(at: position, lanes: highway.lanes.count, kick: kick, into: &scene.solids)
-            for mark in marks where scene.solids.count < roadEnd - 1 {
-                Highway.solids(for: mark, at: position, into: &scene.solids)
+            highway.lines(at: position, kick: kick, into: &scene.solids)
+            // Past what there's room for, the furthest notes go undrawn: marks come nearest bar first.
+            for mark in highway.marks where scene.solids.count <= roadEnd - Highway.solidsPerMark {
+                highway.solids(for: mark, at: position, into: &scene.solids)
             }
         }
         for case let spark? in sparks {

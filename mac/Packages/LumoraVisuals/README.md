@@ -21,8 +21,9 @@ TunnelView(input: input).ignoresSafeArea()
 
 // The road: the score the engine plays, and where the song is as heard, asked once a frame.
 input.show(Score(song: song))
-input.show(Score(song: edited), from: 64) // a change waiting for a bar line: drawn from the step it lands on
-input.followPosition { hostTime in engine.heardPosition(hostTime) } // steps and parts of a step; nil while stopped
+input.show(Score(song: edited), .waiting(step: 64)) // a change waiting for a bar line: drawn from that bar on
+input.show(Score(song: edited), .landed(step: 64))  // each thing the engine reports (`onArrival`) is passed on
+input.followPosition { engine.heardPosition(atHost: $0) } // steps and parts of a step; nil while stopped
 
 // From the audio engine's scheduler thread:
 input.setTempo(122)
@@ -34,8 +35,13 @@ input.play(TunnelNote(role: .drums, sound: .hit(.kick), velocity: 1, duration: 0
 **The road** is a pure function of the score and the position. Nothing is fed to it as it plays: it asks the score
 for the notes of the bar behind the line and the eight ahead (once per bar), draws each its distance ahead, and
 fires the kick pulse and the sparks in the frame the position crosses a hit. So what is seen is what is heard, a
-stopped song keeps its road, and a jump moves the road without firing what it passed over. A change on its way is
-drawn from the step it lands on and takes over there.
+stopped song keeps its road, and a jump moves the road without firing what it passed over.
+
+Which score plays from which step is the engine's to say (`Arrival`, in LumoraCore): at once, waiting for a bar
+line, or landed on one. The road keeps every score still on it, each from its step, so a change that has landed
+but isn't heard yet, one held back by a take, and a jump are all drawn as they sound. Lanes are the parts of every
+score on the road; a part that leaves gives up its lane once its last bar is eight bars behind. A note is kept
+until it ends, up to eight bars after it began.
 
 **Played notes** (`play`) are the older way in, kept for a source with no score (the demo's loop): each launches a
 block down the lane as it sounds. The app doesn't use it. A `TunnelNote` has LumoraCore's `Role` and `DrumHit`.

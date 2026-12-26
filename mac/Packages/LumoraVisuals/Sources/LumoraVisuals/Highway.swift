@@ -2,12 +2,13 @@
 import LumoraCore
 import simd
 
-/// What the highway draws from: the score the engine plays, and the one on its way with the step it takes over
-/// at. Everything on the road is a pure function of these and the song's position, so what is seen is what is
+/// What the road is drawn from: which score plays from which step, as whatever plays the song says it
+/// (`Arrival`), and the song's position. The layout is a function of those alone, so what is seen is what is
 /// heard, a pause or a jump moves the road with it, and a frame can be checked exactly.
 struct Highway {
     /// One note or hit on the road.
     struct Mark: Equatable {
+        var trackID: String
         var role: Role
         /// A drum or percussion hit; nil for a pitched note.
         var hit: DrumHit?
@@ -15,65 +16,79 @@ struct Highway {
         var start: Double
         var length: Double
         var velocity: Float
-        /// Where it sits across the road, and how wide.
-        var x: Float
-        var width: Float
+        /// Where it sits across its lane, from -0.5 (the left edge) to 0.5, and how much of the lane it covers.
+        var across: Float
+        var span: Float
     }
 
     /// The line notes land on as they sound: near the bottom of the picture, the road ahead above it.
     static let strikeZ: Float = -1.5
     /// How far a sixteenth is on the road, in world units.
     static let unitsPerStep: Float = 1
-    /// Notes are drawn from the bar behind the line to this many bars ahead.
+    /// Notes are drawn this many bars ahead of the line.
     static let barsAhead = 8
+    /// A note that began this many bars back can still be sounding (a chord held for eight bars); one that began
+    /// earlier is dropped.
+    static let barsBehind = 8
     /// A hit is a moment; it is drawn this long, in steps, so it can be seen.
     static let hitLength = 0.35
     /// The most notes of a chord drawn: enough to read the harmony moving.
     static let chordNotes = 4
 
-    private(set) var score: Score?
-    private(set) var coming: (score: Score, step: Int)?
-    /// The notes of each bar, worked out once.
+    /// The scores that have taken over, each from its step, oldest first; the first plays from the start.
+    private(set) var playing: [(from: Int, score: Score)] = []
+    /// The score waiting for a bar line, and the bar line when it's known.
+    private(set) var coming: (score: Score, step: Int?)?
+    /// The parts with a lane, left to right: those of every score on the road, in the order they came. A part
+    /// keeps its lane while another arrives or leaves.
+    private(set) var lanes: [String] = []
+    /// Every note from `barsBehind` behind the line to `barsAhead` ahead, as of the last `move`.
+    private(set) var marks: [Mark] = []
+    /// The notes of each bar, worked out once, and the bar `marks` was put together for.
     private var bars: [Int: [Mark]] = [:]
+    private var bar: Int?
 
-    /// Draws this score from `step` on (nil: from now), on top of whatever was already on its way.
-    mutating func show(_ shown: Score, from step: Int?) {
-        if let step { coming = (shown, step) } else { (score, coming) = (shown, nil) }
-        bars.removeAll(keepingCapacity: true)
+    var isEmpty: Bool { playing.isEmpty && coming == nil }
+
+    mutating func show(_ score: Score, _ arrival: Arrival) {
+        switch arrival {
+        case .now:
+            playing = [(.min, score)]
+            coming = nil
+        case .waiting(let step):
+            coming = (score, step)
+        case .landed(let step):
+            playing.removeAll { $0.from >= step }
+            playing.append((step, score))
+            coming = nil
+        }
+        relay()
     }
 
-    /// The parts with a lane, left to right: the song's, then any on their way. A part keeps its lane while
-    /// another arrives.
-    var lanes: [String] {
-        var ids = score?.tracks.map(\.id) ?? []
-        for track in coming?.score.tracks ?? [] where !ids.contains(track.id) { ids.append(track.id) }
-        return ids
+    /// The score that plays a step: the last to have taken over by then, or the one waiting once its bar is reached.
+    func score(at step: Int) -> Score? {
+        if let coming, let from = coming.step, step >= from { return coming.score }
+        return playing.last { $0.from <= step }?.score
     }
 
-    /// Where a distance along the road is drawn: `steps` ahead of the line (negative: past it).
-    static func z(stepsAhead steps: Double) -> Float { strikeZ - Float(steps) * unitsPerStep }
-
-    /// The score that plays a step: the one on its way from the step it lands on.
-    private func score(at step: Int) -> Score? {
-        if let coming, step >= coming.step { return coming.score }
-        return score
-    }
-
-    /// Moves to `position`: the score on its way takes over once its step is reached. Returns every mark from
-    /// the bar behind the line to `barsAhead` ahead, in time order within each bar.
-    mutating func marks(at position: Double) -> [Mark] {
-        if let coming, position >= Double(coming.step) { (score, self.coming) = (coming.score, nil) }
-        guard score != nil || coming != nil else { return [] }
-        let bar = Int((position / Double(stepsPerBar)).rounded(.down))
-        let wanted = max(0, bar - 1)...(bar + Self.barsAhead)
+    /// Puts the line at `position`: `marks` is then the road around it.
+    mutating func move(to position: Double) {
+        let now = Int((position / Double(stepsPerBar)).rounded(.down))
+        guard now != bar else { return }
+        let wanted = max(0, now - Self.barsBehind)...(now + Self.barsAhead)
+        // A score nothing on the road plays any more is forgotten, and its parts give up their lanes.
+        let first = wanted.lowerBound * stepsPerBar
+        if let current = playing.lastIndex(where: { $0.from <= first }), current > 0 {
+            playing.removeFirst(current)
+            relay()
+        }
+        bar = now
         bars = bars.filter { wanted.contains($0.key) }
-        let lanes = lanes
-        var marks: [Mark] = []
+        marks.removeAll(keepingCapacity: true)
         for bar in wanted {
-            if bars[bar] == nil { bars[bar] = Self.marks(inBar: bar, lanes: lanes, score: score(at:)) }
+            if bars[bar] == nil { bars[bar] = notes(inBar: bar) }
             marks += bars[bar] ?? []
         }
-        return marks
     }
 
     /// The marks that sound after `from` and by `to`, in steps: what crossed the line in a frame.
@@ -81,33 +96,42 @@ struct Highway {
         marks.filter { $0.start > from && $0.start <= to }
     }
 
-    private static func marks(inBar bar: Int, lanes: [String], score: (Int) -> Score?) -> [Mark] {
-        let laneWidth = Layout.laneWidth / Float(max(lanes.count, 1))
+    /// What is on the road changed: lay it out again.
+    private mutating func relay() {
+        var ids: [String] = []
+        let scores = playing.map(\.score) + (coming?.step == nil ? [] : [coming!.score])
+        for track in scores.flatMap(\.tracks) where !ids.contains(track.id) { ids.append(track.id) }
+        lanes = ids
+        bars.removeAll(keepingCapacity: true)
+        bar = nil
+    }
+
+    private func notes(inBar bar: Int) -> [Mark] {
         var marks: [Mark] = []
         for step in (bar * stepsPerBar)..<((bar + 1) * stepsPerBar) {
-            for note in score(step)?.notes(in: step..<(step + 1)) ?? [] {
-                guard let lane = lanes.firstIndex(of: note.trackID) else { continue }
-                let center = -Layout.laneWidth / 2 + laneWidth * (Float(lane) + 0.5)
+            for note in score(at: step)?.notes(in: step..<(step + 1)) ?? [] {
                 let start = Double(step) + note.event.offset
                 let velocity = Float(note.event.velocity)
+                func mark(_ hit: DrumHit?, length: Double, across: Float, span: Float) -> Mark {
+                    Mark(trackID: note.trackID, role: note.role, hit: hit, start: start, length: length, velocity: velocity,
+                         across: across, span: span)
+                }
                 switch note.event {
+                case .hit(let hit) where hit.hit == .kick:
+                    // The kick is a bar the width of the lane: the beat is the widest thing on the road.
+                    marks.append(mark(.kick, length: Self.hitLength, across: 0, span: 0.9))
                 case .hit(let hit):
-                    // Each drum has its own place across the lane: the kick on the left, the hats on the right.
-                    // except the kick, which is a bar the width of the lane: the beat is the widest thing on the road.
+                    // Every other drum has its own place across the lane.
                     let slots = DrumHit.allCases
                     let slot = (Float(slots.firstIndex(of: hit.hit) ?? 0) + 0.5) / Float(slots.count) - 0.5
-                    let wide = hit.hit == .kick
-                    marks.append(Mark(role: note.role, hit: hit.hit, start: start, length: hitLength, velocity: velocity,
-                                      x: center + (wide ? 0 : slot * laneWidth * 0.8),
-                                      width: laneWidth * (wide ? 0.9 : 0.8 / Float(slots.count) * 0.9)))
+                    marks.append(mark(hit.hit, length: Self.hitLength, across: slot * 0.8, span: 0.72 / Float(slots.count)))
                 case .note(let played):
-                    // A chord's notes are thinner, so they read as several and not one slab.
-                    let width = max(0.07, laneWidth * (played.midis.count > 1 ? 0.09 : 0.14))
-                    for midi in played.midis.sorted().prefix(chordNotes) {
-                        // Pitch across the lane, low on the left: two octaves wide, so a line's shape reads.
-                        let across = Float(midi.positiveModulo(24)) / 23 - 0.5
-                        marks.append(Mark(role: note.role, hit: nil, start: start, length: max(played.len, hitLength), velocity: velocity,
-                                          x: center + across * laneWidth * 0.75, width: width))
+                    // Pitch across the lane, low on the left: two octaves wide, so a line's shape reads. A chord's
+                    // notes are thinner, so they read as several and not one slab.
+                    let span: Float = played.midis.count > 1 ? 0.09 : 0.14
+                    for midi in played.midis.sorted().prefix(Self.chordNotes) {
+                        let across = (Float(midi.positiveModulo(24)) / 23 - 0.5) * 0.75
+                        marks.append(mark(nil, length: max(played.len, Self.hitLength), across: across, span: span))
                     }
                 }
             }
@@ -124,35 +148,11 @@ extension Highway {
     static let seenBehind = 3.0
     /// How long a note's flare at the line takes to die down, in steps.
     static let flareSteps = 1.5
+    /// The most boxes one mark makes: the note, and its flare at the line.
+    static let solidsPerMark = 2
 
-    /// The beat lines, the bar lines and the line notes land on, for a road at `position`.
-    static func lines(at position: Double, lanes: Int, kick: Float, into solids: inout [SolidInstance]) {
-        func strip(z: Float, depth: Float, brightness: Float, lift: Float = 0) {
-            solids.append(SolidInstance(
-                model: .translation([0, roadY + lift, z]) * .scale([Layout.laneWidth, 0.01, depth]),
-                color: SIMD4(repeating: brightness)
-            ))
-        }
-        let first = Int((position - seenBehind).rounded(.up))
-        for step in max(0, first)...(Int(position) + barsAhead * stepsPerBar) where step % 4 == 0 {
-            let far = fade(stepsAhead: Double(step) - position)
-            if step % stepsPerBar == 0 {
-                strip(z: z(stepsAhead: Double(step) - position), depth: 0.16, brightness: 0.5 * far)
-            } else {
-                strip(z: z(stepsAhead: Double(step) - position), depth: 0.05, brightness: 0.16 * far)
-            }
-        }
-        strip(z: strikeZ, depth: 0.14, brightness: 0.85 + kick * 0.15, lift: 0.02)
-        // The lanes' edges, the length of the road.
-        let length = Float(barsAhead * stepsPerBar) * unitsPerStep
-        for edge in 0...max(lanes, 1) {
-            let x = -Layout.laneWidth / 2 + Layout.laneWidth * Float(edge) / Float(max(lanes, 1))
-            solids.append(SolidInstance(
-                model: .translation([x, roadY, strikeZ - length / 2 + 3]) * .scale([0.025, 0.01, length + 6]),
-                color: SIMD4(repeating: 0.1)
-            ))
-        }
-    }
+    /// Where a distance along the road is drawn: `steps` ahead of the line (negative: past it).
+    static func z(stepsAhead steps: Double) -> Float { strikeZ - Float(steps) * unitsPerStep }
 
     /// Full near the line, fading out over the last two bars of the road and over what has passed the line.
     static func fade(stepsAhead: Double) -> Float {
@@ -161,25 +161,57 @@ extension Highway {
         return Float(min(1, max(0, (end - stepsAhead) / Double(2 * stepsPerBar))))
     }
 
+    /// The beat lines, the bar lines, the lanes' edges and the line notes land on, for a road at `position`.
+    func lines(at position: Double, kick: Float, into solids: inout [SolidInstance]) {
+        func strip(z: Float, depth: Float, brightness: Float, lift: Float = 0) {
+            solids.append(SolidInstance(
+                model: .translation([0, Self.roadY + lift, z]) * .scale([Layout.laneWidth, 0.01, depth]),
+                color: SIMD4(repeating: brightness)
+            ))
+        }
+        let first = max(0, Int((position - Self.seenBehind).rounded(.up)))
+        for step in first...(max(first, Int(position)) + Self.barsAhead * stepsPerBar) where step % 4 == 0 {
+            let ahead = Double(step) - position
+            let onBar = step % stepsPerBar == 0
+            strip(z: Self.z(stepsAhead: ahead), depth: onBar ? 0.16 : 0.05, brightness: (onBar ? 0.5 : 0.16) * Self.fade(stepsAhead: ahead))
+        }
+        strip(z: Self.strikeZ, depth: 0.14, brightness: 0.85 + kick * 0.15, lift: 0.02)
+        let length = Float(Self.barsAhead * stepsPerBar) * Self.unitsPerStep
+        for edge in 0...max(lanes.count, 1) {
+            let x = -Layout.laneWidth / 2 + Layout.laneWidth * Float(edge) / Float(max(lanes.count, 1))
+            solids.append(SolidInstance(
+                model: .translation([x, Self.roadY, Self.strikeZ - length / 2 + 3]) * .scale([0.025, 0.01, length + 6]),
+                color: SIMD4(repeating: 0.1)
+            ))
+        }
+    }
+
+    /// Where a mark sits across the road, by its part's lane as the lanes are now; nil when its part has none.
+    func place(_ mark: Mark) -> (x: Float, width: Float)? {
+        guard let lane = lanes.firstIndex(of: mark.trackID) else { return nil }
+        let width = Layout.laneWidth / Float(lanes.count)
+        let left = -Layout.laneWidth / 2 + width * Float(lane)
+        return (left + width * (0.5 + mark.across), max(0.07, width * mark.span))
+    }
+
     /// A mark as a bar on the road: as long as it lasts, reaching the line as it sounds. The line takes it in: what
     /// has sounded is gone, and where it meets the line it flares, brightest as it starts.
-    static func solids(for mark: Mark, at position: Double, into solids: inout [SolidInstance]) {
+    func solids(for mark: Mark, at position: Double, into solids: inout [SolidInstance]) {
         let ahead = mark.start - position
         let left = min(mark.length, ahead + mark.length) // what hasn't sounded yet
-        guard left > 0, ahead < Double(barsAhead * stepsPerBar) else { return }
+        guard left > 0, ahead < Double(Self.barsAhead * stepsPerBar), let (x, width) = place(mark) else { return }
         // Premultiplied, so a note fading in at the far end comes out of the clear, not the dark.
-        let seen = fade(stepsAhead: max(0, ahead))
+        let seen = Self.fade(stepsAhead: max(0, ahead))
         let color = linearRGB(hex: NoteMapping.hex(for: mark.role)) * (0.5 + mark.velocity * 0.4)
-        let length = Float(left) * unitsPerStep * 0.92
+        let length = Float(left) * Self.unitsPerStep * 0.92
         solids.append(SolidInstance(
-            model: .translation([mark.x, roadY + 0.05, z(stepsAhead: max(0, ahead)) - length / 2])
-                * .scale([mark.width, 0.07, length]),
+            model: .translation([x, Self.roadY + 0.05, Self.z(stepsAhead: max(0, ahead)) - length / 2]) * .scale([width, 0.07, length]),
             color: SIMD4(color * seen, seen)
         ))
         guard ahead <= 0 else { return }
-        let flare = 0.6 + 1.6 * Float(exp(ahead / flareSteps)) * mark.velocity
+        let flare = 0.6 + 1.6 * Float(exp(ahead / Self.flareSteps)) * mark.velocity
         solids.append(SolidInstance(
-            model: .translation([mark.x, roadY + 0.09, strikeZ]) * .scale([mark.width * 1.25, 0.12, 0.3]),
+            model: .translation([x, Self.roadY + 0.09, Self.strikeZ]) * .scale([width * 1.25, 0.12, 0.3]),
             color: SIMD4(color * flare, 1)
         ))
     }

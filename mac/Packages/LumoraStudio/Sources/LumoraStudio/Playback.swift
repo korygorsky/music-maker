@@ -1,5 +1,5 @@
 // What plays the song and what draws it: the audio engine and the tunnel's input, which is handed the same score
-// and reads the engine's clock (engine.update and meter() in main.ts).
+// and reads the engine's clock.
 import LumoraAudio
 import LumoraCore
 import LumoraVisuals
@@ -12,15 +12,23 @@ public final class Playback {
     public var isRunning: Bool { engine.isRunning }
     /// What was last handed to the engine.
     private var sound: SongSound?
+    /// The scores the road may still be told about, by the engine's number for the show that brought each.
+    private var scores: [Int: Score] = [:]
     private var isHeld = false
 
     init(engine: AudioEngine) {
         self.engine = engine
         tunnel.followEnergy { Float(engine.energy) }
-        // The road changes where the sound does: on the step the engine says the change landed.
-        engine.onLand = { [weak self] step in
-            guard let self, let sound else { return }
-            tunnel.show(sound.score, from: step)
+        tunnel.followPosition { [engine] in engine.heardPosition(atHost: $0) }
+        // The road draws what the engine plays: every change in which score plays from where goes to it.
+        engine.onArrival = { [weak self] show, arrival in
+            guard let self, let score = scores[show] else { return }
+            tunnel.show(score, arrival)
+            if case .waiting = arrival { return }
+            // It plays now, so the ones before it are done with. One shown since may still be waiting, and the
+            // road has just been told nothing is.
+            scores = scores.filter { $0.key >= show }
+            if let newest = scores.keys.max(), newest > show, let waiting = scores[newest] { tunnel.show(waiting, engine.arrival) }
         }
     }
 
@@ -36,17 +44,18 @@ public final class Playback {
             && abs(engine.settledBpm - song.bpm) <= 0.01
         // With something already waiting, this goes on top of it and takes the same bar line.
         let waits = isGoing && !fromNothing && (engine.comingStep != nil || !sameSong)
-        engine.show(next.tracks, source: next.source, bpm: song.bpm, makeup: Mix.makeup(for: song, takes: takes, recorded: engine.library != nil), landing: waits ? .onBar : .now)
+        let show = engine.show(next.tracks, source: next.source, bpm: song.bpm,
+                               makeup: Mix.makeup(for: song, takes: takes, recorded: engine.library != nil), landing: waits ? .onBar : .now)
+        scores[show] = next.score
+        // A level or an effect alone leaves the road as it is; a mute takes notes off it.
+        let sameRoad = sameSong && sound?.score.song.tracks.map(\.muted) == song.tracks.map(\.muted)
+        if !sameRoad { tunnel.show(next.score, engine.arrival) }
         // Not under someone singing: the take is counting bars from where the song was.
         if isGoing, fromNothing, !next.tracks.isEmpty, !isHeld { engine.seek(toStep: 0) }
         sound = next
         if song.playing != engine.isPlaying {
             if song.playing { engine.play() } else { engine.stop() }
         }
-        // The road draws the same score, from the step it comes in on. While a take holds a change back nobody
-        // knows that step yet; `onLand` gives it when it's known, and puts right any guess a jump overtook.
-        tunnel.show(next.score, from: engine.comingStep.map { isHeld ? .max : $0 })
-        tunnel.followPosition(engine.heardPosition)
     }
 
     /// Nothing lands while a take is being sung: the singer is counting bars of the song as it was.

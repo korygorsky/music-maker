@@ -1,7 +1,8 @@
 import LumoraCore
 import Synchronization
 
-/// The tunnel's input: post notes, tempo and loudness; the view picks them up once per frame.
+/// The tunnel's input: the score to draw the road from and where the song is, the tempo and the loudness (and, for
+/// a source with no score, notes as they sound); the view picks them up once per frame.
 ///
 /// Post from any thread, but not from inside an audio render callback: posting takes a short lock that the drawing
 /// thread also takes once a frame. The engine's scheduler thread (the one that looks ahead and schedules notes) is
@@ -12,7 +13,7 @@ public final class TunnelInput: Sendable {
         var bpm: Double = 120
         var energy: @Sendable () -> Float = { 0 }
         var position: @Sendable (Double) -> Double? = { _ in nil }
-        var shown: [(score: Score, step: Int?)] = []
+        var shown: [(score: Score, arrival: Arrival)] = []
     }
 
     /// What one frame takes in.
@@ -22,8 +23,8 @@ public final class TunnelInput: Sendable {
         var energy: Float
         /// The song's position at this frame, in steps; nil while it's stopped.
         var position: Double? = nil
-        /// Scores to draw from, oldest first, each with the step it takes over at (nil: at once).
-        var shown: [(score: Score, step: Int?)] = []
+        /// Scores to draw the road from, in the order they were shown, each with how it takes over.
+        var shown: [(score: Score, arrival: Arrival)] = []
     }
 
     private let state = Mutex(State())
@@ -57,9 +58,11 @@ public final class TunnelInput: Sendable {
     }
 
     /// Draws the road from this score: the same one the engine plays, so what is seen is what is heard.
-    /// - Parameter step: the step it takes over at, for a change waiting for a bar line; nil takes over at once.
-    public func show(_ score: Score, from step: Int? = nil) {
-        state.withLock { $0.shown.append((score, step)) }
+    /// - Parameter arrival: how it takes over from the one before, as the engine says it: at once, waiting for a
+    ///   bar line, or landed on one. Pass every one the engine reports and the road follows it through jumps,
+    ///   takes and one change overtaking another.
+    public func show(_ score: Score, _ arrival: Arrival = .now) {
+        state.withLock { $0.shown.append((score, arrival)) }
     }
 
     /// Asks `source` where the song is, in steps and parts of a step, at the moment a frame is seen (host-clock
