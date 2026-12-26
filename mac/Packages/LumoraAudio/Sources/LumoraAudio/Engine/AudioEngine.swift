@@ -45,6 +45,9 @@ public final class AudioEngine {
     private let outputGain: Double
     private var tracks: [String: TrackHandle] = [:]
     private var order: [String] = []
+    /// The parts a change waiting for its bar line will bring, and the number that change goes by in the clock.
+    private var onItsWay: (id: Int, settings: [TrackSettings])?
+    private var landings = 0
     private var listeners: [UUID: @MainActor (PlayedNote, Double) -> Void] = [:]
     /// Offline: what to do once the render passes these times.
     private var waiting: [(time: Double, work: @MainActor () -> Void)] = []
@@ -206,6 +209,86 @@ public final class AudioEngine {
         }
     }
 
+    /// The tempo once any change on its way has landed.
+    public var settledBpm: Double { scheduler.settledBpm }
+
+    /// When a change to the song is heard.
+    public enum Landing: Sendable {
+        /// From the next step: for levels, effects and mutes, and whenever there is no bar to wait for.
+        case now
+        /// Whole, on the next bar line at least 150 ms away, the tempo easing over that bar. A change already
+        /// waiting keeps its bar line and this one goes on top. While stopped it is the same as `now`.
+        case onBar
+    }
+
+    /// Plays these parts, these notes and this tempo from here on. On the bar, the parts that stay take their
+    /// new levels, effects and mutes at once; everything else waits: a part on its way out plays to the bar
+    /// line, and a new part or a new instrument starts there.
+    public func show(_ settings: [TrackSettings], source: @escaping StepSource, bpm: Double, landing: Landing) {
+        let newTempo = abs(scheduler.settledBpm - bpm) > 0.01 ? bpm : nil
+        guard landing == .onBar, scheduler.isPlaying else {
+            onItsWay = nil
+            scheduler.setSource(source)
+            if let newTempo { self.bpm = newTempo }
+            return setTracks(settings)
+        }
+        let wanted = Dictionary(settings.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        // A part made for an earlier waiting change that this one doesn't want was never heard: it can go now.
+        for (id, handle) in tracks where !order.contains(id) && wanted[id] == nil {
+            tracks[id] = nil
+            remove(handle)
+        }
+        for id in order {
+            guard let handle = tracks[id], let new = wanted[id] else { continue }
+            var heardNow = handle.settings
+            heardNow.volume = new.volume
+            heardNow.muted = new.muted
+            heardNow.fx = new.fx
+            update(handle, heardNow)
+        }
+        for new in settings where tracks[new.id] == nil {
+            do { tracks[new.id] = try add(new) } catch {
+                Logger.audio.error("couldn't add track \(new.id): \(String(describing: error))")
+            }
+        }
+        scheduler.setTracks(slots(order.compactMap { tracks[$0]?.settings }))
+        landings += 1
+        onItsWay = (landings, settings)
+        scheduler.land(id: landings, source: source, slots: slots(settings), bpm: newTempo, now: clockTime.value.load(ordering: .acquiring))
+    }
+
+    private func slots(_ settings: [TrackSettings]) -> [Scheduler.Slot] {
+        settings.compactMap { s in tracks[s.id].map { Scheduler.Slot(settings: s, queue: $0.renderer.queue) } }
+    }
+
+    /// A waiting change has landed in the clock: the parts are now the ones it brought. What can be heard
+    /// changing (a new instrument on a part that stays, a part going, the echo's time) follows when that bar
+    /// line reaches the ear.
+    private func didLand(_ landed: Scheduler.Landed) {
+        guard let (id, settings) = onItsWay, id == landed.id else { return }
+        onItsWay = nil
+        order = settings.map(\.id)
+        let time = Double(landed.time) / sampleRate
+        wait(until: heardAt(time) ?? time + masterLatency) { [weak self] in
+            // Unless something newer has taken over since.
+            guard let self, order == settings.map(\.id) else { return }
+            delay.delayTime = 60 / scheduler.steadyBpm * 0.75
+            let staying = Set(order).union(onItsWay?.settings.map(\.id) ?? [])
+            for (id, handle) in tracks where !staying.contains(id) {
+                tracks[id] = nil
+                remove(handle)
+            }
+            for new in settings { tracks[new.id].map { update($0, new) } }
+            for handle in tracks.values { handle.prune() }
+        }
+    }
+
+    /// The step a waiting change lands on at the earliest; nil when nothing is waiting.
+    public var comingStep: Int? { scheduler.comingStep }
+
+    /// Holds waiting changes back while a take is sung; they land on the first bar line after.
+    public func holdLanding(_ on: Bool) { scheduler.hold(on) }
+
     public var isPlaying: Bool { scheduler.isPlaying }
 
     /// The step most recently scheduled (steps since play).
@@ -215,7 +298,10 @@ public final class AudioEngine {
     public var position: Double? { scheduler.position(now: clockTime.value.load(ordering: .acquiring)) }
 
     /// Carries on from `step`, a twentieth of a second from now. Does nothing while stopped.
-    public func seek(toStep step: Int) { scheduler.seek(to: step, now: clockTime.value.load(ordering: .acquiring)) }
+    public func seek(toStep step: Int) {
+        scheduler.seek(to: step, now: clockTime.value.load(ordering: .acquiring))
+        scheduler.takeLanded().map(didLand)
+    }
 
     /// The audio clock now, in seconds: the end of the last buffer rendered, so it moves a buffer at a time and
     /// runs a little ahead of what's coming out. To place a moment exactly, use `clockTime(atHost:)`.
@@ -247,6 +333,7 @@ public final class AudioEngine {
 
     public func stop() {
         scheduler.stop()
+        scheduler.takeLanded().map(didLand)
         endActivity()
     }
 
@@ -259,7 +346,8 @@ public final class AudioEngine {
         return (Double(t) / sampleRate, bar)
     }
 
-    public func barSeconds() -> Double { 60 / bpm * 4 }
+    /// How long a bar lasts: at the tempo an ease under way is heading for, since that is every bar after this one.
+    public func barSeconds() -> Double { 60 / scheduler.steadyBpm * 4 }
 
     /// Turns the music down about 10 dB while someone sings, over 0.15 s from `time` (audio-clock seconds;
     /// nil: now), so the pitch tracker hears the voice. The played-note feed is unaffected.
@@ -291,7 +379,8 @@ public final class AudioEngine {
         return NoteSubscription { [weak self] in Task { @MainActor in _ = self?.listeners.removeValue(forKey: id) } }
     }
 
-    private func deliver(_ notes: [PlayedNote]) {
+    private func deliver(_ notes: [PlayedNote], _ landed: Scheduler.Landed? = nil) {
+        if let landed { didLand(landed) }
         guard !notes.isEmpty else { return }
         let toHeard = heardAt(0) ?? masterLatency // asks the device, so once for them all
         for note in notes { listeners.values.forEach { $0(note, note.time + toHeard) } }
@@ -315,6 +404,7 @@ public final class AudioEngine {
 
     /// Brings the tracks in line with the song: adds, removes and updates them.
     public func setTracks(_ settings: [TrackSettings]) {
+        onItsWay = nil
         let ids = Set(settings.map(\.id))
         for (id, handle) in tracks where !ids.contains(id) {
             tracks[id] = nil
@@ -418,7 +508,7 @@ public final class AudioEngine {
 
     private func startPump() {
         guard pumpTimer == nil else { return }
-        pumpTimer = Self.makePump(scheduler: scheduler, clockTime: clockTime) { [weak self] played in self?.deliver(played) }
+        pumpTimer = Self.makePump(scheduler: scheduler, clockTime: clockTime) { [weak self] played, landed in self?.deliver(played, landed) }
     }
 
     /// Keeps the scheduler's timer from being throttled (App Nap) while the music plays.
@@ -453,12 +543,13 @@ public final class AudioEngine {
 
     /// Pumps the scheduler every 10 ms on its own high-priority queue; played notes go to the main actor.
     private nonisolated static func makePump(scheduler: Scheduler, clockTime: ClockTime,
-                                             deliver: @escaping @MainActor ([PlayedNote]) -> Void) -> DispatchSourceTimer {
+                                             deliver: @escaping @MainActor ([PlayedNote], Scheduler.Landed?) -> Void) -> DispatchSourceTimer {
         let timer = DispatchSource.makeTimerSource(flags: .strict, queue: DispatchQueue(label: "lumora.scheduler", qos: .userInteractive))
         timer.schedule(deadline: .now(), repeating: .milliseconds(10), leeway: .milliseconds(2))
         timer.setEventHandler {
             let played = scheduler.pump(now: clockTime.value.load(ordering: .acquiring))
-            if !played.isEmpty { Task { @MainActor in deliver(played) } }
+            let landed = scheduler.takeLanded()
+            if !played.isEmpty || landed != nil { Task { @MainActor in deliver(played, landed) } }
         }
         timer.resume()
         return timer
@@ -475,7 +566,7 @@ public final class AudioEngine {
         let out = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: total)!
         let chunk = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: 512)!
         while out.frameLength < total {
-            deliver(scheduler.pump(now: engine.manualRenderingSampleTime))
+            deliver(scheduler.pump(now: engine.manualRenderingSampleTime), scheduler.takeLanded())
             let frames = min(512, total - out.frameLength)
             let status = try engine.renderOffline(frames, to: chunk)
             guard status == .success else { throw AudioEngineError.render(status.rawValue) }

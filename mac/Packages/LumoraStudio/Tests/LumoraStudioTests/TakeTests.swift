@@ -44,6 +44,22 @@ struct TakeTests {
         }
     }
 
+    @Test("nothing lands while a take is sung; once its notes are kept, the take comes in on the next bar line")
+    func heldWhileSinging() async throws {
+        let rig = try await countingIn()
+        // An edit made while the take is counted in waits.
+        _ = rig.studio.session.apply(said: "", intent: Intent(reply: "", ops: [Op(.setProgression, progression: [ChordSlot(chord: "Am", bars: 2)])]))
+        #expect(rig.engine.comingStep != nil)
+        await singAnA(rig)
+        try rig.play(1)
+        #expect(rig.engine.comingStep != nil)
+        try await playToTheEnd(rig)
+        #expect(rig.studio.session.takes.count == 1)
+        // The words may still be on their way, but the notes are kept: within two bars everything has landed.
+        try rig.play(rig.engine.barSeconds() * 2)
+        #expect(rig.engine.comingStep == nil)
+    }
+
     @Test("a sung line becomes a take on its track, with its words")
     func sing() async throws {
         let rig = try await countingIn()

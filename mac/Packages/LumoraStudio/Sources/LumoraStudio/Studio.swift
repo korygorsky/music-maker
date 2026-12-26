@@ -151,6 +151,7 @@ public final class Studio {
         session.subscribe { [weak self] _ in self?.sync() }
         takes.routeSpeech = { [weak self] in self?.speech.setRoute($0) }
         takes.onEnd = { [weak self] in self?.showListenState() }
+        takes.onSinging = { [weak self] in self?.playback.hold($0) }
         tapButton.onTempo = { [session] in session.setTempo($0) }
         tapButton.onRunEnd = { [weak self] run in
             guard let self else { return }

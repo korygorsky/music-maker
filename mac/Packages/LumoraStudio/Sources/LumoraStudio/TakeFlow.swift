@@ -19,6 +19,9 @@ final class TakeFlow {
     var routeSpeech: (Route) -> Void = { _ in }
     /// The take is over, however it ended.
     var onEnd: () -> Void = {}
+    /// Someone is singing against the song as it stands (true), or no longer is (false): from a take being
+    /// asked for until its notes are about to be kept, or until it ends without any.
+    var onSinging: (Bool) -> Void = { _ in }
 
     /// One take, from being asked for to its last words.
     private final class Take {
@@ -65,6 +68,7 @@ final class TakeFlow {
         count += 1
         let take = Take(number: count)
         current = take
+        onSinging(true)
         routeSpeech(.lyrics(take: count))
         hiding?.cancel() // the last take's
         hud.show()
@@ -106,6 +110,7 @@ final class TakeFlow {
     private func end(hudAfter delay: Duration) {
         if let current, current.kept != nil { previous = current }
         current = nil
+        onSinging(false)
         hiding = scheduler.schedule(after: delay) { [hud] in hud.hide() }
         routeSpeech(.command)
         onEnd()
@@ -113,6 +118,8 @@ final class TakeFlow {
 
     /// Keeps the melody as a take on its track. The rest of its words arrive in the next moments.
     private func keep(_ melody: RecordedMelody, _ take: Take, trackId: String) {
+        // The singing is over: the take, and anything that waited for it, can come in on the next bar line.
+        onSinging(false)
         let handle = session.addTake(melody, trackId: trackId)
         take.kept = handle
         logNotes(handle.take, trackId: trackId)

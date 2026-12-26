@@ -1,8 +1,11 @@
 // The step clock. It runs on the audio clock, not on timers: each pump looks ahead about 100 ms of
 // sample time and gives every event in that window an exact sample time, so the timing doesn't depend on
 // the main thread, the timer's wake-ups or whether the app is in front (in the web view, timers dropped
-// to 7/s when minimized). Tempo changes take effect from the next unscheduled step; step times add up as
-// doubles, so nothing drifts.
+// to 7/s when minimized). Step times add up as doubles, so nothing drifts.
+//
+// A change to the notes, the parts or the tempo doesn't cut in mid-bar: it waits as the one `Coming` change
+// and lands whole on a bar line, the tempo easing over that bar. `setSource`, `setTracks` and `bpm` still
+// change things at once, for when nothing is playing or the notes are the same.
 import LumoraCore
 import Foundation
 import Synchronization
@@ -13,8 +16,46 @@ final class Scheduler: Sendable {
         var queue: EventQueue<TrackCommand>
     }
 
+    /// A change that landed: which one, and the bar line it landed on.
+    struct Landed: Equatable {
+        var id: Int
+        var step: Int
+        /// Sample time of that bar line.
+        var time: Int64
+    }
+
+    /// A change on its way: what replaces the notes, the parts and the tempo, and the bar line it lands on.
+    private struct Coming {
+        /// The caller's name for it, handed back when it lands.
+        var id: Int
+        var source: StepSource?
+        var slots: [Slot]?
+        var bpm: Double?
+        /// The first step it may land on. It lands on the first bar line from here on that isn't held.
+        var step: Int
+
+        var isEmpty: Bool { source == nil && slots == nil && bpm == nil }
+    }
+
+    /// The tempo on its way from one value to another, a step at a time.
+    private struct Ramp {
+        var from: Double
+        var to: Double
+        var start: Int
+        var steps: Int
+
+        func bpm(at step: Int) -> Double { from + (to - from) * min(1, Double(step - start + 1) / Double(steps)) }
+        func isOver(at step: Int) -> Bool { step - start + 1 >= steps }
+    }
+
     private struct State {
         var bpm = 120.0
+        var ramp: Ramp?
+        var coming: Coming?
+        /// While held (someone is singing a take), nothing lands.
+        var held = false
+        /// The last change to land, until someone takes it.
+        var landed: Landed?
         var playing = false
         var nextStep = 0
         var nextStepTime = 0.0 // sample time of `nextStep`
@@ -24,8 +65,23 @@ final class Scheduler: Sendable {
         var tracks: [String: Slot] = [:]
         var order: [String] = []
         var source: StepSource = { _, _ in [] }
-        /// Bumped by play and stop, so a pump that ran across one doesn't write back stale positions.
-        var epoch = 0
+
+        /// The tempo of `step`, given the tempo of the step before it.
+        func tempo(at step: Int) -> Double { ramp?.bpm(at: step) ?? bpm }
+
+        mutating func setSlots(_ slots: [Slot]) {
+            tracks = Dictionary(slots.map { ($0.settings.id, $0) }, uniquingKeysWith: { first, _ in first })
+            order = slots.map(\.settings.id)
+        }
+    }
+
+    /// One step, ready to be placed: taken under the lock, sounded outside it.
+    private struct Due {
+        var step: Int
+        var time: Double
+        var frames: Double
+        var source: StepSource
+        var slots: [Slot]
     }
 
     let sampleRate: Double
@@ -40,31 +96,87 @@ final class Scheduler: Sendable {
         self.lookahead = lookahead
     }
 
+    /// The tempo now. Setting it changes it at once, and drops any tempo on its way.
     var bpm: Double {
         get { state.withLock { $0.bpm } }
-        set { state.withLock { $0.bpm = max(20, min(400, newValue)) } }
+        set {
+            state.withLock { s in
+                s.bpm = Self.inRange(newValue)
+                s.ramp = nil
+                s.coming?.bpm = nil
+                if s.coming?.isEmpty == true { s.coming = nil }
+            }
+        }
     }
+
+    /// The tempo once the ease it's in, if any, is over: what a bar lasts from the next bar line on.
+    var steadyBpm: Double { state.withLock { $0.ramp?.to ?? $0.bpm } }
+
+    /// The tempo once everything on its way has landed.
+    var settledBpm: Double { state.withLock { $0.coming?.bpm ?? $0.ramp?.to ?? $0.bpm } }
+
+    /// The step a waiting change lands on at the earliest; nil when nothing is waiting.
+    var comingStep: Int? { state.withLock { $0.coming?.step } }
 
     var isPlaying: Bool { state.withLock { $0.playing } }
 
     /// The last step scheduled.
     var currentStep: Int { state.withLock { max(0, $0.nextStep - 1) } }
 
-    func setSource(_ source: @escaping StepSource) { state.withLock { $0.source = source } }
+    private static func inRange(_ bpm: Double) -> Double { max(20, min(400, bpm)) }
 
-    func setTracks(_ slots: [Slot]) {
+    /// Changes the notes, the parts, the tempo or any of them together on the next bar line at least `minLead`
+    /// seconds away; the tempo eases over that bar. A change already waiting keeps its bar line and takes these
+    /// on top. While stopped there is no bar to wait for, so it happens at once. Returns the step it lands on,
+    /// nil for at once.
+    @discardableResult
+    func land(id: Int = 0, source: StepSource? = nil, slots: [Slot]? = nil, bpm: Double? = nil, now: Int64, minLead: Double = 0.15) -> Int? {
         state.withLock { s in
-            s.tracks = Dictionary(uniqueKeysWithValues: slots.map { ($0.settings.id, $0) })
-            s.order = slots.map(\.settings.id)
+            guard s.playing else {
+                if let source { s.source = source }
+                if let slots { s.setSlots(slots) }
+                if let bpm { s.bpm = Self.inRange(bpm) }
+                return nil
+            }
+            var coming = s.coming ?? Coming(id: id, step: nextBar(s, now: now, minLead: minLead).bar * stepsPerBar)
+            coming.id = id
+            if let source { coming.source = source }
+            if let slots { coming.slots = slots }
+            if let bpm { coming.bpm = Self.inRange(bpm) }
+            s.coming = coming
+            return coming.step
         }
     }
+
+    /// Holds changes back while a take is being sung, and lets them land on the next bar line after it.
+    func hold(_ on: Bool) { state.withLock { $0.held = on } }
+
+    /// The last change to land since this was last asked.
+    func takeLanded() -> Landed? {
+        state.withLock { s in
+            defer { s.landed = nil }
+            return s.landed
+        }
+    }
+
+    /// Changes the notes from the next step. Notes and parts on their way are dropped for these.
+    func setSource(_ source: @escaping StepSource) {
+        state.withLock { s in
+            s.source = source
+            s.coming?.source = nil
+            s.coming?.slots = nil
+            if s.coming?.isEmpty == true { s.coming = nil }
+        }
+    }
+
+    /// Changes the parts from the next step. Parts on their way still land.
+    func setTracks(_ slots: [Slot]) { state.withLock { $0.setSlots(slots) } }
 
     /// Starts the transport from step 0 (bar 0) `startLead` after `now`.
     func play(now: Int64) {
         state.withLock { s in
             guard !s.playing else { return }
             s.playing = true
-            s.epoch += 1
             s.nextStep = 0
             s.startedAt = 0
             s.nextStepTime = Double(now) + startLead * sampleRate
@@ -75,7 +187,7 @@ final class Scheduler: Sendable {
     func stop() {
         state.withLock { s in
             s.playing = false
-            s.epoch += 1
+            Self.landNow(&s, at: s.lastNow)
         }
     }
 
@@ -84,7 +196,8 @@ final class Scheduler: Sendable {
     func seek(to step: Int, now: Int64) {
         state.withLock { s in
             guard s.playing else { return }
-            s.epoch += 1
+            // A jump is a break in the music already: what was waiting for a bar line comes in with it.
+            Self.landNow(&s, at: now)
             s.nextStep = max(0, step)
             s.startedAt = s.nextStep
             s.nextStepTime = Double(now) + startLead * sampleRate
@@ -102,31 +215,59 @@ final class Scheduler: Sendable {
 
     private func stepFrames(_ bpm: Double) -> Double { 60 / bpm / 4 * sampleRate }
 
-    /// The next bar line at least `minLead` seconds after `now`: its sample time and bar number.
-    func nextBar(now: Int64, minLead: Double) -> (time: Int64, bar: Int) {
-        state.withLock { s in
-            let step = stepFrames(s.bpm)
-            if !s.playing {
-                let t = Double(now) + max(minLead, startLead) * sampleRate
-                return (Int64(t.rounded()), 0)
-            }
-            var toBar = (stepsPerBar - s.nextStep % stepsPerBar) % stepsPerBar
-            var time = s.nextStepTime + Double(toBar) * step
-            while time - Double(now) < minLead * sampleRate {
-                time += Double(stepsPerBar) * step
-                toBar += stepsPerBar
-            }
-            return (Int64(time.rounded()), (s.nextStep + toBar) / stepsPerBar)
+    /// What's waiting takes over without a bar line or an ease, and an ease under way ends: for a stop or a jump.
+    private static func landNow(_ s: inout State, at time: Int64) {
+        s.bpm = s.coming?.bpm ?? s.ramp?.to ?? s.bpm
+        s.ramp = nil
+        guard let coming = s.coming else { return }
+        if let source = coming.source { s.source = source }
+        if let slots = coming.slots { s.setSlots(slots) }
+        s.landed = Landed(id: coming.id, step: s.nextStep, time: time)
+        s.coming = nil
+    }
+
+    /// Before `step` is placed: lands a waiting change if this is its bar line, and moves the tempo along.
+    private static func arrive(at step: Int, time: Double, _ s: inout State) {
+        if let coming = s.coming, !s.held, step >= coming.step, step % stepsPerBar == 0 {
+            if let source = coming.source { s.source = source }
+            if let slots = coming.slots { s.setSlots(slots) }
+            if let bpm = coming.bpm, bpm != s.bpm { s.ramp = Ramp(from: s.bpm, to: bpm, start: step, steps: stepsPerBar) }
+            s.landed = Landed(id: coming.id, step: step, time: Int64(time.rounded()))
+            s.coming = nil
+        }
+        if let ramp = s.ramp {
+            s.bpm = ramp.bpm(at: step)
+            if ramp.isOver(at: step) { s.ramp = nil }
         }
     }
 
+    /// The next bar line at least `minLead` seconds after `now`: its sample time and bar number.
+    func nextBar(now: Int64, minLead: Double) -> (time: Int64, bar: Int) {
+        state.withLock { nextBar($0, now: now, minLead: minLead) }
+    }
+
+    /// Walks the steps to come one at a time, so a tempo that is easing is counted as it will be played.
+    private func nextBar(_ s: State, now: Int64, minLead: Double) -> (time: Int64, bar: Int) {
+        guard s.playing else {
+            let t = Double(now) + max(minLead, startLead) * sampleRate
+            return (Int64(t.rounded()), 0)
+        }
+        var step = s.nextStep, time = s.nextStepTime
+        while step % stepsPerBar != 0 || time - Double(now) < minLead * sampleRate {
+            time += stepFrames(s.tempo(at: step))
+            step += 1
+        }
+        return (Int64(time.rounded()), step / stepsPerBar)
+    }
+
     /// Schedules every step that starts before `now + lookahead` into the tracks' queues, and returns what
-    /// was scheduled for the played-note feed. Called from one thread at a time. The step source is called
-    /// with the lock released, so reading the transport never waits on the song.
+    /// was scheduled for the played-note feed. Called from one thread at a time. Each step is taken under the
+    /// lock, where a waiting change lands; the step source is called with the lock released, so reading the
+    /// transport never waits on the song.
     func pump(now: Int64) -> [PlayedNote] {
         let horizon = Double(now) + lookahead * sampleRate
-        guard var s = state.withLock({ s -> State? in
-            guard s.playing else { return nil }
+        state.withLock { s in
+            guard s.playing else { return }
             // The audio clock went backwards (the device changed and the engine restarted): pick the beat
             // up again from here rather than scheduling into the past.
             if now < s.lastNow { s.nextStepTime = Double(now) + startLead * sampleRate }
@@ -139,21 +280,18 @@ final class Scheduler: Sendable {
                 s.nextStepTime += missed * stepFrames(s.bpm)
             }
             s.lastNow = now
-            return s.nextStepTime < horizon ? s : nil
-        }) else { return [] }
+        }
 
         var played: [PlayedNote] = []
-        let step = stepFrames(s.bpm)
-        while s.nextStepTime < horizon {
-            for id in s.order {
-                guard let slot = s.tracks[id], !slot.settings.muted else { continue }
-                for event in s.source(id, s.nextStep) {
-                    let time = Int64(max(Double(now), s.nextStepTime + event.offset * step).rounded())
+        while let due = next(before: horizon) {
+            for slot in due.slots where !slot.settings.muted {
+                for event in due.source(slot.settings.id, due.step) {
+                    let time = Int64(max(Double(now), due.time + event.offset * due.frames).rounded())
                     let velocity = Float(event.velocity)
                     let duration: Double
                     switch event {
                     case .note(let n):
-                        duration = max(0.03, n.len * step / sampleRate)
+                        duration = max(0.03, n.len * due.frames / sampleRate)
                         for midi in n.midis {
                             slot.queue.push(.note(time: time, midi: Int16(clamp(midi + slot.settings.instrument.soundsUp, 0, 127)),
                                                   velocity: velocity, durationFrames: Int32(duration * sampleRate),
@@ -163,18 +301,24 @@ final class Scheduler: Sendable {
                         duration = 0.1
                         slot.queue.push(.hit(time: time, h.hit, velocity: velocity))
                     }
-                    played.append(PlayedNote(trackID: id, role: slot.settings.role, event: event, absStep: s.nextStep,
+                    played.append(PlayedNote(trackID: slot.settings.id, role: slot.settings.role, event: event, absStep: due.step,
                                              time: Double(time) / sampleRate, duration: duration))
                 }
             }
-            s.nextStep += 1
-            s.nextStepTime += step
-        }
-        state.withLock { current in
-            guard current.epoch == s.epoch else { return }
-            current.nextStep = s.nextStep
-            current.nextStepTime = s.nextStepTime
         }
         return played
+    }
+
+    /// Takes the next step if it starts before `horizon`, landing whatever is due on it first.
+    private func next(before horizon: Double) -> Due? {
+        state.withLock { s in
+            guard s.playing, s.nextStepTime < horizon else { return nil }
+            Self.arrive(at: s.nextStep, time: s.nextStepTime, &s)
+            let due = Due(step: s.nextStep, time: s.nextStepTime, frames: stepFrames(s.bpm), source: s.source,
+                          slots: s.order.compactMap { s.tracks[$0] })
+            s.nextStep += 1
+            s.nextStepTime += due.frames
+            return due
+        }
     }
 }
