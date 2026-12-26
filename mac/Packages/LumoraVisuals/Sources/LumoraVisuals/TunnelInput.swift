@@ -7,6 +7,11 @@ public enum TunnelLook: Sendable {
     case studio
     /// For the projector: nothing written, and more glow.
     case stage
+
+    /// Whether anything is written on the scene, and its lanes can be clicked.
+    var isWritten: Bool { self == .studio }
+    /// How much more it glows.
+    var glow: Float { self == .stage ? 0.25 : 0 }
 }
 
 /// The tunnel's input: the score to draw the road from and where the song is, the tempo and the loudness (and, for

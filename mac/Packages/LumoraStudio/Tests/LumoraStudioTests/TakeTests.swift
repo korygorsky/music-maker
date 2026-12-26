@@ -112,6 +112,16 @@ struct TakeTests {
         #expect(rig.studio.playback.tunnel.take(dueBy: 0).voice == nil)
     }
 
+    @Test("H hides the panels and puts the tunnel in its stage look, and back")
+    func looks() async throws {
+        let rig = try await countingIn()
+        #expect(rig.studio.playback.tunnel.take(dueBy: 0).look == .studio)
+        rig.studio.toggleOverlays()
+        #expect(rig.studio.hidesOverlays && rig.studio.playback.tunnel.take(dueBy: 0).look == .stage)
+        rig.studio.toggleOverlays()
+        #expect(!rig.studio.hidesOverlays && rig.studio.playback.tunnel.take(dueBy: 0).look == .studio)
+    }
+
     @Test("Escape drops the take, and puts everything back")
     func cancel() async throws {
         let rig = try await countingIn()

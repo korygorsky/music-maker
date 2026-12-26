@@ -75,11 +75,8 @@ struct TunnelSimulation {
         }
     }
 
-    /// How much more the stage look glows.
-    static let stageGlow: Float = 0.25
-
     var bloomStrength: Float {
-        0.55 + energy * 0.4 + kick * 0.25 + (look == .stage ? Self.stageGlow : 0)
+        0.55 + energy * 0.4 + kick * 0.25 + look.glow
     }
 
     /// One frame: take in the frame's input (tempo and loudness first, so new blocks move at the new tempo; then

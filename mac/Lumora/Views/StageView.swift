@@ -12,10 +12,10 @@ struct StageView: View {
         GeometryReader { window in
             let stage = Stage(width: window.size.width, height: window.size.height)
             ZStack {
-                // A click on a part's lane mutes it or brings it back, as its chip does.
+                // A click on a part's lane mutes it or brings it back, as its chip does; but a click that takes the
+                // keyboard back from the text box does only that.
                 TunnelView(input: studio.playback.tunnel, onStats: onStats) { part in
-                    keyboard.leaveFocus()
-                    if let part, studio.isStarted { studio.toggleTrack(part) }
+                    if !keyboard.leaveFocus(), let part, studio.isStarted { studio.toggleTrack(part) }
                 }
                 .accessibilityHidden(true)
                 overlays(stage)
@@ -37,8 +37,6 @@ struct StageView: View {
         }
         .ignoresSafeArea()
         .animation(.easeInOut(duration: 0.4), value: studio.hidesOverlays)
-        // H: the stage look, nothing written and more glow.
-        .onChange(of: studio.hidesOverlays, initial: true) { studio.playback.tunnel.setLook($1 ? .stage : .studio) }
         .animation(.easeInOut(duration: 0.4), value: studio.hud.isVisible)
         .animation(.easeInOut(duration: 0.4), value: studio.isStarted)
         .animation(.easeOut(duration: 0.15), value: studio.songs.isOpen)

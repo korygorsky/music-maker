@@ -49,13 +49,8 @@ public final class TunnelMTKView: MTKView {
 
     var onStats: (@MainActor (TunnelStats) -> Void)?
     var onClick: (@MainActor (String?) -> Void)?
-
-    public override func mouseDown(with event: NSEvent) {
-        guard let onClick, bounds.width > 0, bounds.height > 0 else { return super.mouseDown(with: event) }
-        let at = convert(event.locationInWindow, from: nil)
-        let point = SIMD2(Float(at.x / bounds.width) * 2 - 1, Float((isFlipped ? bounds.height - at.y : at.y) / bounds.height) * 2 - 1)
-        onClick(simulation.lane(at: point, aspect: Float(bounds.width / bounds.height)))
-    }
+    /// Where the mouse went down, until it comes up.
+    private var pressedAt: CGPoint?
 
     private let input: TunnelInput
     /// Nil only if Metal couldn't start (logged); the view then stays empty.
@@ -95,6 +90,28 @@ public final class TunnelMTKView: MTKView {
 
     isolated deinit {
         windowObservers.forEach(NotificationCenter.default.removeObserver)
+    }
+
+    /// A point of a view `size` big, from its bottom left, as the picture has it: -1 to 1 each way, y up.
+    static func picturePoint(_ at: CGPoint, in size: CGSize) -> SIMD2<Float> {
+        SIMD2(Float(at.x / size.width) * 2 - 1, Float(at.y / size.height) * 2 - 1)
+    }
+
+    /// How far the mouse may move between going down and coming up and still be a click, in points.
+    static let clickSlop: CGFloat = 4
+
+    public override func mouseDown(with event: NSEvent) {
+        guard onClick != nil else { return super.mouseDown(with: event) }
+        pressedAt = convert(event.locationInWindow, from: nil)
+    }
+
+    /// A click is the mouse coming up where it went down: pressing and dragging away is not one.
+    public override func mouseUp(with event: NSEvent) {
+        guard let onClick, let pressedAt, bounds.width > 0, bounds.height > 0 else { return super.mouseUp(with: event) }
+        self.pressedAt = nil
+        let at = convert(event.locationInWindow, from: nil)
+        guard hypot(at.x - pressedAt.x, at.y - pressedAt.y) <= Self.clickSlop else { return }
+        onClick(simulation.lane(at: Self.picturePoint(at, in: bounds.size), aspect: Float(bounds.width / bounds.height)))
     }
 
     public override func viewDidMoveToWindow() {

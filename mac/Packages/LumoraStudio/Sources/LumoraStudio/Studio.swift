@@ -390,7 +390,11 @@ public final class Studio {
         if lineUp.isOn { lineUp.tap(at: time) } else { tapButton.tap(at: time) }
     }
 
-    public func toggleOverlays() { hidesOverlays.toggle() }
+    /// Hides the panels or brings them back. Hidden is the stage look: nothing written on the tunnel either.
+    public func toggleOverlays() {
+        hidesOverlays.toggle()
+        playback.tunnel.setLook(hidesOverlays ? .stage : .studio)
+    }
 
     /// One small question, to tell whether Claude can be reached before starting.
     public func checkClaude() async {

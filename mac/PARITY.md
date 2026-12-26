@@ -75,7 +75,7 @@ it, talked to it or used it by hand yet.
 |---|---|---|
 | `/` or Enter types, Escape leaves the box | done | test, run (`/`) |
 | M hands-free or push-to-talk, hold Space | done | test, run |
-| Shift+M mute, P play, T tap, S songs, R sing, H hide, F full screen | done | test, run |
+| Shift+M mute, P play, T tap, S songs, R sing, H hide (the stage look), F full screen | done | test, run |
 | Escape drops a take, closes Songs, or leaves full screen | done | test, run |
 | Tab reaches the buttons and Space presses them (with Keyboard Navigation on in System Settings); Escape gives Space back to talking | done (web: Space never presses) | test, run |
 | Space let go while another app is in front stops listening | done (the web can miss it) | untested |

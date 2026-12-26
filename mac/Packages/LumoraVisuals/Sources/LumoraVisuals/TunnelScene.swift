@@ -50,19 +50,13 @@ extension TunnelSimulation {
 
     /// The part whose lane is under a point of the picture, in the studio look: x and y from -1 to 1, y up.
     func lane(at point: SIMD2<Float>, aspect: Float) -> String? {
-        guard look == .studio else { return nil }
-        // The point's line of sight, and where it meets the road.
-        let back = viewProjection(aspect: aspect).inverse
-        func world(_ depth: Float) -> SIMD3<Float> {
-            let p = back * SIMD4(point.x, point.y, depth, 1)
-            return SIMD3(p.x, p.y, p.z) / p.w
-        }
-        let (near, far) = (world(0), world(1))
-        let fall = near.y - far.y
-        guard fall > 0 else { return nil } // looking level or up: never reaches the road
-        let along = (near.y - Highway.roadY) / fall
-        guard along >= 0, along <= 1 else { return nil }
-        let on = near + (far - near) * along
+        guard look.isWritten else { return nil }
+        // The line of sight from the eye through the point, and where it meets the road.
+        let through = viewProjection(aspect: aspect).inverse * SIMD4(point.x, point.y, 1, 1)
+        let (eye, far) = (cameraPosition, SIMD3(through.x, through.y, through.z) / through.w)
+        let fall = eye.y - far.y
+        guard fall > 0, eye.y > Highway.roadY else { return nil } // looking level or up: never reaches the road
+        let on = eye + (far - eye) * ((eye.y - Highway.roadY) / fall)
         return highway.lane(atX: on.x, z: on.z)
     }
 
@@ -123,9 +117,10 @@ extension TunnelSimulation {
             let roadEnd = scene.solids.count + SceneInstances.roadSolids
             highway.lines(at: position, kick: kick, into: &scene.solids)
             highway.landingLine(at: position, into: &scene.solids)
+            let written = scene.labels.count
             highway.signs(at: position, aspect: aspect, labels: &scene.labels, solids: &scene.solids)
             // The stage has nothing written on it: the gates stand, without their names.
-            if look == .stage { scene.labels.removeAll(keepingCapacity: true) }
+            if !look.isWritten { scene.labels.removeSubrange(written...) }
             // Past what there's room for, the furthest notes go undrawn: marks come nearest bar first.
             for mark in highway.marks where scene.solids.count <= roadEnd - Highway.solidsPerMark {
                 highway.solids(for: mark, at: position, into: &scene.solids)

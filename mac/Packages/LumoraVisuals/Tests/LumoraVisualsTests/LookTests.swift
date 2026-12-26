@@ -1,3 +1,4 @@
+import CoreGraphics
 import LumoraCore
 import simd
 import Testing
@@ -39,24 +40,25 @@ struct LookTests {
         // Left to right in lane order, each over its own lane, this side of the line.
         let xs = names.compactMap { if case .world(let at) = $0.place { at.x } else { nil } }
         #expect(xs == xs.sorted() && xs.first == -Layout.laneWidth / 2 + Layout.laneWidth / 8)
-        #expect(names.allSatisfy { if case .world(let at) = $0.place { at.z > Highway.strikeZ } else { false } })
+        #expect(names.allSatisfy { if case .world(let at) = $0.place { at.z == Highway.strikeZ && at.y > Highway.roadY } else { false } })
         #expect(names[1].color.x < names[0].color.x && names[0].color.x == names[2].color.x)
         #expect(studio.labels.contains { $0.text == "bar 2 of 2" })
 
         let stage = Self.scene(Self.simulation(.stage))
         #expect(stage.labels.isEmpty)
-        #expect(stage.uniforms.bloomStrength == studio.uniforms.bloomStrength + TunnelSimulation.stageGlow)
+        #expect(stage.uniforms.bloomStrength > studio.uniforms.bloomStrength && TunnelLook.studio.glow == 0)
         // The road itself is the same.
         #expect(stage.solids.count == Self.scene(Self.simulation(.studio)).solids.count)
     }
 
-    @Test func `a click on a lane is that part, from this side of the line to the far end of the road`() {
+    @Test func `a click on a lane is that part, from the line to a few bars on`() {
         let simulation = Self.simulation(.studio)
         let lanes = simulation.highway.lanes
         #expect(lanes == ["drums", "bass", "chords", "arp"])
         for (lane, part) in lanes.enumerated() {
             let (left, width) = simulation.highway.edges(ofLane: lane)
-            for z in [Highway.strikeZ + 0.8, Highway.strikeZ, Highway.strikeZ - 20, Highway.strikeZ - 100] {
+            let far = Highway.z(stepsAhead: Double(Highway.clickable.bars * stepsPerBar))
+            for z in [Highway.strikeZ + Highway.clickable.near * 0.9, Highway.strikeZ, (Highway.strikeZ + far) / 2, far + 0.1] {
                 for across: Float in [0.1, 0.5, 0.9] {
                     let at = Self.picture(of: [left + width * across, Highway.roadY, z], in: simulation)
                     #expect(simulation.lane(at: at, aspect: Self.aspect) == part)
@@ -70,7 +72,8 @@ struct LookTests {
         let edge = Layout.laneWidth / 2
         for world: SIMD3<Float> in [
             [edge + 0.3, Highway.roadY, Highway.strikeZ - 5], [-edge - 0.3, Highway.roadY, Highway.strikeZ - 5],
-            [0, Highway.roadY, Highway.strikeZ + Highway.nearEnd + 0.3],
+            [0, Highway.roadY, Highway.strikeZ + Highway.clickable.near + 0.3], // under the app's footer
+            [0, Highway.roadY, Highway.z(stepsAhead: Double(Highway.clickable.bars * stepsPerBar)) - 1], // too thin to pick
             [0, Highway.roadY, Highway.z(stepsAhead: Double(Highway.barsAhead * stepsPerBar)) - 5],
         ] {
             #expect(simulation.lane(at: Self.picture(of: world, in: simulation), aspect: Self.aspect) == nil)
@@ -80,6 +83,22 @@ struct LookTests {
         #expect(simulation.lane(at: onTheRoad, aspect: Self.aspect) != nil)
         #expect(Self.simulation(.stage).lane(at: onTheRoad, aspect: Self.aspect) == nil)
         #expect(TunnelSimulation(seed: 1).lane(at: onTheRoad, aspect: Self.aspect) == nil) // no song, no lanes
+    }
+
+    @Test func `a muted part's name is dim at once, though the mute waits with another change`() {
+        var song = HighwayTests.song(.drums, .bass)
+        var simulation = TunnelSimulation(seed: 1)
+        let before = Score(song: song)
+        song.tracks = song.tracks.map { track in var track = track; track.muted = track.id == "bass"; return track }
+        simulation.advance(taking: HighwayTests.frame(at: 20, showing: [(before, .now), (Score(song: song), .waiting(step: 64))]), dt: 1 / 60)
+        #expect(simulation.highway.isMuted("bass") && !simulation.highway.isMuted("drums") && !simulation.highway.isMuted("nobody"))
+    }
+
+    @Test @MainActor func `a point of the view is the same point of the picture, y up`() {
+        let size = CGSize(width: 1280, height: 800)
+        #expect(TunnelMTKView.picturePoint(.zero, in: size) == [-1, -1])
+        #expect(TunnelMTKView.picturePoint(CGPoint(x: 1280, y: 800), in: size) == [1, 1])
+        #expect(TunnelMTKView.picturePoint(CGPoint(x: 640, y: 200), in: size) == [0, -0.5])
     }
 
     @Test func `the look is the input's, from the next frame on`() {
