@@ -124,3 +124,69 @@ private let minorLoops = [[0, 5, 2, 6], [0, 6, 5, 6], [0, 3, 4, 0], [0, 5, 3, 4]
 private let grooves: [(drums: Pattern, bass: Pattern)] = [
     (.disco, .discoOctaves), (.breakbeat, .syncopated), (.halftime, .root), (.house, .offbeat), (.liveGroove, .live), (.fourOnFloor, .root),
 ]
+
+// MARK: - The words
+
+// Things that come in versions. "Give me a few more bars" isn't one of them.
+private let versionNouns = "bass ?lines?|drums?|beats?|grooves?|feels?|rhythms?|chords?|loops?|progressions?|sounds?|instruments?|tones?|patterns?|parts?|lines?|options?|ideas?|versions?|variations?|alternatives?|ones"
+// "Try a few bass lines", "show me some other chords", "give me three different grooves", "try a few". Said from
+// the start, and asking for several: "give me some chords" asks for chords, and "a different beat" for one.
+private let tryAFew = JSRegex(
+    "^(?:can (?:you|we|i) |could (?:you|we|i) |let'?s |i(?:'d| would) like to |i want to |please )?"
+        + "(?:try|hear|let me hear|show me|give me|play me|audition)(?: out)? "
+        + "(?:(?:a few|a couple(?: of)?|three|3)(?: other| different| more)?|some (?:other|different)|some(?= (?:options|ideas|versions|variations|alternatives)))"
+        + "(?: \\w+)?(?: (?:\(versionNouns)))?(?: (?:for|on|of|from) (?:the |my )?\\w+(?: \\w+)?)?(?: please)?[.!?]?$"
+)
+private let versionNoun = JSRegex("\\b(?:\(versionNouns))\\b|\\b(?:a few|a couple|three)(?: please)?[.!?]?$")
+private let soundNoun = JSRegex("\\b(sounds?|instruments?|tones?)\\b")
+private let chordLoopNoun = JSRegex("\\b(chords?|progressions?|chord loops?)\\b")
+private let grooveNoun = JSRegex("\\b(grooves?|feels?|rhythms?)\\b")
+// The roles a sentence can name, as the offline rules know them.
+private let partWords: [(JSRegex, Role)] = [
+    (JSRegex("\\bbass(?: ?lines?)?\\b"), .bass), (JSRegex("\\b(piano|keys|rhodes)\\b"), .keys), (JSRegex("\\barp\\w*"), .arp),
+    (JSRegex("\\b(pad|strings?)\\b"), .pad), (JSRegex("\\b(?:drum\\w*|beats?|kit)\\b"), .drums), (JSRegex("\\b(lead|melody|top ?line)\\b"), .lead),
+    (JSRegex("\\b(percussion|perc)\\b"), .perc), (JSRegex("\\b(chord|chords|harmony|synth|organ)\\b"), .chords),
+]
+
+// What can be said once a few are playing. Whole sentences only, so a longer request is still read as itself; and
+// more than a stray word, since the mic is open over music.
+private let ack = "(?:ok(?:ay)?,? |yes,? |yeah,? |no,? )?"
+private let choose = "(?:i(?:'d| would)? like |i(?:'ll| will) take |i (?:want|prefer) |let'?s (?:go with|keep|use|have) |go with |keep |use |take )"
+private let keepByPlace = JSRegex(
+    "^\(ack)\(choose)?(?:(?:the )?(first|second|third|last|1st|2nd|3rd)(?: one| option| version)?|(?:the )?(?:number|option|version) (one|two|three|1|2|3))(?: please)?[.!]?$"
+)
+private let keepPlaying = JSRegex(
+    "^\(ack)(?:\(choose)(?:that|this|it)(?: one)?|(?:that|this) one|that's (?:it|the one))(?: please)?[.!]?$|^(?:yes|yeah|ok|okay|perfect|stop there)(?: please)?[.!]?$"
+)
+private let keepNoneWords = JSRegex("^(?:no,? )?(?:none(?: of (?:them|those|these))?|neither|never ?mind|forget it|(?:the )?original|(?:the )?way it was|as it was|how it was)[.!]?$")
+private let moreWords = JSRegex("^(?:try |show me |give me |play me |hear )?(?:some |a few |three )?(?:more|others|other ones|different ones|another three)(?: please)?[.!]?$")
+private let places = ["first": 0, "1st": 0, "one": 0, "1": 0, "second": 1, "2nd": 1, "two": 1, "2": 1, "third": 2, "3rd": 2, "three": 2, "3": 2, "last": -1]
+/// How a place is said: "the second one".
+public func placeWord(_ place: Int) -> String { ["first", "second", "third"][min(max(place, 0), 2)] }
+
+/// "Try a few …", and while a few are playing, "the second one", "that one", "none of them", "some more". The
+/// app's own to carry out: Claude is never asked.
+public func parseAudition(_ transcript: String, song: Song, lastTrackId: String?, isTrying: Bool) -> AuditionRequest? {
+    let text = JSRegex("[’']").replace(JS.lowercase(JS.trim(transcript)), with: "'", all: true)
+    if isTrying {
+        if let found = keepByPlace.exec(text), let place = (found[1] ?? found[2]).flatMap({ places[$0] }) { return .keep(place) }
+        if keepPlaying.test(text) { return .keepPlaying }
+        if keepNoneWords.test(text) { return .keepNone }
+        if moreWords.test(text) { return .more }
+    }
+    guard !song.tracks.isEmpty, tryAFew.test(text), versionNoun.test(text) else { return nil }
+    let named = partWords.first { $0.0.test(text) }?.1
+    let part = named.flatMap { role in song.tracks.first { $0.role == role } }
+    let last = lastTrackId.flatMap { id in song.tracks.first { $0.id == id } }
+    if soundNoun.test(text) {
+        // A part that was named and isn't there is not some other part's sound.
+        guard let of = named == nil ? last : part else { return nil }
+        return .start(.sound(trackId: of.id))
+    }
+    // "A few chords" is the loop; "a few sounds for the chords" was the chords part's sound, above.
+    if chordLoopNoun.test(text) { return .start(.chords) }
+    if grooveNoun.test(text) { return song.tracks.contains { $0.role == .drums } ? .start(.groove) : nil }
+    if named != nil, part == nil { return nil }
+    if let of = part ?? last, !of.playsTake { return .start(.pattern(trackId: of.id)) }
+    return .start(song.tracks.contains { $0.role == .drums } ? .groove : .chords)
+}

@@ -161,17 +161,24 @@ struct StudioTests {
         let panel = rig.studio.trying
         #expect(panel.title == "bass lines" && panel.choices.map(\.isPlaying) == [true, false, false])
         #expect(rig.studio.status.answer?.text.hasPrefix("Trying 3 bass lines: ") == true)
+        // What plays is the first version; the song, and so what gets saved, is as it was.
+        #expect(rig.studio.session.song == before && rig.studio.session.heard.tracks != before.tracks)
 
         // Played through: when each next one was asked for, and the step the engine was on.
         var turns: [(playing: Int, step: Int)] = []
         let loop = before.loopBars * stepsPerBar, pass = Audition.passBars(loopBars: before.loopBars) * stepsPerBar
-        var playing = 0
+        var playing = 0, chatted = false
         for _ in 0..<Int(4 * Double(pass) * 15 / before.bpm / 0.1) where turns.count < 4 {
             try rig.play(0.1)
+            // Something said late in a pass doesn't start the pass again.
+            if turns.count == 1, !chatted, rig.engine.currentStep % pass > pass * 3 / 5 {
+                chatted = true
+                await rig.say("lovely")
+            }
             let now = panel.choices.firstIndex { $0.isPlaying } ?? -1
             if now != playing { turns.append((now, rig.engine.currentStep)); playing = now }
         }
-        #expect(turns.map(\.playing) == [1, 2, 0, 1])
+        #expect(turns.map(\.playing) == [1, 2, 0, 1] && chatted)
         // Asked for in the last bar of a pass, so it comes in on the top of the loop; and a pass apart.
         for turn in turns { #expect((loop - stepsPerBar..<loop).contains(turn.step % loop), "step \(turn.step)") }
         for (a, b) in zip(turns, turns.dropFirst()) { #expect(abs(b.step - a.step - pass) <= 2) }

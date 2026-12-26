@@ -74,17 +74,17 @@ public final class Producer {
         var songEvent: SongEvent?
         let applied: (result: ApplyResult, before: Song)
         var record: RecordRequest?
-        switch intent.audition.map(Asked.audition) ?? intent.songCommand.map({ .song($0.meaning) }) {
-        case .audition(let request):
+        if let request = interpretation.audition {
             // Like taking a change back, trying a few is the whole request.
             answer = audition(request)
             applied = session.apply(said: text, intent: Intent(reply: answer, ops: []))
-        case .song(.history(let step)):
+        } else { switch intent.songCommand?.meaning {
+        case .history(let step):
             // Taking a change back is the whole request: edits sent along with it would be taken back at once, or
             // be the change that's found. The conversation remembers what was really taken back.
             answer = self.step(step)
             applied = session.apply(said: text, intent: Intent(reply: answer, ops: []))
-        case .song(.library(let command)):
+        case .library(let command):
             applied = session.apply(said: text, intent: intent)
             record = applied.result.record
             let outcome = songs.run(command)
@@ -96,7 +96,7 @@ public final class Producer {
         case nil:
             applied = session.apply(said: text, intent: intent)
             record = applied.result.record
-        }
+        } }
         return Turn(
             said: text,
             interpretation: interpretation,
@@ -108,12 +108,6 @@ public final class Producer {
         )
     }
 
-    /// What a sentence asks for besides edits.
-    private enum Asked {
-        case audition(AuditionRequest)
-        case song(SongCommand.Meaning)
-    }
-
     /// Carries out "try a few …" and the choice that follows, and says what is playing or what was kept.
     private func audition(_ request: AuditionRequest) -> String {
         func trying(_ audition: Audition?) -> String {
@@ -123,7 +117,10 @@ public final class Producer {
         }
         switch request {
         case .start(let subject): return trying(session.tryAFew(subject))
-        case .more: return session.trying == nil ? "Nothing is being tried" : trying(session.tryMore())
+        case .more:
+            guard let before = session.trying?.audition.options.map(\.name) else { return "Nothing is being tried" }
+            let more = session.tryMore()
+            return more?.options.map(\.name) == before ? "Those are all there are. Say “the second one”, or “none of them”" : trying(more)
         case .keep(let place): return session.keep(place).map { "Kept: \($0)" } ?? "There are only \(session.trying?.audition.options.count ?? 0) to choose from"
         case .keepPlaying: return session.keep().map { "Kept: \($0)" } ?? "Nothing is being tried"
         case .keepNone: return session.keepNone() ? "Back to how it was" : "Nothing is being tried"

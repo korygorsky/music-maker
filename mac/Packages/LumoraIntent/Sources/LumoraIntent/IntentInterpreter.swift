@@ -52,6 +52,8 @@ public struct Interpretation: Equatable, Sendable {
     }
 
     public var intent: Intent
+    /// "Try a few", or a choice between the ones playing: the app's to carry out. The intent is then empty.
+    public var audition: AuditionRequest? = nil
     public var source: Source
     /// From the sentence to the answer, rules included.
     public var duration: Duration
@@ -100,7 +102,7 @@ public struct IntentInterpreter: Sendable {
         let clock = ContinuousClock()
         let started = clock.now
         func rules(problem: String?) -> Interpretation {
-            let local = LocalContext(takes: context.takes, lastTrackId: context.lastTrackId, library: context.library, isTrying: context.isTrying)
+            let local = LocalContext(takes: context.takes, lastTrackId: context.lastTrackId, library: context.library)
             return Interpretation(
                 intent: parseLocally(transcript, song: context.song, context: local),
                 source: .rules(problem: problem),
@@ -109,9 +111,13 @@ public struct IntentInterpreter: Sendable {
         }
 
         // Trying a few, and choosing between them, is the app's own to do: Claude isn't asked, whatever the order.
-        let first = rules(problem: nil)
-        if first.intent.audition != nil { return first }
-        if order == .rulesFirst, !first.intent.ops.isEmpty || first.intent.songCommand != nil { return first }
+        if let request = parseAudition(transcript, song: context.song, lastTrackId: context.lastTrackId, isTrying: context.isTrying) {
+            return Interpretation(intent: Intent(reply: "", ops: []), audition: request, source: .rules(problem: nil), duration: clock.now - started)
+        }
+        if order == .rulesFirst {
+            let first = rules(problem: nil)
+            if !first.intent.ops.isEmpty || first.intent.songCommand != nil { return first }
+        }
 
         switch await ask(context.request(for: transcript)) {
         case .success(let answer):

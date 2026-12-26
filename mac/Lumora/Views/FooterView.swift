@@ -1,5 +1,6 @@
 // Along the bottom: the tracks, the controls, and the box to type a request in.
 import AppKit
+import LumoraCore
 import LumoraStudio
 import SwiftUI
 
@@ -115,7 +116,7 @@ private struct TryView: View {
             ForEach(panel.choices) { choice in
                 Button("\(choice.id + 1)  \(choice.name)") { studio.keepTried(choice.id) }
                     .buttonStyle(PillButtonStyle(isOn: choice.isPlaying))
-                    .help("Keep this one (or say “the \(["first", "second", "third"][min(choice.id, 2)]) one”)")
+                    .help("Keep this one (or say “the \(placeWord(choice.id)) one”)")
                     .accessibilityAddTraits(choice.isPlaying ? .isSelected : [])
             }
             Button("None") { studio.keepNoneTried() }

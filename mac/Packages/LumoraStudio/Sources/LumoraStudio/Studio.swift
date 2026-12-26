@@ -105,6 +105,7 @@ public final class Studio {
     )
     @ObservationIgnored private let makeRecognizer: @MainActor (Microphone) -> Recognizer
     @ObservationIgnored private var nextTry: ScheduledWork?
+    @ObservationIgnored private var pacedTurn: Int?
 
     public init(_ parts: Parts) {
         scheduler = parts.scheduler
@@ -222,7 +223,7 @@ public final class Studio {
     /// yet (a resumed song loads then); start() syncs once the sound is up.
     private func sync() {
         guard isStarted else { return }
-        let song = session.song
+        let song = session.heard
         playback.update(song, takes: session.takes)
         tapButton.showTempo(song.bpm)
         isPlaying = song.playing
@@ -237,13 +238,17 @@ public final class Studio {
     /// While a few versions are being tried, the next comes in at a top of the loop, a pass after this one.
     /// Asked for half a bar ahead, so that the bar line it lands on is that one.
     private func paceTrying() {
+        trying.show(session.trying)
+        let turn = session.song.playing ? session.trying?.turn : nil
+        // Timed once, when a version comes in: something said meanwhile doesn't start its pass again.
+        guard turn != pacedTurn else { return }
         nextTry?.cancel()
         nextTry = nil
-        trying.show(session.trying)
-        guard session.trying != nil, session.song.playing else { return }
+        pacedTurn = turn
+        guard turn != nil else { return }
         let now = playback.engine.currentStep
-        let turn = Audition.nextTurn(after: now, loopBars: session.song.loopBars)
-        let seconds = Double(turn - stepsPerBar / 2 - now) * 60 / session.song.bpm / 4
+        let top = Audition.nextTurn(after: now, loopBars: session.song.loopBars)
+        let seconds = Double(top - stepsPerBar / 2 - now) * 60 / session.song.bpm / 4
         nextTry = scheduler.schedule(after: .seconds(seconds)) { [weak self] in
             guard let self else { return }
             session.hearNext()

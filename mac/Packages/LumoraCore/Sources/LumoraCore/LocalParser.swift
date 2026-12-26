@@ -6,7 +6,7 @@
 import Foundation
 
 private let roleWords: [(JSRegex, Role)] = [
-    (JSRegex("\\bbass(?: ?lines?)?\\b"), .bass),
+    (JSRegex("\\bbass(?: ?line)?\\b"), .bass),
     (JSRegex("\\b(piano|keys|rhodes)\\b"), .keys),
     (JSRegex("\\barp\\w*"), .arp),
     (JSRegex("\\b(pad|strings?)\\b"), .pad),
@@ -37,14 +37,11 @@ public struct LocalContext: Sendable {
     public var takes: [MelodyTake]
     public var lastTrackId: String?
     public var library: LibraryView
-    /// A few versions of something are being tried, so "the second one" and "none of them" mean those.
-    public var isTrying: Bool
 
-    public init(takes: [MelodyTake], lastTrackId: String?, library: LibraryView, isTrying: Bool = false) {
+    public init(takes: [MelodyTake], lastTrackId: String?, library: LibraryView) {
         self.takes = takes
         self.lastTrackId = lastTrackId
         self.library = library
-        self.isTrying = isTrying
     }
 }
 
@@ -180,10 +177,6 @@ public func parseLocally(_ transcript: String, song: Song, context ctx: LocalCon
     // Saving and loading come first and alone: "save this as disco jam" isn't a request for disco.
     if let command = parseSongCommand(transcript, library: ctx.library) {
         return Intent(reply: songReply(command), ops: [], songCommand: command)
-    }
-    // Trying a few is the whole request too: the app plays them, and says what they are.
-    if let audition = parseAudition(transcript, song: song, context: ctx) {
-        return Intent(reply: "", ops: [], audition: audition)
     }
     // A request to sing claims the part it names, so the rules below don't also read "hum a line for the
     // strings" as asking for strings. The rest of the request ("faster, and let me sing") still applies.
@@ -687,47 +680,6 @@ private func accidental(_ acc: String?) -> String {
 
 private func averageMidi(_ take: MelodyTake) -> Double {
     take.notes.isEmpty ? 60 : Double(take.notes.reduce(0) { $0 + $1.midi }) / Double(take.notes.count)
-}
-
-// MARK: - trying a few
-
-// "Try a few bass lines", "show me some other chords", "give me three different grooves", "try a few". A choice
-// has to be asked for, of something that comes in versions: "give me some reverb" is not this.
-private let tryAFew = JSRegex(
-    "\\b(try|hear|show me|give me|play me|audition)\\b.*\\b(a few|some|three|3|a couple( of)?|other|different)\\b"
-        + "( \\w+)?( (bass ?lines?|beats?|grooves?|feels?|rhythms?|chords?|loops?|progressions?|sounds?|instruments?|patterns?|parts?|options?|ideas?|versions?|variations?|alternatives?|ones))?"
-        + "( (for|on|of|from) (the |my )?\\w+)?[.!?]?$"
-)
-private let tryNoun = JSRegex("\\b(bass ?lines?|beats?|grooves?|feels?|rhythms?|chords?|loops?|progressions?|sounds?|instruments?|patterns?|parts?|options?|ideas?|versions?|variations?|alternatives?|ones)\\b|\\b(a few|a couple|three)[.!?]?$")
-private let soundNoun = JSRegex("\\b(sounds?|instruments?|tones?)\\b")
-private let chordLoopNoun = JSRegex("\\b(chords?|progressions?|chord loops?)\\b")
-private let grooveNoun = JSRegex("\\b(grooves?|feels?|rhythms?)\\b")
-// What can be said once a few are playing. Whole sentences only, so a longer request is still read as itself.
-private let polite = "(?:ok(?:ay)?,? |yes,? |yeah,? )?(?:i(?:'d| would)? like |i(?:'ll| will) take |i (?:want|prefer) |let'?s (?:go with|keep|use|have) |go with |keep |use |take )?"
-private let keepByPlace = JSRegex("^\(polite)(?:the |number |option |version )?(first|second|third|last|1st|2nd|3rd|one|two|three|1|2|3)(?: one| option| version)?(?: please)?[.!]?$")
-private let keepPlaying = JSRegex("^\(polite)(?:that|this|it|that's it|that's the one)(?: one)?(?: please)?[.!]?$|^(?:yes|yeah|perfect|stop there)[.!]?$")
-private let keepNoneWords = JSRegex("^(?:no,? )?(?:none(?: of (?:them|those|these))?|neither|no|nope|never ?mind|forget it|cancel|(?:the )?original|(?:the )?way it was|as it was|how it was)[.!]?$")
-private let moreWords = JSRegex("^(?:try |show me |give me |play me |hear )?(?:some |a few |three )?(?:more|others|other ones|different ones|another three)[.!]?$")
-private let places = ["first": 0, "1st": 0, "one": 0, "1": 0, "second": 1, "2nd": 1, "two": 1, "2": 1, "third": 2, "3rd": 2, "three": 2, "3": 2, "last": -1]
-
-/// "Try a few …", and while a few are playing, "the second one", "that one", "none of them", "some more".
-public func parseAudition(_ transcript: String, song: Song, context ctx: LocalContext) -> AuditionRequest? {
-    let text = apostrophes.replace(JS.lowercase(JS.trim(transcript)), with: "'", all: true)
-    if ctx.isTrying {
-        if let place = keepByPlace.exec(text)?[1].flatMap({ places[$0] }) { return .keep(place) }
-        if keepPlaying.test(text) { return .keepPlaying }
-        if keepNoneWords.test(text) { return .keepNone }
-        if moreWords.test(text) { return .more }
-    }
-    guard tryAFew.test(text), tryNoun.test(text) else { return nil }
-    let part = roleWords.first { $0.0.test(text) }.flatMap { word in song.tracks.first { $0.role == word.1 } }
-    let last = ctx.lastTrackId.flatMap { id in song.tracks.first { $0.id == id } }
-    if soundNoun.test(text), let of = part ?? last { return .start(.sound(trackId: of.id)) }
-    // "A few chords" is the loop; "a few sounds for the chords" was the chords part's sound, above.
-    if chordLoopNoun.test(text) { return .start(.chords) }
-    if grooveNoun.test(text) { return .start(.groove) }
-    if let of = part ?? last, !of.playsTake { return .start(.pattern(trackId: of.id)) }
-    return .start(song.tracks.contains { $0.role == .drums } ? .groove : .chords)
 }
 
 private func songReply(_ command: SongCommand) -> String {

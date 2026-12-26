@@ -65,15 +65,18 @@ import Testing
         // Claude is never asked about trying or choosing: only the sentences listed here would get an answer.
         let transport = ReplayTransport([
             "add bass and drums": .answer(.reply("In", [bass, drums])),
-            "louder drums": .answer(.reply("Louder", [Op(.updateTrack, track: Track(.drums).with { $0.volume = 1; $0.pattern = .house })])),
+            "louder drums": .answer(.reply("Louder", [Op(.updateTrack, track: Track(.drums).with { $0.volume = 1 })])),
         ])
         let producer = producer(transport)
+        #expect(await producer.say("try a few grooves").answer == "") // an empty song: not a try, and Claude has no answer either
         _ = await producer.say("add bass and drums")
-        #expect(await producer.say("the second one").answer == "") // nothing is being tried: not a choice, and Claude has no answer either
+        let before = session.song
+        #expect(await producer.say("the second one").answer == "") // nothing is being tried: not a choice
 
         let trying = await producer.say("try a few bass lines")
         #expect(trying.answer == "Trying 3 bass lines: disco octaves, live, walking. Say “the second one”, or “none of them”")
-        #expect(trying.interpretation.via.contains("rules") && session.trying?.playing == 0 && session.song.tracks[0].pattern == .discoOctaves)
+        #expect(trying.interpretation.via.contains("rules") && session.trying?.playing == 0 && session.heard.tracks[0].pattern == .discoOctaves)
+        #expect(session.song == before)
         session.hearNext()
         #expect(await producer.say("the third one").answer == "Kept: walking")
         #expect(session.trying == nil && session.song.tracks[0].pattern == .walking && session.changes.last == "try a few bass lines: walking")
@@ -81,23 +84,24 @@ import Testing
 
         // None of them; and asking for one that isn't there keeps the try going.
         _ = await producer.say("try a few grooves")
-        #expect(await producer.say("number seven").answer == "") // not a place: read as itself
+        #expect(await producer.say("number seven").answer == "" && session.trying != nil) // not a place: read as itself
         #expect(await producer.say("none of them").answer == "Back to how it was")
         #expect(session.song.tracks[1].pattern == Track(.drums).pattern && session.song.tracks[0].pattern == .walking)
         #expect(await producer.say("none of them").answer == "")
 
-        // Something else said while they play is said of the one playing, which is kept.
+        // Something else said while they play is said of the song, and ends the try with none kept.
         _ = await producer.say("try a few drum beats")
         #expect(await producer.say("some more").answer.hasPrefix("Trying 3 drum beats: "))
+        let kept = session.song
         _ = await producer.say("louder drums")
-        #expect(session.trying == nil && session.song.tracks[1].volume == 1)
-        #expect(session.changes.suffix(2).first?.hasPrefix("try a few drum beats: ") == true && session.changes.last == "louder drums")
+        #expect(session.trying == nil && session.song.tracks[1].volume == 1 && session.song.tracks[1].pattern == kept.tracks[1].pattern)
+        #expect(session.changes.suffix(2) == ["try a few bass lines: walking", "louder drums"])
         // Undo while they play keeps none.
-        let before = session.song
+        let now = session.song
         _ = await producer.say("try a few sounds for the bass")
-        #expect(session.song != before)
-        #expect(await producer.say("undo").answer == "Took back “try a few bass sounds”" && session.song == before)
-        #expect(await producer.say("try a few sounds for the tuba").answer.hasPrefix("Trying 3 drums sounds")) // no tuba: the part changed last
+        #expect(session.heard != now && session.song == now)
+        #expect(await producer.say("undo").answer == "Took back “try a few bass sounds”" && session.heard == now)
+        #expect(await producer.say("try a few sounds for the tuba").answer.hasPrefix("Trying 3 drums sounds")) // no tuba named as a part: the part changed last
     }
 
     @Test func `edits sent along with an undo are dropped, and the conversation remembers what was taken back`() async {

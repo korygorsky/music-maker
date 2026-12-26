@@ -59,6 +59,18 @@ struct AuditionTests {
         #expect(audition(.pattern(trackId: "lead"), in: DialsTests.song { $0.tracks = [Track(.lead)] }) == nil)
     }
 
+    @Test func `the next comes in at a top of the loop, about a pass on`() {
+        // A four-bar loop: asked at the start of bar 1, the next comes in at bar 5; asked in bar 3, with under
+        // half a pass left, this one gets the next pass too.
+        #expect(Audition.nextTurn(after: 0, loopBars: 4) == 4 * stepsPerBar)
+        #expect(Audition.nextTurn(after: stepsPerBar, loopBars: 4) == 4 * stepsPerBar)
+        #expect(Audition.nextTurn(after: 2 * stepsPerBar + 3, loopBars: 4) == 8 * stepsPerBar)
+        #expect(Audition.nextTurn(after: 4 * stepsPerBar - 8, loopBars: 4) == 8 * stepsPerBar)
+        // A one-bar loop goes round four times; an eight-bar one once.
+        #expect(Audition.nextTurn(after: 4 * stepsPerBar - 8, loopBars: 1) == 8 * stepsPerBar)
+        #expect(Audition.nextTurn(after: 8 * stepsPerBar - 8, loopBars: 8) == 16 * stepsPerBar)
+    }
+
     @Test func `each plays for a pass of the loop, and a short loop goes round until there has been time to hear it`() {
         #expect([1, 2, 3, 4, 8, 16].map { Audition.passBars(loopBars: $0) } == [4, 4, 6, 4, 8, 16])
     }
@@ -70,8 +82,6 @@ struct AuditionTests {
 struct AuditionSessionTests {
     static let song = AuditionTests.song
 
-    static func heard(_ option: Audition.Option, in song: Song) -> Song { applyOps(song, option.ops, takes: []).song }
-
     static func session() -> Session {
         let session = Session()
         session.replaceSong(song)
@@ -79,21 +89,32 @@ struct AuditionSessionTests {
         return session
     }
 
-    @Test func `trying puts the first in the song and remembers nothing until one is kept`() throws {
+    @Test func `what is heard changes and the song does not, until one is kept`() throws {
         let session = Self.session()
         let before = session.song
-        var heard: [Song] = []
-        let stop = session.subscribe { _ in heard.append(session.song) }
+        var told = 0
+        let stop = session.subscribe { _ in told += 1 }
         defer { stop() }
         let audition = try #require(session.tryAFew(.pattern(trackId: "bass")))
-        #expect(session.trying?.playing == 0 && session.song.tracks == Self.heard(audition.options[0], in: before).tracks && session.song.playing)
-        #expect(session.changes == ["louder bass"])
-        // Round and round: second, third, first again.
+        #expect(session.trying?.playing == 0 && session.heard.tracks[1].pattern == audition.options[0].ops[0].track?.pattern)
+        #expect(session.song == before && session.changes == ["louder bass"])
+        // Round and round: second, third, first again, each a new turn.
+        let first = try #require(session.trying?.turn)
         session.hearNext()
         session.hearNext()
-        #expect(session.trying?.playing == 2 && session.song.tracks[1].pattern == audition.options[2].ops[0].track?.pattern)
+        #expect(session.trying?.playing == 2 && session.heard.tracks[1].pattern == audition.options[2].ops[0].track?.pattern)
         session.hearNext()
-        #expect(session.trying?.playing == 0 && heard.count == 4 && session.changes == ["louder bass"])
+        #expect(session.trying?.playing == 0 && told == 4 && session.song == before && session.trying?.turn != first)
+        // With nothing being tried, what's heard is the song.
+        session.keepNone()
+        #expect(session.heard == before)
+    }
+
+    @Test func `a try starts the song playing`() {
+        let session = Self.session()
+        session.togglePlaying()
+        session.tryAFew(.groove)
+        #expect(session.song.playing && session.heard.playing)
     }
 
     @Test func `the second one keeps the second, as one change that can be taken back`() throws {
@@ -107,96 +128,122 @@ struct AuditionSessionTests {
         // "That one" is the one playing; "the last one" the third; a place that isn't there keeps the try going.
         session.tryAFew(.sound(trackId: "keys"))
         session.hearNext()
-        #expect(session.keep() == session.song.tracks[2].instrument.rawValue.replacingOccurrences(of: "_", with: " "))
+        let playing = session.heard
+        #expect(session.keep() != nil && session.song.tracks == playing.tracks)
         let grooves = try #require(session.tryAFew(.groove))
         #expect(session.keep(7) == nil && session.trying != nil)
         #expect(session.keep(-1) == grooves.options[2].name)
     }
 
-    @Test func `none of them is the song as it was, and so is taking it back`() throws {
+    @Test func `none of them, and taking it back, leave the song and what's remembered alone`() throws {
         let session = Self.session()
         let before = session.song
         session.tryAFew(.chords)
         session.hearNext()
-        #expect(session.keepNone() && session.song == before && session.trying == nil && session.changes == ["louder bass"])
+        #expect(session.keepNone() && session.song == before && session.heard == before && session.changes == ["louder bass"])
         #expect(!session.keepNone())
         session.tryAFew(.chords)
-        #expect(session.undo() == "try a few chord loops" && session.song == before && session.changes == ["louder bass"])
-        // Three more, from the song as it was, not from the one that was playing.
+        #expect(session.undo() == "try a few chord loops" && session.trying == nil && session.song == before && session.changes == ["louder bass"])
+        // Three more are others.
         let first = try #require(session.tryAFew(.pattern(trackId: "drums")))
         let more = try #require(session.tryMore())
-        #expect(!Set(more.options.map(\.name)).isSubset(of: first.options.map(\.name)))
-        session.keepNone()
-        #expect(session.song == before)
+        #expect(!Set(more.options.map(\.name)).isSubset(of: first.options.map(\.name)) && session.trying?.playing == 0)
     }
 
-    @Test func `another change is made to the one that's playing, so that one is kept first`() throws {
+    @Test func `any other change to the song ends the try with none kept`() throws {
         let session = Self.session()
-        let audition = try #require(session.tryAFew(.pattern(trackId: "bass")))
+        let before = session.song
+        session.tryAFew(.pattern(trackId: "bass"))
         session.hearNext()
-        let playing = session.song
-        session.apply(said: "more reverb on the keys", intent: Intent(reply: "", ops: [Op(.updateTrack, track: playing.tracks[2].with { $0.fx.reverb = 0.8 })]))
-        #expect(session.trying == nil && session.song.tracks[1] == playing.tracks[1] && session.song.tracks[2].fx.reverb == 0.8)
-        #expect(session.changes == ["louder bass", "try a few bass lines: \(audition.options[1].name)", "more reverb on the keys"])
-        // Something said that changes nothing leaves the try going; a new song ends it.
+        session.apply(said: "more reverb on the keys", intent: Intent(reply: "", ops: [Op(.updateTrack, track: before.tracks[2].with { $0.fx.reverb = 0.8 })]))
+        #expect(session.trying == nil && session.song.tracks[1] == before.tracks[1] && session.song.tracks[2].fx.reverb == 0.8)
+        #expect(session.changes == ["louder bass", "more reverb on the keys"])
+        // Something said that changes nothing leaves the try going, on the same turn.
         session.tryAFew(.groove)
+        let turn = session.trying?.turn
         session.apply(said: "nice", intent: Intent(reply: "Thanks", ops: []))
-        #expect(session.trying != nil)
+        #expect(session.trying?.turn == turn)
+        // A mute, the tempo, going back, a new song: each ends it.
+        session.toggleTrack("keys")
+        #expect(session.trying == nil && session.song.tracks[2].muted)
+        session.tryAFew(.groove)
+        session.setTempo(90)
+        #expect(session.trying == nil)
+        session.tryAFew(.groove)
+        session.goBack(before: "reverb")
+        #expect(session.trying == nil && session.song.tracks[2].fx.reverb != 0.8)
+        session.tryAFew(.groove)
+        session.redo()
+        #expect(session.trying == nil)
+        session.tryAFew(.groove)
         session.load(Self.song, takes: [])
         #expect(session.trying == nil)
+        session.tryAFew(.groove)
+        session.replaceSong(Self.song)
+        #expect(session.trying == nil && session.heard == session.song)
     }
 }
 
 /// The words for trying a few and choosing.
 struct AuditionWordTests {
-    static func heard(_ line: String, trying: Bool = false, last: String? = nil, in song: Song = AuditionTests.song) -> Intent {
-        parseLocally(line, song: song, context: LocalContext(takes: [], lastTrackId: last, library: LibraryView(current: "", saved: []), isTrying: trying))
+    static func heard(_ line: String, trying: Bool = false, last: String? = nil, in song: Song = AuditionTests.song) -> AuditionRequest? {
+        parseAudition(line, song: song, lastTrackId: last, isTrying: trying)
     }
 
     @Test(arguments: [
         ("try a few bass lines", AuditionSubject.pattern(trackId: "bass")), ("show me some other basslines", .pattern(trackId: "bass")),
         ("give me three different drum beats", .pattern(trackId: "drums")), ("let me hear a few options for the keys", .pattern(trackId: "keys")),
+        ("try a few drums", .pattern(trackId: "drums")), ("Can you try out a couple of other bass lines please?", .pattern(trackId: "bass")),
         ("try a few chords", .chords), ("can we try some different chord progressions", .chords), ("play me a few grooves", .groove),
         ("try some other sounds for the bass", .sound(trackId: "bass")), ("show me a few different piano sounds", .sound(trackId: "keys")),
         ("try a few sounds for the chords", .sound(trackId: "chords")),
     ])
     func `try a few of something`(line: String, subject: AuditionSubject) {
-        let intent = Self.heard(line)
-        #expect(intent.audition == .start(subject) && intent.ops.isEmpty && intent.songCommand == nil)
+        #expect(Self.heard(line) == .start(subject))
     }
 
     @Test func `with nothing named it is the part changed last, else the groove`() {
-        #expect(Self.heard("try a few", last: "bass").audition == .start(.pattern(trackId: "bass")))
-        #expect(Self.heard("try a few").audition == .start(.groove))
-        #expect(Self.heard("show me some options", in: DialsTests.song { $0.tracks.removeFirst() }).audition == .start(.chords))
-        #expect(Self.heard("try a few sounds", last: "keys").audition == .start(.sound(trackId: "keys")))
+        #expect(Self.heard("try a few", last: "bass") == .start(.pattern(trackId: "bass")))
+        #expect(Self.heard("try a few") == .start(.groove))
+        #expect(Self.heard("show me some options", in: DialsTests.song { $0.tracks.removeFirst() }) == .start(.chords))
+        #expect(Self.heard("try a few sounds", last: "keys") == .start(.sound(trackId: "keys")))
+    }
+
+    @Test(arguments: ["try a few bass lines", "try a few sounds for the bass", "play me a few grooves", "try a few"])
+    func `a part that isn't there is not some other part, and an empty song has nothing to try`(line: String) {
+        let noBass = DialsTests.song { $0.tracks.removeAll { $0.role == .bass || $0.role == .drums } }
+        if line != "try a few" { #expect(Self.heard(line, last: "keys", in: noBass) == nil) }
+        #expect(Self.heard(line, in: DialsTests.song { $0.tracks = [] }) == nil)
     }
 
     @Test(arguments: [
         ("the second one", AuditionRequest.keep(1)), ("the first", .keep(0)), ("I like the third one", .keep(2)), ("number two", .keep(1)), ("let's go with the last one", .keep(-1)),
-        ("keep the 2nd one please", .keep(1)), ("that one", .keepPlaying), ("keep that", .keepPlaying), ("I like this one", .keepPlaying), ("yes", .keepPlaying),
+        ("keep the 2nd one please", .keep(1)), ("no, the first one", .keep(0)), ("option three", .keep(2)),
+        ("that one", .keepPlaying), ("keep that", .keepPlaying), ("I like this one", .keepPlaying), ("yes", .keepPlaying), ("yes please", .keepPlaying), ("ok", .keepPlaying),
         ("none of them", .keepNone), ("neither", .keepNone), ("never mind", .keepNone), ("the original", .keepNone),
         ("some more", .more), ("try some more", .more), ("show me others", .more),
     ])
     func `choosing, while a few are playing`(line: String, request: AuditionRequest) {
-        #expect(Self.heard(line, trying: true).audition == request)
-        // ("Go back" is taking the last change back, which while a few are playing keeps none: the session's test.)
+        #expect(Self.heard(line, trying: true) == request)
         // With nothing being tried the same words aren't a choice.
-        #expect(Self.heard(line).audition == nil)
+        #expect(Self.heard(line) == nil)
     }
 
     @Test(arguments: [
         "give me some reverb on the keys", "try a different key", "add some strings", "make the second chord two bars", "show me the first verse",
         "give me a few more bars", "try it with more swing", "the second verse needs drums", "no drums", "add a few fills",
+        // Asking for one thing, or for the thing itself, is not asking to choose.
+        "give me some chords", "give me some disco chords", "give me some chords on the piano", "play me some beats", "give me a different beat",
+        "try a different sound for the bass", "add drums and give me some chords", "make it faster and try some other chords",
+        "can you hear me? add some chords", "i can hear three instruments",
+        // A stray word over the music is not a choice.
+        "it", "this", "that", "one", "three", "take two", "the one", "no", "cancel",
     ])
     func `sentences that only sound like it are read as themselves`(line: String) {
-        #expect(Self.heard(line).audition == nil && Self.heard(line, trying: true).audition == nil, "\(String(describing: Self.heard(line, trying: true).audition))")
+        #expect(Self.heard(line) == nil && Self.heard(line, trying: true) == nil, "\(String(describing: Self.heard(line, trying: true)))")
     }
 
-    @Test func `the request is written down only when there is one`() throws {
-        let plain = try JSONEncoder().encode(Intent(reply: "ok", ops: []))
-        #expect(!String(decoding: plain, as: UTF8.self).contains("audition"))
-        let asked = Intent(reply: "", ops: [], audition: .start(.pattern(trackId: "bass")))
-        #expect(try JSONDecoder().decode(Intent.self, from: JSONEncoder().encode(asked)) == asked)
+    @Test func `places are said the way they are heard`() {
+        #expect([0, 1, 2, 9].map(placeWord) == ["first", "second", "third", "third"])
     }
 }

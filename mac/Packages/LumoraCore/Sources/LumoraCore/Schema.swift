@@ -409,18 +409,15 @@ public struct Intent: Codable, Equatable, Sendable {
     public var reply: String
     public var ops: [Op]
     @Nullable public var songCommand: SongCommand?
-    /// "Try a few" and the asks that follow it. Only the app's own rules read these: Claude isn't asked.
-    @IfPresent public var audition: AuditionRequest?
 
-    public init(reply: String, ops: [Op], songCommand: SongCommand? = nil, audition: AuditionRequest? = nil) {
+    public init(reply: String, ops: [Op], songCommand: SongCommand? = nil) {
         self.reply = reply
         self.ops = ops
         self.songCommand = songCommand
-        self.audition = audition
     }
 
     enum CodingKeys: String, CodingKey {
-        case reply, ops, audition
+        case reply, ops
         case songCommand = "song_command"
     }
 }
