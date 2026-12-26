@@ -96,6 +96,9 @@ public func applyOps(_ song: Song, _ ops: [Op], takes: [MelodyTake]) -> ApplyRes
                 }
                 next.key = keyName(to)
             }
+        case .setSwing:
+            // One swing for the whole band, so the parts' own no longer count.
+            if let amount = op.amount, amount.isFinite { next.swing = clamp(amount, 0, 1) }
         case .setStyle:
             if let style = op.style, !style.isEmpty { next.style = JS.slice(JS.lowercase(JS.trim(style)), 0, 40) }
         case .setProgression:
@@ -262,8 +265,19 @@ public func sanitizeTrack(_ raw: Track, takes: [MelodyTake]) -> Track {
         ),
         melodyId: melodyId,
         // Nil means "sing the take's own words", so a vocal follows whichever take it plays.
-        lyrics: lyrics
+        lyrics: lyrics,
+        dials: sanitizeDials(raw.dial, role: role)
     )
+}
+
+/// Each dial within its range, fills only on drums, and nil when none is turned.
+private func sanitizeDials(_ raw: Dials, role: Role) -> Dials? {
+    var dials = Dials()
+    for field in Dials.fields where field.name != "fills" || role == .drums {
+        let value = raw[keyPath: field.path]
+        dials[keyPath: field.path] = value.isFinite ? clamp(value, field.range.lowerBound, field.range.upperBound) : 0
+    }
+    return dials == Dials() ? nil : dials
 }
 
 private func sanitizeProgression(_ slots: [ChordSlot], _ warnings: inout [String]) -> [ChordSlot] {

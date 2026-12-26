@@ -29,7 +29,8 @@
     "rules" : {
       "chatter" : 4,
       "complaints" : 0,
-      "feelings" : 1,
+      "dials" : 14,
+      "feelings" : 3,
       "it" : 3,
       "misheard" : 0,
       "sections" : 5,

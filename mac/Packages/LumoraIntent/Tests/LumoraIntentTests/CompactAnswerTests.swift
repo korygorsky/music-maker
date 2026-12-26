@@ -132,9 +132,47 @@ struct CompactAnswerTests {
         #expect(prompt.contains("How to hear requests:"))
         for word in ["update_track", "set_progression", "melody_id", "song_command", "set_sections", "add_track"] { #expect(!prompt.contains(word), "\(word)") }
         #expect(AnswerFormat.full.instructions == IntentPrompt.system)
-        // The advice the formats share is one text: only the words for "none", the melody field and sections differ.
-        let full = IntentPrompt.tracks(.full).split(separator: "\n"), compact = IntentPrompt.tracks(.compact).split(separator: "\n")
+        // The advice the formats share is one text: only the words for "none", the melody field and sections
+        // differ, and the dials, which only this format can write, are extra.
+        var withoutDials = IntentPrompt.Words.compact
+        (withoutDials.dials, withoutDials.dialWords) = ("", "")
+        let full = IntentPrompt.tracks(.full).split(separator: "\n"), compact = IntentPrompt.tracks(withoutDials).split(separator: "\n")
         #expect(full.count == compact.count)
         #expect(zip(full, compact).count(where: { $0 != $1 }) == 6)
+        #expect(prompt.contains("complexity -1 to 1") && prompt.contains("set swing on \"song\""))
+        // The whole-track format has no room for them, so it isn't told of them.
+        #expect(!IntentPrompt.system.contains("complexity") && !IntentPrompt.system.contains("set_swing") && IntentPrompt.system.contains("jazzier"))
+    }
+
+    @Test func `a part's dials and the song's swing are set by name`() throws {
+        var song = Song.empty()
+        song.tracks = [Track(.drums), Track(.bass)]
+        let answer = try JSONDecoder().decode(CompactAnswer.self, from: Data(#"""
+        {"reply": "Busier drums", "command": {"do": "none", "name": ""}, "ops": [
+          {"do": "set", "on": "drums", "set": [{"field": "complexity", "to": "0.5"}, {"field": "fills", "to": "0.5"}, {"field": "feel", "to": "loose"}], "chords": [], "sections": []},
+          {"do": "set", "on": "song", "set": [{"field": "swing", "to": "0.4"}], "chords": [], "sections": []}
+        ]}
+        """#.utf8))
+        let (intent, notes) = answer.intent(for: SongView(song))
+        #expect(notes == ["drums: feel loose"])
+        #expect(intent.ops.first?.track?.dials == Dials(complexity: 0.5, fills: 0.5))
+        let after = applyOps(song, intent.ops, takes: []).song
+        #expect(after.swing == 0.4 && after.tracks[0].dial.fills == 0.5 && after.tracks[1].dials == nil)
+    }
+
+    @Test func `the whole-track format can't write the dials, so a part keeps the ones it has`() throws {
+        var song = Song.empty()
+        song.tracks = [Track(.drums).with { $0.dial.intensity = 0.5 }, Track(.bass)]
+        let sent = String(decoding: try JSONEncoder().encode(Track(.drums).with { $0.volume = 0.3 }), as: UTF8.self)
+        let new = String(decoding: try JSONEncoder().encode(Track(.keys)), as: UTF8.self)
+        let intent = try AnswerFormat.full.decode(#"""
+        {"reply": "", "song_command": null, "ops": [
+          {"action": "update_track", "bpm": null, "key": null, "style": null, "progression": null, "track": \#(sent), "track_id": null, "bars": null, "sections": [], "seconds": 0, "section": ""},
+          {"action": "add_track", "bpm": null, "key": null, "style": null, "progression": null, "track": \#(new), "track_id": null, "bars": null, "sections": [], "seconds": 0, "section": ""}
+        ]}
+        """#, song: SongView(song)).intent
+        #expect(intent.ops[0].track?.dial.intensity == 0.5 && intent.ops[0].track?.volume == 0.3 && intent.ops[1].track?.dials == nil)
+        #expect(applyOps(song, intent.ops, takes: []).song.tracks[0].dial.intensity == 0.5)
+        #expect(!IntentShape.actions.contains("set_swing") && IntentShape.actions.count == Action.allCases.count - 1)
     }
 }

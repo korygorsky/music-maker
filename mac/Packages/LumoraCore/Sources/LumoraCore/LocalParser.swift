@@ -132,7 +132,29 @@ private let fxRules: [(JSRegex, @Sendable (inout Track, String) -> Void, String)
     (JSRegex("\\b(louder|turn (it )?up|more of)\\b"), { t, _ in t.volume = min(1, t.volume + 0.15) }, "louder"),
     (JSRegex("\\b(quieter|softer|turn (it )?down|less of)\\b"), { t, _ in t.volume = max(0.05, t.volume - 0.15) }, "quieter"),
     (JSRegex("\\bswing"), { t, _ in t.swing = 0.5 }, "swing"),
+    // The dials (Dials): how a part plays what it plays.
+    (JSRegex("\\b(busier|busy|more (going on|notes|complex\\w*|movement))\\b"), { t, _ in t.dial.complexity = turned(t.dial.complexity, up: true) }, "busier"),
+    (JSRegex("\\b(simpler|simplify|sparser|sparse|less busy|fewer notes)\\b"), { t, _ in t.dial.complexity = turned(t.dial.complexity, up: false) }, "simpler"),
+    (JSRegex("\\b(harder|heavier|more (energy|aggressive|attack|power)|energetic|hit (it )?harder)\\b"), { t, _ in t.dial.intensity = turned(t.dial.intensity, up: true) }, "harder"),
+    (JSRegex("\\b(gentler|gentle|gently|lighter|delicate|less (energy|aggressive))\\b"), { t, _ in t.dial.intensity = turned(t.dial.intensity, up: false) }, "gentler"),
+    (JSRegex("\\b(laid[ -]?back|lazy|lazier|behind the beat|relaxed|dragging)\\b"), { t, _ in t.dial.feel = turned(t.dial.feel, up: true) }, "laid back"),
+    (JSRegex("\\b(pushing|push it|pushy|ahead of the beat|urgent|rushing)\\b"), { t, _ in t.dial.feel = turned(t.dial.feel, up: false) }, "pushing"),
+    // "Too stiff" asks for the opposite.
+    (JSRegex("(?<!too )(?<!less )(?<!so )\\b(stiff|stiffer|robotic|mechanical|quantized|on the grid)\\b"), { t, _ in t.humanize = 0 }, "stiff"),
+    (JSRegex("\\b(looser|loose|loosen\\w*|more human|human feel|(too|less|so) (stiff|robotic|mechanical))\\b"), { t, _ in t.humanize = more(t.humanize) }, "looser"),
 ]
+
+/// A dial a notch up or down: half its travel.
+private func turned(_ v: Double, up: Bool) -> Double { up ? min(1, v + 0.5) : max(-1, v - 0.5) }
+
+// Said of the whole song, with no part named: the key's mode, the chords' colour, the shared swing.
+private let darkerWords = JSRegex("\\b(darker|sadder|moodier|gloomier|more (sad|dark|melanchol\\w*))\\b")
+private let brighterWords = JSRegex("\\b(brighter|happier|sunnier|more (happy|uplifting|cheerful))\\b")
+private let richerWords = JSRegex("\\b(jazzier|jazzy|richer|lusher|fancier|more (colou?r|sophisticated))\\b( chords)?")
+private let plainerWords = JSRegex("\\b((plainer|simpler|plain|basic|simple)( the)? chords|simplify the chords|plainer|less jazzy)\\b")
+private let bounceWords = JSRegex("\\b(more bounce|bounce|bouncy|bouncier|shuffle|shuffled|swing\\w*|swung)\\b")
+private let straightWords = JSRegex("\\b(straight|straighten|no (swing|bounce|shuffle)|less (swing|bounce|shuffle))\\b")
+private let fillsWords = JSRegex("\\b(drum )?fills?\\b")
 
 private func more(_ v: Double) -> Double { min(1, max(v + 0.35, 0.5)) }
 
@@ -349,9 +371,51 @@ public func parseLocally(_ transcript: String, song: Song, context ctx: LocalCon
         ?? sungPart.flatMap { tracks[$0.id] }
         ?? touched.ids.compactMap { tracks[$0] }.first { $0.role != .perc }
         ?? fallbackTarget()
+    // --- said of the whole song: darker and brighter, richer and plainer chords, the shared swing ---
+    var partText = text
+    func claim(_ words: JSRegex) -> Bool {
+        guard words.test(partText) else { return false }
+        partText = words.replace(partText, with: "", all: true)
+        return true
+    }
+    let songKey = parseKey(song.key)
+    if progression == nil {
+        // Chords are named ("simpler chords") or it's a word only chords take ("jazzier").
+        let richer = claim(plainerWords) ? false : claim(richerWords) ? true : nil
+        if let richer {
+            let chords = song.progression.map { ChordSlot(chord: chordSymbol($0.chord, richer: richer, in: songKey), bars: $0.bars) }
+            if chords != song.progression { ops.append(Op(.setProgression, progression: chords)) }
+            said.append(chords == song.progression ? "the chords are as \(richer ? "rich" : "plain") as they go" : "\(richer ? "richer" : "plainer") chords: \(chords.map(\.chord).joined(separator: " → "))")
+        }
+    }
+    if mentioned == nil {
+        // With a part named these are its sound: "a darker pad" closes its filter.
+        if key == nil, let steps = darkerWords.test(partText) ? -1 : brighterWords.test(partText) ? 1 : nil {
+            _ = claim(steps < 0 ? darkerWords : brighterWords)
+            if let name = keyName(songKey, brighterBy: steps) {
+                ops.append(Op(.setKey, key: name))
+                said.append("\(steps < 0 ? "darker" : "brighter"): \(name)")
+            } else {
+                said.append("\(song.key) is as \(steps < 0 ? "dark" : "bright") as it gets")
+            }
+        }
+        if claim(straightWords) {
+            ops.append(Op(.setSwing, amount: 0))
+            said.append("straight, no swing")
+        } else if claim(bounceWords) {
+            ops.append(Op(.setSwing, amount: min(1, max(0.3, (song.swing ?? 0) + 0.25))))
+            said.append("more swing, on everything")
+        }
+    }
+    if claim(fillsWords), let drums = tracks.byRole(.drums) {
+        let none = lessOrNo.test(text)
+        edit(drums.id) { $0.dial.fills = none ? 0 : min(1, max(0.5, $0.dial.fills + 0.25)) }
+        said.append(none ? "no fills" : "more fills")
+    }
+
     if let fxTarget {
         // "Loop the chorus", "in the chorus": a section of the song, not the effect.
-        let fxText = sectionTalk(song)?.replace(text, with: "", all: true) ?? text
+        let fxText = sectionTalk(song)?.replace(partText, with: "", all: true) ?? partText
         for (pattern, apply, label) in fxRules where pattern.test(fxText) {
             edit(fxTarget.id) { apply(&$0, text) }
             said.append(label)

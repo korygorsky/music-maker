@@ -15,7 +15,7 @@ struct CompactAnswer: Decodable {
 
     /// The song's own values, as a `set` on "song" names them.
     enum SongField: String, CaseIterable {
-        case bpm, key, style
+        case bpm, key, style, swing
     }
 
     /// A part's values, as a `set` names them. The effects come after these, as "fx.reverb" and so on.
@@ -53,7 +53,7 @@ struct CompactAnswer: Decodable {
     var ops: [Edit]
     var command: Command
 
-    static let trackFields = TrackField.allCases.map(\.rawValue) + Fx.fields.map { "fx.\($0.name)" }
+    static let trackFields = TrackField.allCases.map(\.rawValue) + Dials.fields.map(\.name) + Fx.fields.map { "fx.\($0.name)" }
     static let fields = SongField.allCases.map(\.rawValue) + trackFields + VerbField.allCases.map(\.rawValue)
     static let commands = ["none"] + SongCommand.Kind.allCases.map(\.rawValue)
 
@@ -114,6 +114,8 @@ struct CompactAnswer: Decodable {
                 case .bpm:
                     if let bpm = Double(change.to), bpm.isFinite { ops.append(Op(.setTempo, bpm: bpm)) } else { notes.append("bpm \(change.to)") }
                 case .key: ops.append(Op(.setKey, key: change.to))
+                case .swing:
+                    if let swing = Double(change.to), swing.isFinite { ops.append(Op(.setSwing, amount: swing)) } else { notes.append("swing \(change.to)") }
                 case .style:
                     style = change.to.trimmingCharacters(in: .whitespaces).lowercased()
                     ops.append(Op(.setStyle, style: change.to))
@@ -170,6 +172,11 @@ struct CompactAnswer: Decodable {
             return true
         }
 
+        if let dial = Dials.fields.first(where: { $0.name == change.field }) {
+            guard let number else { return false }
+            track.dial[keyPath: dial.path] = number
+            return true
+        }
         guard let field = TrackField(rawValue: change.field) else {
             guard let fx = Fx.fields.first(where: { "fx.\($0.name)" == change.field }) else { return false }
             guard let number else { return false }

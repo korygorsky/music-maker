@@ -30,7 +30,7 @@ public enum AnswerFormat: String, Sendable, CaseIterable {
     /// Claude's JSON as LumoraCore's Intent. `notes` names what in the answer couldn't be used.
     func decode(_ json: String, song: SongView) throws -> (intent: Intent, notes: [String]) {
         switch self {
-        case .full: (try IntentShape.decode(json), [])
+        case .full: (try IntentShape.decode(json, keepingDialsOf: song), [])
         case .compact: try JSONDecoder().decode(CompactAnswer.self, from: Data(json.utf8)).intent(for: song)
         }
     }

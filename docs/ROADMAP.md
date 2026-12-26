@@ -138,6 +138,13 @@ In this order; items 5 to 7 can run side by side once 4 is in.
 1. *Dials under the words.* Each part gets busier/simpler, harder/gentler, fills, feel and one shared
    swing; the key gets a darker/brighter dial; chords are stored relative to the key with a
    plain/rich dial. Research items 3 and 6, with its table of plain words as the map.
+   *Built 2026-12-26, with one part parked.* The dials play, the offline rules turn them from every plain
+   word in the table's first six rows, and Claude turns them in the compact answer format (14 of 14
+   cases). The format the app uses can't: its schema is at the size Claude accepts, and four more
+   numbers were refused. Until the app moves to the compact format (it needs a whole-set run to
+   decide, about $3) or room is made, Claude in the app reaches darker/brighter and richer/plainer
+   chords only, and keeps a part's dials when it edits the part. Chords are still stored as written,
+   not relative to the key.
 2. *Auditions.* "Try a few" for any part, sound, chord loop or groove. Pick by voice or by click.
 3. *The producer talks back.* Names each change with its real term; "you could say" follows the
    selection; "what can I say?"; "what's missing?" with one suggestion to try.

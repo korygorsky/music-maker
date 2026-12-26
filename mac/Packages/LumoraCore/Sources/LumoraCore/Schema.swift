@@ -148,6 +148,31 @@ public struct Fx: Codable, Equatable, Hashable, Sendable {
     }
 }
 
+/// How a part plays what it plays, as a few dials that plain words turn: "busier", "harder", "more fills",
+/// "laid back". Zero is the part as its pattern has it.
+public struct Dials: Equatable, Hashable, Sendable {
+    /// Simpler (-1) to busier (1): the weaker notes between the beats drop out, or quiet ones come in.
+    public var complexity: Double
+    /// Gentler (-1) to harder (1): how hard every note is played.
+    public var intensity: Double
+    /// Drum fills, none (0) to every other bar (1).
+    public var fills: Double
+    /// Pushing ahead of the beat (-1) to laid back behind it (1).
+    public var feel: Double
+
+    public init(complexity: Double = 0, intensity: Double = 0, fills: Double = 0, feel: Double = 0) {
+        self.complexity = complexity
+        self.intensity = intensity
+        self.fills = fills
+        self.feel = feel
+    }
+
+    /// The dials by name, with how far each turns.
+    public static var fields: [(name: String, path: WritableKeyPath<Dials, Double>, range: ClosedRange<Double>)] {
+        [("complexity", \.complexity, -1...1), ("intensity", \.intensity, -1...1), ("fills", \.fills, 0...1), ("feel", \.feel, -1...1)]
+    }
+}
+
 public struct Track: Codable, Equatable, Hashable, Sendable {
     public var id: String
     public var role: Role
@@ -168,8 +193,29 @@ public struct Track: Codable, Equatable, Hashable, Sendable {
     @Nullable public var melodyId: String?
     /// Words a vocal sings; nil sings the words of its take.
     @Nullable public var lyrics: String?
+    // The part's dials (Dials), each written beside the track's other values and only when it's turned. They
+    // aren't one object in the file because every shape Claude's answer can take counts against a limit.
+    @IfPresent private var complexity: Double?
+    @IfPresent private var intensity: Double?
+    @IfPresent private var fills: Double?
+    @IfPresent private var feel: Double?
 
-    public init(id: String, role: Role, instrument: Instrument, pattern: Pattern, steps: String?, octave: Int, transpose: Int, volume: Double, muted: Bool, rate: Rate, humanize: Double, swing: Double, fx: Fx, melodyId: String?, lyrics: String?) {
+    /// The dials, turned or not.
+    public var dial: Dials {
+        get { Dials(complexity: complexity ?? 0, intensity: intensity ?? 0, fills: fills ?? 0, feel: feel ?? 0) }
+        set {
+            func written(_ value: Double) -> Double? { value == 0 ? nil : value }
+            (complexity, intensity, fills, feel) = (written(newValue.complexity), written(newValue.intensity), written(newValue.fills), written(newValue.feel))
+        }
+    }
+
+    /// The dials when any is turned; nil is all of them at zero.
+    public var dials: Dials? {
+        get { dial == Dials() ? nil : dial }
+        set { dial = newValue ?? Dials() }
+    }
+
+    public init(id: String, role: Role, instrument: Instrument, pattern: Pattern, steps: String?, octave: Int, transpose: Int, volume: Double, muted: Bool, rate: Rate, humanize: Double, swing: Double, fx: Fx, melodyId: String?, lyrics: String?, dials: Dials? = nil) {
         self.id = id
         self.role = role
         self.instrument = instrument
@@ -185,12 +231,14 @@ public struct Track: Codable, Equatable, Hashable, Sendable {
         self.fx = fx
         self.melodyId = melodyId
         self.lyrics = lyrics
+        self.dials = dials
     }
+
 
     enum CodingKeys: String, CodingKey {
         case id, role, instrument, pattern, steps, octave, transpose, volume, muted, rate, humanize, swing, fx
         case melodyId = "melody_id"
-        case lyrics
+        case lyrics, complexity, intensity, fills, feel
     }
 
     /// Whether the track plays a sung take rather than its own pattern.
@@ -218,8 +266,10 @@ public struct Song: Codable, Equatable, Hashable, Sendable {
     public var playing: Bool
     /// The song's sections (Sections.swift). Nil: the loop is the whole song, and is written as it always was.
     @IfPresent public var form: SongForm?
+    /// One swing for every part, 0 (straight) to 1. Nil: each part keeps its own.
+    @IfPresent public var swing: Double?
 
-    public init(bpm: Double, key: String, style: String, progression: [ChordSlot], tracks: [Track], playing: Bool, form: SongForm? = nil) {
+    public init(bpm: Double, key: String, style: String, progression: [ChordSlot], tracks: [Track], playing: Bool, form: SongForm? = nil, swing: Double? = nil) {
         self.bpm = bpm
         self.key = key
         self.style = style
@@ -227,6 +277,7 @@ public struct Song: Codable, Equatable, Hashable, Sendable {
         self.tracks = tracks
         self.playing = playing
         self.form = form
+        self.swing = swing
     }
 }
 
@@ -238,6 +289,7 @@ public struct SongView: Codable, Equatable, Sendable {
     public var progression: [ChordSlot]
     public var tracks: [Track]
     @IfPresent public var form: SongForm?
+    @IfPresent public var swing: Double?
 
     public init(_ song: Song) {
         bpm = song.bpm
@@ -246,6 +298,7 @@ public struct SongView: Codable, Equatable, Sendable {
         progression = song.progression
         tracks = song.tracks
         form = song.form
+        swing = song.swing
     }
 }
 
@@ -264,6 +317,7 @@ public enum Action: String, Codable, CaseIterable, Sendable {
     case setSections = "set_sections"
     case arrangeSong = "arrange_song"
     case loopSection = "loop_section"
+    case setSwing = "set_swing"
 }
 
 /// One edit, as one flat object with nullable fields (structured outputs handle a single shape most reliably).
@@ -280,9 +334,10 @@ public struct Op: Codable, Equatable, Sendable {
     @IfPresent public var sections: [Section]? // set_sections: the whole form, in order
     @IfPresent public var seconds: Double? // arrange_song: how long the song should run
     @IfPresent public var section: String? // loop_section: the section to stay on (nil: play the song through)
+    @IfPresent public var amount: Double? // set_swing: how much, 0-1
 
     /// makeOp: every field not given is nil.
-    public init(_ action: Action, bpm: Double? = nil, key: String? = nil, style: String? = nil, progression: [ChordSlot]? = nil, track: Track? = nil, trackId: String? = nil, bars: Int? = nil, sections: [Section]? = nil, seconds: Double? = nil, section: String? = nil) {
+    public init(_ action: Action, bpm: Double? = nil, key: String? = nil, style: String? = nil, progression: [ChordSlot]? = nil, track: Track? = nil, trackId: String? = nil, bars: Int? = nil, sections: [Section]? = nil, seconds: Double? = nil, section: String? = nil, amount: Double? = nil) {
         self.action = action
         self.bpm = bpm
         self.key = key
@@ -294,12 +349,13 @@ public struct Op: Codable, Equatable, Sendable {
         self.sections = sections
         self.seconds = seconds
         self.section = section
+        self.amount = amount
     }
 
     enum CodingKeys: String, CodingKey {
         case action, bpm, key, style, progression, track
         case trackId = "track_id"
-        case bars, sections, seconds, section
+        case bars, sections, seconds, section, amount
     }
 }
 

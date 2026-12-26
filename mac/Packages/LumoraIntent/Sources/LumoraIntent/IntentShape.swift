@@ -22,6 +22,17 @@ enum IntentShape {
     }()
 
     /// Claude's JSON as LumoraCore's Intent, decoded and validated as LumoraCore reads any intent.
+    /// A changed track comes back whole and this format has nowhere to write a part's dials, so each keeps the
+    /// dials it has in `song`: an edit by Claude doesn't turn them back to zero.
+    static func decode(_ json: String, keepingDialsOf song: SongView) throws -> Intent {
+        var intent = try decode(json)
+        for i in intent.ops.indices {
+            guard let track = intent.ops[i].track, let now = song.tracks.first(where: { $0.id == slug(track.id) }) else { continue }
+            intent.ops[i].track?.dial = now.dial
+        }
+        return intent
+    }
+
     static func decode(_ json: String) throws -> Intent {
         var intent = try JSONDecoder().decode(Intent.self, from: Data(json.utf8))
         // The form's fields are never null in the answer: each means something only on its own action.
@@ -72,8 +83,11 @@ enum IntentShape {
         .init("song_command", songCommand, "save, open or start a song, or undo, redo or go back; null for anything else", nullable: true),
     ])
 
+    /// The actions this format can ask for: all but the shared swing, which has no field to be written in.
+    static let actions = Action.allCases.filter { $0 != .setSwing }.map(\.rawValue)
+
     static let op = Shape.object("Op", [
-        .init("action", .choice("Action", Action.allCases.map(\.rawValue))),
+        .init("action", .choice("Action", actions)),
         .init("bpm", .number, "set_tempo", nullable: true),
         .init("key", .string, "set_key, e.g. 'D minor'", nullable: true),
         .init("style", .string, "set_style, e.g. 'disco', 'house', 'lofi'", nullable: true),
@@ -116,6 +130,9 @@ enum IntentShape {
         .init("rate", .choice("Rate", Rate.allCases.map(\.rawValue)), "note rate for arp tracks"),
         .init("humanize", .number, "0-1 timing and velocity looseness; 'live' feel is 0.4-0.7"),
         .init("swing", .number, "0-1 swing of the off 16ths"),
+        // No dials (complexity, intensity, fills, feel) and no set_swing: this shape is at the size Claude
+        // accepts. Four plain numbers here, even with lyrics made non-nullable to pay for them, were refused
+        // ("the compiled grammar is too large", 2026-12-26). The compact format has them.
         .init("fx", fx),
         .init(
             "melody_id", .string,

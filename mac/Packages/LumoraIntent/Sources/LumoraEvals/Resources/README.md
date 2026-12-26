@@ -44,6 +44,8 @@ when the set is read, and so is a field or a check that doesn't exist: a misspel
 | `key(F# minor)`, `mode(minor, dorian)` | the key is one of those; its mode is one of those |
 | `darker`, `brighter` | the key's mode moved that way (phrygian, minor, dorian, mixolydian, major, lydian) |
 | `moreMinor`, `lessMinor` | more, or fewer, of the loop's bars are on a minor chord |
+| `richer`, `plainer` | the loop's chords keep their roots and have more notes (sevenths, ninths), or fewer |
+| `moreSwing`, `lessSwing` | the song's shared swing rose, or fell |
 | `chords(Dm7:2, Fmaj7, G)` | the loop plays those chords, bar for bar |
 | `loopBars(4)`, `style(disco)`, `playing`, `stopped` | as they read |
 | `has(bass)` | there is such a part |
@@ -51,7 +53,7 @@ when the set is read, and so is a field or a check that doesn't exist: a misspel
 | `adds(1)` | exactly that many parts are new |
 | `gone(arp)`, `heard(arp)` | it was taken out or muted; it's there and not muted |
 | `is(bass.pattern, walking, live)` | the value is one of those |
-| `up(keys.fx.reverb)`, `down(all.volume)` | the number rose, or fell (fields: volume, octave, transpose, humanize, swing, rate, fx.reverb, fx.delay, fx.phaser, fx.leslie, fx.chorus, fx.distortion, fx.filter) |
+| `up(keys.fx.reverb)`, `down(all.volume)` | the number rose, or fell (fields: volume, octave, transpose, humanize, swing, complexity, intensity, fills, feel, rate, fx.reverb, fx.delay, fx.phaser, fx.leslie, fx.chorus, fx.distortion, fx.filter) |
 | `between(arp.octave, 5, 6)` | the number is in that range |
 | `sections(3, 12)`, `section(verse)`, `seconds(100, 140)` | the song has that many sections; one called that; runs that long |
 | `silentIn(verse, bass)`, `heardIn(chorus, bass)` | the part sits out of, or plays in, every section called that |

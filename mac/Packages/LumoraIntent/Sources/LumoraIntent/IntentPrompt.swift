@@ -84,9 +84,30 @@ Send no ops with undo, redo or back.
         var melody: String
         var melodyCleared: String
         var sections: String
+        /// What a part's dials are and the plain words that turn them: only in the format that can write them.
+        var dials = ""
+        var dialWords = ""
 
         static let full = Words(none: "null", melody: "melody_id", melodyCleared: "melody_id then goes null", sections: "set_sections")
-        static let compact = Words(none: "\"none\"", melody: "melody", melodyCleared: "and melody to \"none\"", sections: "a sections op")
+        static let compact = Words(
+            none: "\"none\"", melody: "melody", melodyCleared: "and melody to \"none\"", sections: "a sections op",
+            dials: """
+
+            - complexity, intensity, fills, feel: how a part plays its pattern, each 0 for the pattern as it is (the song
+              shows only the ones that are turned). complexity -1 to 1 (simpler: the notes between the beats drop out;
+              busier: quiet extra notes come in). intensity -1 to 1 (gentler to harder). fills 0 to 1, drums only (0.5 a
+              fill every four bars, 1 every other bar). feel -1 to 1 (pushing ahead of the beat to laid back behind it).
+            """,
+            dialWords: """
+
+            - Plain words for how a part plays turn its dials by about 0.5: "busier" / "simpler" = complexity; "harder" /
+              "gentler" / "more energy" = intensity; "more fills" = fills on the drums; "laid back" / "lazy" = feel up,
+              "pushing" / "urgent" = feel down; "stiff" / "robotic" = humanize 0. With no part named: the drums, or the
+              part they changed last. Keep the pattern unless they ask for another.
+            - "more bounce" / "swing it" / "shuffle" with no part named: set swing on "song", one swing for every part,
+              0-1 (up by about 0.25; "straight" = 0). song.swing is there once it has been set.
+            """
+        )
     }
 
     /// How to hear requests and what a part can be: the same advice in either format.
@@ -100,7 +121,7 @@ Tracks:
 - id: short and stable ("chords", "bass", "keys", "arp", "drums", "tambourine", "lead", "vocal").
 - octave: \(octaveGuide). volume 0-1 (0.4-0.8 typical). transpose: semitones,
   only for parts playing a sung take. rate: arp speed. humanize 0-1: timing/velocity looseness. swing 0-1.
-- fx (all 0-1): reverb, delay, phaser, leslie (rotary speaker), chorus, distortion, filter (1 = open, lower = darker).
+- fx (all 0-1): reverb, delay, phaser, leslie (rotary speaker), chorus, distortion, filter (1 = open, lower = darker).\(words.dials)
 - steps: optional rhythm override, 16 chars per bar of x (accent) o (hit) g (ghost) . (rest) - (hold the note
   before); \(words.none) to use the pattern. Notes on a pattern are short (stabs); "let it ring", "hold the notes",
   "longer notes", "legato" means holding them: pattern sustained for a chord held its whole length, or steps
@@ -120,6 +141,10 @@ How to hear requests:
   Change existing parts to fit a new style only when it's obvious they want that.
 - "more live" / "played" / "real": live_bass + pattern live for bass, kit_live + live_groove for drums,
   humanize 0.4-0.7. "House piano" = keys track, house_piano, house_stabs.
+- "darker" / "sadder" / "brighter" / "happier" with no part named: the key, same tonic, one mode along
+  phrygian, minor, dorian, mixolydian, major, lydian (darkest first). Said of a part, it is that part's filter.
+- "jazzier" / "richer chords": the same chords with sevenths (then ninths). "plainer" / "simpler chords": the
+  same chords without them. Send the whole loop.\(words.dialWords)
 - "arpeggiator ... sparkling on top": arp track, sparkle, octave 5-6, rate 1/16, some delay and reverb.
 - "Leslie" = leslie 0.6-0.9. "a kind of phaser" = phaser ~0.5. "more X" raises it by ~0.3; "no X" sets 0.
 - A tambourine, shaker, clap, cowbell, conga: a perc track with that instrument, id = the instrument name.
@@ -141,7 +166,7 @@ How to hear requests:
     }
 
     private static let fullEnd = """
-Available actions: \(Action.allCases.map(\.rawValue).joined(separator: ", ")). \
+Available actions: \(IntentShape.actions.joined(separator: ", ")). \
 Valid patterns overall: \(Pattern.allCases.map(\.rawValue).joined(separator: ", ")).
 """
 
@@ -158,7 +183,8 @@ Return:
 - command: {do: "none", name: ""} unless they ask to save, open or start a song.
 
 Every op has the same five fields: do, on, set, chords, sections. Leave the ones an op doesn't use empty ("" or []).
-- do "set", on "song", set [{field, to}]: bpm, key ("D minor") or style ("disco"). `to` is always text.
+- do "set", on "song", set [{field, to}]: bpm, key ("D minor"), style ("disco") or swing ("0.4": one swing for
+  every part, 0 straight to 1). `to` is always text.
   key: the app moves the chords into the new key itself. Same mode: same chords, new key. Between major and
   minor: the key's own chords take the new key's quality, borrowed chords (and the major V in minor) keep
   theirs. Same notes (D minor to F major): the chords stay. For a key change set the key alone; add a chords

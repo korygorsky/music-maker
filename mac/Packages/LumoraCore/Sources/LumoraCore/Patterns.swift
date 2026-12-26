@@ -222,9 +222,11 @@ public struct Arrangement: Sendable {
         let play: Play
         /// stringHash(track.id), so two tracks don't drift in lockstep.
         let salt: Int
+        let dials: Dials
 
         init(_ track: Track, takes: [String: MelodyTake], middleNotes: [String: Int]) {
             self.track = track
+            dials = track.dial
             salt = stringHash(track.id)
             if track.playsTake {
                 // A take with no notes, or no bars (which never lines up with a step), plays nothing.
@@ -303,7 +305,49 @@ public struct Arrangement: Sendable {
             fill = step >= from && !(sitsOut && next.silent.contains(track.id))
         }
         if sitsOut, !fill { return [] }
-        return rawEvents(part, absStep, step, fill: fill).map { feel($0, part, absStep, step) }
+        if case .drums = part.play, !sitsOut { fill = fill || dialledFill(part, absStep) }
+        let played = rawEvents(part, absStep, step, fill: fill)
+        // A fill is played whole, whatever the dial.
+        return (fill ? played : thinnedOrFilled(played, part, absStep, step)).map { feel($0, part, absStep, step) }
+    }
+
+    /// The fills dial: the last bar of every eight, every four, or every other bar is a fill.
+    private func dialledFill(_ part: Part, _ absStep: Int) -> Bool {
+        let fills = part.dials.fills
+        guard fills > 0, absStep >= 0 else { return false }
+        let every = fills >= 0.75 ? 2 : fills >= 0.4 ? 4 : 8
+        return (absStep / stepsPerBar + 1) % every == 0
+    }
+
+    /// The busier/simpler dial. Simpler drops what's played between the beats, the sixteenths first and then
+    /// the off-beat eighths; busier puts quiet notes into the gaps there. The same steps every time round.
+    private func thinnedOrFilled(_ played: [StepEvent], _ part: Part, _ absStep: Int, _ step: Int) -> [StepEvent] {
+        let busy = part.dials.complexity
+        guard busy != 0, step % 4 != 0 else { return played }
+        if case .take = part.play { return played } // a sung line is what was sung
+        let weight = step % 2 == 0 ? 0.66 : 0.33 // how much the step matters; the beat itself is never touched
+        let chance = hash(mod(absStep, loopSteps), part.salt + 31)
+        if busy < 0 { return -busy > weight * (0.75 + 0.25 * chance) ? [] : played }
+        guard played.isEmpty, chance < busy * (step % 2 == 0 ? 0.25 : 0.5) else { return played }
+        return ghost(part, absStep, step)
+    }
+
+    /// A quiet extra note for a busier part: the chord or its root again, a brushed hat or snare.
+    private func ghost(_ part: Part, _ absStep: Int, _ step: Int) -> [StepEvent] {
+        let quiet = 0.3
+        let track = part.track
+        switch part.play {
+        case .chords:
+            // Not over a chord that's being held.
+            guard track.pattern != .sustained || !(track.steps ?? "").isEmpty, let at = chord(at: absStep) else { return [] }
+            return [.note(NoteEvent(midis: voicing(slotIndex: at.slotIndex, center: center(track)), len: 1, velocity: quiet, offset: 0))]
+        case .bass:
+            guard let at = chord(at: absStep) else { return [] }
+            return [.note(NoteEvent(midis: [bassRoot(at.chord.bass, octave: track.octave)], len: 1, velocity: quiet, offset: 0))]
+        case .drums: return [.hit(HitEvent(hit: step % 2 == 0 ? .snare : .chh, velocity: quiet * 0.8, offset: 0))]
+        case .perc: return [.hit(HitEvent(hit: .perc, velocity: quiet, offset: 0))]
+        case .arp, .take, .silent: return []
+        }
     }
 
     private func rawEvents(_ part: Part, _ absStep: Int, _ step: Int, fill: Bool) -> [StepEvent] {
@@ -426,14 +470,22 @@ public struct Arrangement: Sendable {
         return isHit(ch) ? [.hit(HitEvent(hit: .perc, velocity: velocities[ch] ?? 0.7, offset: 0))] : []
     }
 
-    /// Swing pushes the off 16ths late; humanize nudges timing and velocity by a fixed pseudo-random amount.
+    /// How far the feel dial moves a part off the beat at full turn, in steps: about 25 ms at 120 bpm.
+    static let feelSteps = 0.2
+    /// How much harder, or gentler, the intensity dial plays at full turn.
+    static let intensityGain = 0.4
+
+    /// Swing pushes the off 16ths late (the song's shared swing when it has one, else the part's own); humanize
+    /// nudges timing and velocity by a fixed pseudo-random amount; the feel dial sits the part behind or ahead
+    /// of the beat, and the intensity dial plays it harder or gentler.
     private func feel(_ e: StepEvent, _ part: Part, _ absStep: Int, _ step: Int) -> StepEvent {
-        var offset = e.offset
-        if step % 2 == 1 { offset += part.track.swing * 0.33 }
+        var offset = e.offset + part.dials.feel * Self.feelSteps
+        if step % 2 == 1 { offset += (song.swing ?? part.track.swing) * 0.33 }
         let h = part.track.humanize
         let salt = part.salt
         if h > 0 { offset += (hash(absStep, salt + 11) - 0.5) * h * 0.3 }
-        let velocity = min(1, max(0, e.velocity * (1 - h * 0.35 * hash(absStep, salt + 23))))
+        let played = e.velocity * (1 + part.dials.intensity * Self.intensityGain)
+        let velocity = min(1, max(0, played * (1 - h * 0.35 * hash(absStep, salt + 23))))
         switch e {
         case .note(var n):
             n.offset = offset
