@@ -1,6 +1,14 @@
 import LumoraCore
 import Synchronization
 
+/// The two ways the one scene is dressed.
+public enum TunnelLook: Sendable {
+    /// For making: the parts' names on their lanes, chord names, the bar count, and lanes that can be clicked.
+    case studio
+    /// For the projector: nothing written, and more glow.
+    case stage
+}
+
 /// The tunnel's input: the score to draw the road from and where the song is, the tempo and the loudness (and, for
 /// a source with no score, notes as they sound); the view picks them up once per frame.
 ///
@@ -15,6 +23,7 @@ public final class TunnelInput: Sendable {
         var position: @Sendable (Double) -> Double? = { _ in nil }
         var shown: [(score: Score, arrival: Arrival)] = []
         var voice: Double?
+        var look = TunnelLook.studio
     }
 
     /// What one frame takes in.
@@ -28,6 +37,7 @@ public final class TunnelInput: Sendable {
         var shown: [(score: Score, arrival: Arrival)] = []
         /// The pitch being sung, as a MIDI note with its fraction; nil when nobody is.
         var voice: Double? = nil
+        var look = TunnelLook.studio
     }
 
     private let state = Mutex(State())
@@ -74,6 +84,9 @@ public final class TunnelInput: Sendable {
         state.withLock { $0.voice = pitch.flatMap { $0.isFinite ? $0 : nil } }
     }
 
+    /// How the scene is dressed from the next frame on.
+    public func setLook(_ look: TunnelLook) { state.withLock { $0.look = look } }
+
     /// Asks `source` where the song is, in steps and parts of a step, at the moment a frame is seen (host-clock
     /// seconds), once for every frame drawn, on the thread that draws. Nil while the song is stopped. The road
     /// is tied to this: it should be the position as heard, after the output's delay.
@@ -83,11 +96,11 @@ public final class TunnelInput: Sendable {
 
     /// Everything due by `frameTime` (host seconds), minus notes too late to draw.
     func take(dueBy frameTime: Double) -> Frame {
-        let (notes, bpm, energy, position, shown, voice) = state.withLock { state in
+        let (notes, bpm, energy, position, shown, voice, look) = state.withLock { state in
             defer { state.shown.removeAll() }
-            return (NoteRelease.takeDue(from: &state.pending, by: frameTime), state.bpm, state.energy, state.position, state.shown, state.voice)
+            return (NoteRelease.takeDue(from: &state.pending, by: frameTime), state.bpm, state.energy, state.position, state.shown, state.voice, state.look)
         }
-        return Frame(notes: notes, bpm: bpm, energy: min(max(energy(), 0), 1), position: position(frameTime), shown: shown, voice: voice)
+        return Frame(notes: notes, bpm: bpm, energy: min(max(energy(), 0), 1), position: position(frameTime), shown: shown, voice: voice, look: look)
     }
 }
 

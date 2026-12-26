@@ -48,6 +48,18 @@ extension Highway {
             ))
         }
         if let here = whereabouts(at: position) { Self.count(here, aspect: aspect, into: &labels) }
+        laneNames(into: &labels)
+    }
+
+    /// Each part's name on its lane, just this side of the line; a muted part's is dim.
+    private func laneNames(into labels: inout [Label]) {
+        for (lane, part) in lanes.enumerated() {
+            let (left, width) = edges(ofLane: lane)
+            labels.append(Label(
+                text: Self.title(part), place: .world([left + width / 2, Self.roadY + 0.1, Self.strikeZ + Self.nearEnd / 2]),
+                height: min(0.14, width * 0.22), color: SIMD4(repeating: isMuted(part) ? 0.3 : Glass.ink)
+            ))
+        }
     }
 
     /// A chord to come, standing left of the road at the bar it starts on. It dims as it reaches the line, where

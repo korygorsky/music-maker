@@ -46,6 +46,7 @@ struct TunnelSimulation {
     static let mostStepsAFrame = 4.0
     static let wobble = 0.5
     private var isStopped = true
+    private(set) var look = TunnelLook.studio
     /// The sung pitch of the last moments.
     private(set) var trail = VoiceTrail()
     /// What the background's colours are multiplied by; it eases toward the colour of the section the line is in.
@@ -74,14 +75,18 @@ struct TunnelSimulation {
         }
     }
 
+    /// How much more the stage look glows.
+    static let stageGlow: Float = 0.25
+
     var bloomStrength: Float {
-        0.55 + energy * 0.4 + kick * 0.25
+        0.55 + energy * 0.4 + kick * 0.25 + (look == .stage ? Self.stageGlow : 0)
     }
 
     /// One frame: take in the frame's input (tempo and loudness first, so new blocks move at the new tempo; then
     /// the notes), then move everything on by `dt`.
     mutating func advance(taking frame: TunnelInput.Frame, dt: Double) {
         bpm = frame.bpm
+        look = frame.look
         energyTarget = frame.energy
         for note in frame.notes { apply(note) }
         for shown in frame.shown { highway.show(shown.score, shown.arrival) }

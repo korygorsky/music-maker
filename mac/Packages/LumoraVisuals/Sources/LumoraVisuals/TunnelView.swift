@@ -16,20 +16,27 @@ public struct TunnelView: NSViewRepresentable {
     public let input: TunnelInput
     /// Called about once a second with frame-rate and timing numbers; for a debug overlay or the console.
     public var onStats: (@MainActor (TunnelStats) -> Void)?
+    /// Called when the picture is clicked, with the part whose lane was under the click (studio look), or nil.
+    public var onClick: (@MainActor (_ part: String?) -> Void)?
 
-    public init(input: TunnelInput, onStats: (@MainActor (TunnelStats) -> Void)? = nil) {
+    public init(
+        input: TunnelInput, onStats: (@MainActor (TunnelStats) -> Void)? = nil, onClick: (@MainActor (_ part: String?) -> Void)? = nil
+    ) {
         self.input = input
         self.onStats = onStats
+        self.onClick = onClick
     }
 
     public func makeNSView(context: Context) -> TunnelMTKView {
         let view = TunnelMTKView(input: input)
         view.onStats = onStats
+        view.onClick = onClick
         return view
     }
 
     public func updateNSView(_ view: TunnelMTKView, context: Context) {
         view.onStats = onStats
+        view.onClick = onClick
     }
 }
 
@@ -41,6 +48,14 @@ public final class TunnelMTKView: MTKView {
     private static let log = Logger(subsystem: "Lumora", category: "Visuals")
 
     var onStats: (@MainActor (TunnelStats) -> Void)?
+    var onClick: (@MainActor (String?) -> Void)?
+
+    public override func mouseDown(with event: NSEvent) {
+        guard let onClick, bounds.width > 0, bounds.height > 0 else { return super.mouseDown(with: event) }
+        let at = convert(event.locationInWindow, from: nil)
+        let point = SIMD2(Float(at.x / bounds.width) * 2 - 1, Float((isFlipped ? bounds.height - at.y : at.y) / bounds.height) * 2 - 1)
+        onClick(simulation.lane(at: point, aspect: Float(bounds.width / bounds.height)))
+    }
 
     private let input: TunnelInput
     /// Nil only if Metal couldn't start (logged); the view then stays empty.

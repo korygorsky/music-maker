@@ -302,9 +302,30 @@ extension Highway {
     /// Where a mark sits across the road, by its part's lane as the lanes are now; nil when its part has none.
     func place(_ mark: Mark) -> (x: Float, width: Float)? {
         guard let lane = lanes.firstIndex(of: mark.trackID) else { return nil }
-        let width = Layout.laneWidth / Float(lanes.count)
-        let left = -Layout.laneWidth / 2 + width * Float(lane)
+        let (left, width) = edges(ofLane: lane)
         return (left + width * (0.5 + mark.across), max(0.07, width * mark.span))
+    }
+
+    /// A lane's left edge and its width.
+    func edges(ofLane lane: Int) -> (left: Float, width: Float) {
+        let width = Layout.laneWidth / Float(lanes.count)
+        return (-Layout.laneWidth / 2 + width * Float(lane), width)
+    }
+
+    /// How far toward the camera from the line the road still counts as a lane, for names and for clicks.
+    static let nearEnd: Float = 1.2
+
+    /// The part whose lane a point on the road is in: between the lanes' edges, from just this side of the line
+    /// to as far as notes are drawn.
+    func lane(atX x: Float, z: Float) -> String? {
+        guard !lanes.isEmpty, z <= Self.strikeZ + Self.nearEnd, z >= Self.z(stepsAhead: Double(Self.barsAhead * stepsPerBar)) else { return nil }
+        let lane = Int(((x + Layout.laneWidth / 2) / Layout.laneWidth * Float(lanes.count)).rounded(.down))
+        return lanes.indices.contains(lane) && abs(x) <= Layout.laneWidth / 2 ? lanes[lane] : nil
+    }
+
+    /// Whether a part is muted, in the score that plays now.
+    func isMuted(_ part: String) -> Bool {
+        playing.last?.score.tracks.first { $0.id == part }?.muted ?? false
     }
 
     /// A mark as a bar on the road: as long as it lasts, reaching the line as it sounds. The line takes it in: what
