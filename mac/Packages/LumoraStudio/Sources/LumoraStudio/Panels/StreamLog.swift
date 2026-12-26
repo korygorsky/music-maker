@@ -65,12 +65,13 @@ public final class StreamLog {
     func restartClock() { stopwatch.restart() }
 
     /// The line on top: the song, and the last eight seconds.
-    func showSession(_ song: Song) {
+    func showSession(_ song: Song, section: String? = nil) {
         let elapsed = stopwatch.elapsed
         header = StreamPrinter.inline(.object([
             StreamField("session", .string(song.key)),
             StreamField("bpm", .number(song.bpm)),
             StreamField("style", .string(song.style)),
+        ] + (section.map { [StreamField("section", .string($0))] } ?? []) + [
             StreamField("window", .string("\(Self.clock(max(0, elapsed - 8)))-\(Self.clock(elapsed))")),
             StreamField("stream", "live"),
         ]))

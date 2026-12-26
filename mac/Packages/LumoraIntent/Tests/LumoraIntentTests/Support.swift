@@ -9,7 +9,9 @@ import Testing
 /// One case from Golden/requests.json: what the app is asked (`input`), and the request body that goes to Claude
 /// for it (`sent`). `sent` began as what the web app's server sent, recorded before the web app was removed, and
 /// is still written the way the web app wrote it: the system prompt as a text block, the schema with `$ref`s.
-/// `LUMORA_RECORD=1 swift test` writes what Swift sends over the parts of `sent` that no longer match.
+/// Sections came after the web app: the system prompt and the schema were brought up to date by hand for them.
+/// `LUMORA_RECORD=1 swift test` now does that: it writes what Swift sends over the parts of `sent` that no
+/// longer match.
 struct GoldenRequest {
     /// requests.json in the source tree, where a record run writes.
     static let file = GoldenFile("requests.json", layout: .indented)

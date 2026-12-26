@@ -18,6 +18,8 @@ final class Scheduler: Sendable {
         var playing = false
         var nextStep = 0
         var nextStepTime = 0.0 // sample time of `nextStep`
+        /// Where play or a jump last started from: the position doesn't read as before it while its first step waits.
+        var startedAt = 0
         var lastNow: Int64 = 0
         var tracks: [String: Slot] = [:]
         var order: [String] = []
@@ -64,6 +66,7 @@ final class Scheduler: Sendable {
             s.playing = true
             s.epoch += 1
             s.nextStep = 0
+            s.startedAt = 0
             s.nextStepTime = Double(now) + startLead * sampleRate
             s.lastNow = now
         }
@@ -73,6 +76,27 @@ final class Scheduler: Sendable {
         state.withLock { s in
             s.playing = false
             s.epoch += 1
+        }
+    }
+
+    /// Carries on from `step` instead of where it was, `startLead` after `now`. Notes already placed (the next
+    /// tenth of a second) still sound. Does nothing while stopped: play starts from the top.
+    func seek(to step: Int, now: Int64) {
+        state.withLock { s in
+            guard s.playing else { return }
+            s.epoch += 1
+            s.nextStep = max(0, step)
+            s.startedAt = s.nextStep
+            s.nextStepTime = Double(now) + startLead * sampleRate
+            s.lastNow = now
+        }
+    }
+
+    /// Where the transport is at `now`, in steps and parts of a step, for drawing a playhead. Nil while stopped.
+    func position(now: Int64) -> Double? {
+        state.withLock { s in
+            guard s.playing else { return nil }
+            return max(Double(s.startedAt), Double(s.nextStep) - (s.nextStepTime - Double(now)) / stepFrames(s.bpm))
         }
     }
 

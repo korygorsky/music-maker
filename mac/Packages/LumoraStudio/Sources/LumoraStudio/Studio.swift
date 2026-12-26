@@ -44,6 +44,7 @@ public final class Studio {
     public let status = StatusLine()
     public let hud = NoteHud()
     public let chips = TrackChips()
+    public let strip: SongStrip
     public let tapButton: TapButton
     public let micMeter: MicMeter
     @ObservationIgnored public private(set) lazy var songs = SongsPanel(
@@ -104,6 +105,7 @@ public final class Studio {
         scheduler = parts.scheduler
         makeRecognizer = parts.recognizer
         playback = Playback(engine: parts.engine)
+        strip = SongStrip(engine: parts.engine)
         let stream = StreamLog(scheduler: parts.scheduler, clock: parts.clock)
         let tapButton = TapButton(scheduler: parts.scheduler)
         let status = status
@@ -204,7 +206,7 @@ public final class Studio {
 
     /// Keeps the stream's clock moving.
     private func tick() {
-        stream.showSession(session.song)
+        stream.showSession(session.song, section: strip.sectionText)
         _ = scheduler.schedule(after: .seconds(1)) { [weak self] in self?.tick() }
     }
 
@@ -217,7 +219,8 @@ public final class Studio {
         tapButton.showTempo(song.bpm)
         isPlaying = song.playing
         chips.show(song)
-        stream.showSession(song)
+        strip.show(song)
+        stream.showSession(song, section: strip.sectionText)
     }
 
     private func showListenState() {
@@ -264,6 +267,8 @@ public final class Studio {
         stream.fill(entry, StreamField("intent", intent), StreamField("via", .string(turn.interpretation.via)))
         if let notice = turn.notice { stream.notice(notice) }
         if let event = turn.songEvent { log(event) }
+        // Not under someone singing: the take is counting bars from where the song was.
+        if applied.fromTheTop, !takes.isSinging { playback.playFromTheTop() }
         status.answer(turn.answer)
         if let request = turn.record { record(request) } else { showListenState() }
     }
@@ -311,6 +316,9 @@ public final class Studio {
 
     private func log(_ event: SongEvent) {
         guard isStarted else { return }
+        // Another song with sections is heard from its start, not from where the last one had got to.
+        // (No take can be under way: switching songs drops it first, in the document's onSwitch.)
+        if case .opened = event, session.song.form != nil { playback.playFromTheTop() }
         let (action, name) = switch event {
         case .saved(let name): ("session.save", name)
         case .opened(let name): ("session.open", name)
@@ -337,6 +345,14 @@ public final class Studio {
             if !playback.isRunning || session.song.playing { return }
         }
         session.togglePlaying()
+    }
+
+    /// Jumps to the top of a bar along the song strip. Not under someone singing: the take is counting bars
+    /// from where the song was.
+    public func scrub(toBar bar: Int) {
+        guard isStarted, !takes.isSinging else { return }
+        strip.jump(toBar: bar)
+        stream.showSession(session.song, section: strip.sectionText)
     }
 
     /// A chip was clicked: that track goes quiet, or comes back.

@@ -49,6 +49,15 @@ public func describeOp(_ op: Op, before: Song, after: Song) -> JSONValue {
         return obj(action("transport.play"))
     case .stop:
         return obj(action("transport.stop"))
+    case .setSections:
+        if after.sections.isEmpty { return obj(action("arrange.clear")) }
+        return obj(action("arrange.set_sections"), ("sections", sectionList(after)))
+    case .arrangeSong:
+        if after.sections.isEmpty { return obj(action("arrange.build_song"), ("skipped", .string("nothing is playing"))) }
+        return obj(action("arrange.build_song"), ("sections", sectionList(after)), ("length", .string(clockText(songSeconds(after)))))
+    case .loopSection:
+        let looped = after.form?.looping.map { after.sections[$0].name }
+        return obj(action("arrange.loop"), ("section", looped.map(JSONValue.string) ?? .null))
     }
 }
 
@@ -73,4 +82,15 @@ private func describeUpdate(_ t: Track, before: Song) -> JSONValue {
         if prev.muted != t.muted { out.append(JSONMember("muted", .bool(t.muted))) }
     }
     return .object(out)
+}
+
+/// A song's form on one line each: "verse 16".
+private func sectionList(_ song: Song) -> JSONValue {
+    .array((Timeline(song)?.spans ?? []).map { .string("\($0.name) \($0.bars)") })
+}
+
+/// Seconds as a song's length is said: "3:12".
+public func clockText(_ seconds: Double) -> String {
+    let whole = Int(seconds.rounded())
+    return "\(whole / 60):" + (whole % 60 < 10 ? "0" : "") + "\(whole % 60)"
 }

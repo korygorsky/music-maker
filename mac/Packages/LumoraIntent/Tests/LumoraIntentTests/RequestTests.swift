@@ -114,3 +114,26 @@ import Testing
         return blocks.compactMap { $0["text"] as? String }.joined()
     }
 }
+
+/// The form's fields can't be null in Claude's answer (three more nullable fields made its grammar too large
+/// for the API to accept), so an empty value is read as "not used".
+@Suite struct FormFieldTests {
+    private func ops(_ fields: String) throws -> [Op] {
+        try IntentShape.decode(#"{"reply":"ok","ops":[{"bpm":null,"key":null,"style":null,"progression":null,"track":null,"track_id":null,"bars":null,\#(fields)}],"song_command":null}"#).ops
+    }
+
+    @Test func `an empty form field is one the op doesn't use`() throws {
+        #expect(try ops(#""action":"set_tempo","sections":[],"seconds":0,"section":"""#) == [Op(.setTempo)])
+        #expect(try ops(#""action":"arrange_song","sections":[],"seconds":0,"section":"""#) == [Op(.arrangeSong)])
+        #expect(try ops(#""action":"arrange_song","sections":[],"seconds":150,"section":"""#) == [Op(.arrangeSong, seconds: 150)])
+        #expect(try ops(#""action":"loop_section","sections":[],"seconds":0,"section":"verse 2""#) == [Op(.loopSection, section: "verse 2")])
+        #expect(try ops(#""action":"loop_section","sections":[],"seconds":0,"section":"""#) == [Op(.loopSection, section: nil)])
+        // For set_sections, [] is an answer: back to one loop.
+        #expect(try ops(#""action":"set_sections","sections":[],"seconds":0,"section":"""#) == [Op(.setSections, sections: [])])
+    }
+
+    @Test func `no more of the answer's fields may be null than Claude accepted before sections`() throws {
+        let sent = String(decoding: try JSONEncoder().encode(IntentShape.schema), as: UTF8.self)
+        #expect(sent.components(separatedBy: #""type":"null""#).count - 1 == 12)
+    }
+}

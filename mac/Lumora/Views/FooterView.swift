@@ -9,6 +9,13 @@ struct FooterView: View {
     @Environment(\.stage) private var stage
 
     var body: some View {
+        VStack(spacing: 10) {
+            SongStripView(studio: studio)
+            rows
+        }
+    }
+
+    @ViewBuilder private var rows: some View {
         if stage.width >= Self.oneRowWidth {
             // The controls stay in the middle; the tracks and the text box share what's left.
             HStack(alignment: .bottom, spacing: stage.vw(2)) {

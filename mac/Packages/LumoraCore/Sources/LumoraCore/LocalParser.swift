@@ -350,13 +350,24 @@ public func parseLocally(_ transcript: String, song: Song, context ctx: LocalCon
         ?? touched.ids.compactMap { tracks[$0] }.first { $0.role != .perc }
         ?? fallbackTarget()
     if let fxTarget {
-        for (pattern, apply, label) in fxRules where pattern.test(text) {
+        // "Loop the chorus", "in the chorus": a section of the song, not the effect.
+        let fxText = sectionTalk(song)?.replace(text, with: "", all: true) ?? text
+        for (pattern, apply, label) in fxRules where pattern.test(fxText) {
             edit(fxTarget.id) { apply(&$0, text) }
             said.append(label)
         }
     }
 
-    let removeRole = removeWords.test(text) ? mentioned : nil
+    // "Drop the bass in the verse" leaves it out of the verse; the bass stays in the song.
+    let removing = removeWords.test(text)
+    let named = mentioned.map { role in tracks.all.filter { $0.role == role }.map(\.id) } ?? []
+    let form = formRequest(text, song: song, leavingOut: removing ? named : [])
+    let removeRole = removing && form?.leavesOut != true ? mentioned : nil
+    // Left out of a section, the part itself hasn't changed.
+    if form?.leavesOut == true {
+        for id in named { touched.remove(id) }
+        said.removeAll { $0.hasSuffix(" updated") }
+    }
     if let removeRole, let removed = tracks.byRole(removeRole) {
         tracks.delete(removed.id)
         touched.remove(removed.id)
@@ -366,6 +377,10 @@ public func parseLocally(_ transcript: String, song: Song, context ctx: LocalCon
 
     if stopWords.test(text) { ops.append(Op(.stop)) }
     if playWords.test(text) { ops.append(Op(.play)) }
+    if let form {
+        if let op = form.op { ops.append(op) }
+        said.append(form.reply)
+    }
 
     for id in touched.ids {
         guard let track = tracks[id] else { continue }
@@ -374,6 +389,76 @@ public func parseLocally(_ transcript: String, song: Song, context ctx: LocalCon
     if let record { ops.append(record) }
 
     return Intent(reply: said.isEmpty ? "" : JS.capitalize(said.joined(separator: ", ")), ops: ops, songCommand: nil)
+}
+
+// --- the song's form ---
+private let wholeSong = "(?:whole|full|entire|complete) (?:song|track|tune|thing)"
+/// Only a sentence that asks for a song to be made gets one: "make the whole thing louder" doesn't.
+private let arrangeWords = JSRegex("\\b(?:make|turn|build) (?:(?:it|this|that|the loop) )?(?:(?:into|in to) )?(?:a |an )(?:whole |full |entire |complete |proper )?(?:song|track|tune)\\b|\\barrange (?:it|this|the song)\\b|\\bsong structure\\b")
+private let playThroughWords = JSRegex("\\b(?:play|hear) (?:me )?(?:the |it as a )?\(wholeSong)\\b|\\bfrom the top\\b")
+private let oneLoopWords = JSRegex("\\b(?:just|only|back to) the loop\\b|\\b(?:no|remove the|drop the|lose the) (?:sections|arrangement|structure)\\b")
+private let minutesWords = JSRegex("\\b(\\d+(?:\\.\\d+)?|a|one|two|three|four|five|six) ?(?:-| )?(?:and a (half) )?min(?:ute)?s?\\b")
+private let secondsWords = JSRegex("\\b(\\d{2,3}) ?(?:seconds|secs)\\b")
+private let minuteCounts: [String: Double] = ["a": 1, "one": 1, "two": 2, "three": 3, "four": 4, "five": 5, "six": 6]
+
+// Not "just" or "only": "only chorus, no reverb" is about the effect, and "just drop the bass" about the bass.
+private let stayOn = "(?:loop|stay on|keep (?:it )?on|work on)"
+// Not "before" or "after": those mean the sections around it.
+private let inSection = "(?:in|into|from|out of|for|during)"
+private let whichOne: [String: Int] = ["first": 1, "second": 2, "third": 3, "fourth": 4]
+
+/// One of the song's own sections after `lead` ("loop the second verse", "in the chorus"): group 1 is which
+/// one, group 2 its name. "The chorus effect" and "chorus on the keys" are the effect. Nil with no sections.
+private func sectionAfter(_ lead: String, _ song: Song) -> JSRegex? {
+    var names: [String] = []
+    for section in song.sections where !names.contains(section.name) { names.append(section.name) }
+    guard !names.isEmpty else { return nil }
+    let said = names.map { $0.replacingOccurrences(of: "_", with: "[ _]") }.joined(separator: "|")
+    return JSRegex("\\b\(lead) (?:the )?(?:(first|second|third|fourth|last) )?(\(said))\\b(?! effect| on\\b)")
+}
+
+/// Anything said about a section, so the rules for effects don't read "the chorus" as one.
+private func sectionTalk(_ song: Song) -> JSRegex? { sectionAfter("(?:\(stayOn)|\(inSection))", song) }
+
+/// The sections a match of `sectionAfter` means: the one counted ("second verse"), else every one of that name.
+private func sectionsMeant(_ match: JSRegex.Match, _ song: Song) -> [Int] {
+    guard let name = match[2].map({ $0.replacingOccurrences(of: " ", with: "_") }) else { return [] }
+    let called = song.sections.indices.filter { song.sections[$0].name == name }
+    guard let which = match[1] else { return called }
+    let n = which == "last" ? called.count : whichOne[which] ?? 0
+    return n >= 1 && n <= called.count ? [called[n - 1]] : []
+}
+
+/// "Make it a full song, about three minutes", "loop the chorus", "play the whole song", "back to just the
+/// loop", "drop the bass in the verse". `leavingOut`: the tracks a removal names. `leavesOut` says they were
+/// left out of a section, so they aren't also taken out of the song.
+private func formRequest(_ text: String, song: Song, leavingOut tracks: [String]) -> (op: Op?, reply: String, leavesOut: Bool)? {
+    if oneLoopWords.test(text) { return song.form == nil ? nil : (Op(.setSections, sections: []), "back to the loop", false) }
+    if !tracks.isEmpty, let match = sectionAfter(inSection, song)?.exec(text) {
+        let meant = sectionsMeant(match, song)
+        // "The third verse" of two: say so, and leave the part in the song.
+        guard let first = meant.first else { return (nil, "there's no \(match[1] ?? "such") \(match[2] ?? "section")", true) }
+        var sections = song.sections
+        for i in meant { sections[i].silent += tracks.filter { !sections[i].silent.contains($0) } }
+        return (Op(.setSections, sections: sections), "\(tracks.joined(separator: ", ")) out of the \(sections[first].name)", true)
+    }
+    if let match = sectionAfter(stayOn, song)?.exec(text), let index = sectionsMeant(match, song).first {
+        let name = song.sections[index].name
+        // "verse 2": how an edit names the second section called verse.
+        let nth = song.sections[...index].filter { $0.name == name }.count
+        return (Op(.loopSection, section: nth > 1 ? "\(name) \(nth)" : name), "looping the \(name)", false)
+    }
+    if song.form != nil, playThroughWords.test(text) { return (Op(.loopSection, section: nil), "the whole song", false) }
+    guard arrangeWords.test(text), song.tracks.contains(where: { !$0.muted }) else { return nil }
+    var seconds: Double?
+    if let m = minutesWords.exec(text), let said = m[1], let count = minuteCounts[said] ?? Double(said) {
+        seconds = (count + (m[2] == nil ? 0 : 0.5)) * 60
+    } else if let s = secondsWords.exec(text).flatMap({ $0[1] }).flatMap({ Double($0) }) {
+        seconds = s
+    }
+    var arranged = song
+    arranged.form = SongForm(sections: arrangeSong(song, seconds: seconds ?? defaultSongSeconds))
+    return (Op(.arrangeSong, seconds: seconds), "a full song, \(clockText(songSeconds(arranged)))", false)
 }
 
 // Asking for a singer ("add a female vocal"): a vocal part, not a request to sing a line yourself.

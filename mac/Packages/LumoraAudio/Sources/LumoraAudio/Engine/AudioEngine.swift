@@ -211,6 +211,12 @@ public final class AudioEngine {
     /// The step most recently scheduled (steps since play).
     public var currentStep: Int { scheduler.currentStep }
 
+    /// Where the song is now, in steps and parts of a step since play, for drawing a playhead. Nil while stopped.
+    public var position: Double? { scheduler.position(now: clockTime.value.load(ordering: .acquiring)) }
+
+    /// Carries on from `step`, a twentieth of a second from now. Does nothing while stopped.
+    public func seek(toStep step: Int) { scheduler.seek(to: step, now: clockTime.value.load(ordering: .acquiring)) }
+
     /// The audio clock now, in seconds: the end of the last buffer rendered, so it moves a buffer at a time and
     /// runs a little ahead of what's coming out. To place a moment exactly, use `clockTime(atHost:)`.
     public var now: Double { Double(clockTime.value.load(ordering: .acquiring)) / sampleRate }
