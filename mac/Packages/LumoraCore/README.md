@@ -33,9 +33,9 @@ can be passed to `importWebSongs` as is.
 
 ## Parity with the web app
 
-The bar is that LumoraCore computes what the TypeScript computes. `scripts/core-golden.ts` runs the web app's
-own code over a broad set of cases and writes the results as JSON into `Tests/LumoraCoreTests/Golden/`. The
-golden tests (`GoldenTests.swift`) run the same cases through Swift and compare the JSON exactly. The cases cover:
+The bar was that LumoraCore computes what the web app's TypeScript computed. Before the web app was removed
+(`03a3162` is the last commit that has it), a script ran its code over a broad set of cases and wrote the
+results as JSON into `Tests/LumoraCoreTests/Golden/`. The golden tests (`GoldenTests.swift`) run the same cases through Swift and compare the JSON exactly. The cases cover:
 
 - **theory**: 843 chord symbols, 152 key spellings, key changes between 18 keys for 42 chords, voice
   leading at 14 registers, names and frequencies
@@ -53,34 +53,14 @@ The web app's tests for the Core modules are ported too: `SongTests`, `LocalPars
 `LibrarySessionTests` (library, session, tap tempo, describe) and `SongDocumentTests`. The tests for
 `microphone.ts`, `pitch.ts` and `speech.ts` belong to the Input layer.
 
-### Regenerating the goldens
+### The goldens are frozen
 
-When the TypeScript changes on purpose, regenerate the goldens from the repository root, **on Apple silicon**,
-and commit them with the change:
+Nothing writes them any more: the script that did (`scripts/core-golden.ts`) ran the TypeScript, and went with
+it. They now pin LumoraCore to what it computes today. There is no way yet to re-record them from Swift, and the
+files are too big to edit by hand (`patterns.json` is 3.4 MB): until a record mode exists, a deliberate change
+in behaviour means deleting the cases it breaks.
 
-```bash
-npm ci
-```
-
-```bash
-node scripts/core-golden.ts
-```
-
-Files only change when the TypeScript's output does: the random cases use fixed seeds. Apple silicon matters
-because of `Math.sin` (next section).
-
-To check that the TypeScript still produces the committed goldens (that a change to it was meant to change
-nothing, say), run this from the repository root. It regenerates the goldens and fails if any differ from what's
-committed, or if a golden file appears that isn't committed:
-
-```bash
-npm run golden:check
-```
-
-Both commands need **Node 22 or 23**, which reproduce the committed goldens exactly, and the script refuses
-to run on any other version. Node 24.7 rounds 30 of theory.json's `midiToHz` values differently in the last
-bit, which would look like a change that isn't one (the Swift tests compare those values with a tolerance and
-pass either way). With nvm, `nvm use 22` first. `npm run typecheck` covers `scripts/` too.
+They were made on Apple silicon with Node 22, which matters for `Math.sin` (next section).
 
 ### Floating point
 
@@ -104,14 +84,21 @@ pass either way). With nvm, `nvm use 22` first. `npm run typecheck` covers `scri
   takes are values. As in the web app, words that come after another song was loaded are dropped, and so are
   second words for the same take.
 - **Mac wording.** A full disk reads "The disk is full" (web: "Browser storage is full"), any other write
-  failure "Can't save songs on this Mac" (web: "Can't save in this browser"), and the storage warning ends
-  "songs won't be kept after Lumora quits" (web: "after a reload").
+  failure "Can't save songs on this Mac" (web: "Can't save in this browser").
+- **A failed save isn't forgotten.** The web app counts a song as saved before it knows, so a save that fails is only
+  made up for by the next edit. Here the song still needs saving: it's tried again every 10 seconds and by every later
+  flush (quitting, leaving the app). Until it's saved it stays open: opening or starting another song says why it
+  won't, and quitting asks first. The warning comes again if saving works and then fails once more. A list damaged
+  while the app runs is moved aside then, not at the next launch.
+- **Saving a song leaves the others alone.** Their JSON is written back as it was, fields this version doesn't know
+  included; the web app writes back only what it read. The song being saved does lose such fields. The list is read
+  into memory once and again only when what's stored has changed, so a large library doesn't slow every save.
 - **`importWebSongs`** is new: it adds the web app's songs, keeping the Mac's own copy when an id is in both.
 - **Half an emoji.** A song name is cut to 60 UTF-16 units. When the cut falls inside an emoji, JavaScript keeps
   the lone half, but a Swift `String` can't hold one, so it becomes U+FFFD. The goldens can't see this
   difference: their reader makes the same replacement.
 
-## TypeScript bugs found while porting (not fixed: the web app's behaviour is unchanged)
+## TypeScript bugs found while porting (carried over, and pinned by the goldens)
 
 The Swift code matches the TypeScript on all of these, unless the entry says otherwise.
 

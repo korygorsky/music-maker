@@ -1,8 +1,8 @@
 # LumoraAudio
 
-The native audio layer for the Mac app (layer 3 of `mac/NATIVE-PLAN.md`). It replaces the web
+The native audio layer for the Mac app (layer 3 of `mac/NATIVE-PLAN.md`). It replaced the web
 app's `src/audio/`: `engine.ts`, `instruments.ts`, `samples.ts`, `vocal.ts`, `vowels.ts` and
-`context.ts`. Swift 6, macOS 27, no dependencies outside Apple's frameworks.
+`context.ts` (removed; `03a3162` is the last commit that has them). Swift 6, macOS 27, no dependencies outside Apple's frameworks.
 
 ```bash
 swift build

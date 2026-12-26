@@ -1,6 +1,8 @@
 # Parity with the web app
 
-The native app against `src/main.ts`, its panels and `index.html`, as of 2026-12-22.
+The native app against the web app's `src/main.ts`, its panels and `index.html`, as of 2026-12-22. The web app
+was removed from this repository that day, before the checks under "Needs Kory" were done; `03a3162` is the last
+commit that has it, for anything that still needs comparing.
 
 **How each was checked:** *test* is an automated test. *Run* is the built app on this Mac with its sound silenced and
 the mic replaced by a recording or left closed, driven by key and mouse events it sent itself. Nobody has listened to
@@ -10,7 +12,7 @@ it, talked to it or used it by hand yet.
 
 | | What's needed | What to check |
 |---|---|---|
-| **Ears** | Headphones, a few minutes | Every instrument, effect and the mix against the web app; the dip while singing; that blocks and flashes land on the beat you hear |
+| **Ears** | Headphones, a few minutes | Every instrument, effect and the mix (the web app, to compare with, is at `03a3162`); the dip while singing; that blocks and flashes land on the beat you hear |
 | **Output** | Headphones to plug in and out | Changing the output device while the music plays: it should carry on, or say it can't; a take being sung is dropped, and it says so |
 | **Voice** | Say Yes to the mic and speech prompts | Commands from the real mic, hands-free and with Space held; whether the meter and the note display move smoothly (the mic may be delivering 100 ms at a time, as the output did when tapped); switching inputs; unplugging one |
 | **Singing** | The same | That a sung line lands on the beat (the delay allowed for is measured, not tuned), and that its words are caught |
@@ -83,8 +85,9 @@ it, talked to it or used it by hand yet.
 | | State | Checked |
 |---|---|---|
 | Saved as you go, and on quitting or leaving the app | done | test, run (relaunched, same song) |
+| A save that fails is tried again. Until it works the song stays open, and quitting asks first (the web app: only the next edit saves it) | done | test, run (quitting with the songs folder locked) |
 | Songs that can't be read are never written over: a damaged list is moved aside, and the start screen says where | done (web: the next save replaces them) | test, run |
-| Bringing over songs made in the web app | **missing**: LumoraCore can read them (`importWebSongs`), but the app has no way to ask for it yet | |
+| Bringing over songs made in the web app | **missing**: LumoraCore can read them (`importWebSongs`), but the app has no way to ask for it yet. They are still in the browser's localStorage, under `music-maker.songs`, readable only by running the web app from `03a3162` | |
 
 ## Left out on purpose
 

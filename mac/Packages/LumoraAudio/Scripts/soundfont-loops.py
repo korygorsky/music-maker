@@ -5,9 +5,10 @@ loops its steady middle instead of stopping when the 3-second sample runs out.
 
 For each note it takes a point early in the sustain and searches late in the sample for the spot whose
 waveform matches it best (normalized cross-correlation around both points), so the jump back is smooth.
-Output is the format smplr reads (`loopDataUrl`): {"C4": [startSample, endSample], ...} at 44.1 kHz.
+Output is the published loop data's format: {"C4": [startSample, endSample], ...} at 44.1 kHz.
 
-    python3 scripts/soundfont-loops.py string_ensemble_1 > public/loops/MusyngKite/string_ensemble_1-loop.json
+    cd mac/Packages/LumoraAudio
+    python3 Scripts/soundfont-loops.py string_ensemble_1 > Sources/LumoraAudio/Resources/string_ensemble_1-loop.json
 
 Needs numpy and ffmpeg. Prints each note's match score to stderr (1.0 is a perfect match).
 """

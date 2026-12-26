@@ -6,7 +6,7 @@ import os
 
 /// How a soundfont holds a note past the end of its sample (each is about 3 seconds):
 /// - published: loop points from the public soundfont loop data, looped for as long as the note lasts;
-/// - ours: loop points the web app made (scripts/soundfont-loops.py), bundled here;
+/// - ours: loop points made by Scripts/soundfont-loops.py, bundled here;
 /// - decays: no loop, the sound dies away by itself the way a plucked or struck one does.
 enum Sustain: Sendable, Hashable { case published, ours, decays }
 

@@ -300,9 +300,9 @@ public final class Studio {
 
     private func open(_ id: String) -> SongOutcome { switched(producer.songs.open(id: id)) }
 
-    public func startNewSong() { switched(producer.songs.startNew()) }
-
     @discardableResult
+    public func startNewSong() -> SongOutcome { switched(producer.songs.startNew()) }
+
     private func switched(_ outcome: SongOutcome) -> SongOutcome {
         if outcome.event != nil { resumeText = nil }
         if let answer = outcome.answer { status.answer(answer) }
@@ -326,8 +326,13 @@ public final class Studio {
         stream.log(action, StreamField("name", .string(name)))
     }
 
-    /// Saves now, if anything changed: before quitting, and whenever the app goes to the background.
-    public func saveNow() { document.flush() }
+    /// Saves now, if anything changed: before quitting, and whenever the app goes to the background. Returns what to
+    /// say if the song couldn't be saved.
+    @discardableResult
+    public func saveNow() -> String? {
+        guard case .failed(let error) = document.flush() else { return nil }
+        return document.unsaved(error)
+    }
 
     // MARK: Controls
 

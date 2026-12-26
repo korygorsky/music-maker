@@ -1,4 +1,4 @@
-# Music Maker: plan
+# Lumora: plan
 
 Rebuild of the "producing a music track using only our voice" demo
 (source: `tvdl-x-media-1080p.mp4`, 1:50, filmed in a living room with a projector).
@@ -20,37 +20,34 @@ Rebuild of the "producing a music track using only our voice" demo
 On screen the whole time: a `JSON_STREAM` overlay of each `voice.prompt` → `transcript` → `intent`,
 and a projected 3D tunnel visualizer (pink/magenta, glowing rings that pulse, note blocks flying down a lane).
 
-Their stack was Google Antigravity + "Gemini Helium". This rebuild uses:
+Their stack was Google Antigravity + "Gemini Helium". This rebuild was first a web app (Web Speech, Tone.js,
+Three.js) and is now a native Mac app; the web app was removed on 2026-12-22 (`03a3162` is the last commit that
+has it). The Mac app uses:
 
-- **Speech in:** Web Speech API (Chrome), hands-free or push-to-talk, plus a text box.
-- **Understanding:** Claude (`claude-opus-5-5`, low effort, structured output) turns each sentence
-  into song edits. With no credentials it falls back to an offline rule parser so the app still works.
-- **Sound:** Tone.js, every instrument synthesized (no sample downloads).
+- **Speech in:** SpeechAnalyzer on this Mac, hands-free or push-to-talk, plus a text box.
+- **Understanding:** Claude, through App Attest, turns each sentence into song edits with structured output. When
+  Claude can't be reached it falls back to an offline rule parser so the app still works.
+- **Sound:** AVAudioEngine: recorded samples for the acoustic-style instruments, synths for the rest.
 - **Singing → notes:** YIN pitch tracking on the mic, quantized to the song's 1/16 grid.
 - **Vocal:** a formant "singer" that sings the recorded melody on vowels taken from the words you sang
   (captured by speech recognition while you sing). It is a synth voice, not a realistic human voice.
-- **Visuals:** Three.js tunnel with bloom, reactive to the kick and to every note played.
+- **Visuals:** a Metal tunnel with bloom, reactive to the kick and to every note played.
 
 ## Architecture
 
 ```
-mic ─► SpeechRecognition ─► transcript ─► /api/intent (Claude) ─► ops ─► applyOps(song) ─► engine
-                                   └──────► local rule parser (offline) ┘                   │
-mic ─► YIN pitch ─► note segmenter ─► quantizer ─► melody take ─► lead / vocal track ───────┤
-                                                                                           ▼
-                                            Tone.Transport 16th-step scheduler ─► instruments ─► speakers
-                                                                   └──► visual events ─► tunnel + HUD
+mic ─► speech recognition ─► sentence ─► Claude ─► ops ─► applyOps(song) ─► engine
+                                  └────► offline rules (on failure) ┘         │
+mic ─► YIN pitch ─► note segmenter ─► quantizer ─► melody take ─► lead / vocal track
+                                                                              ▼
+                                        16th-step scheduler on the audio clock ─► instruments ─► headphones
+                                                              └──► played notes ─► tunnel + HUD
 ```
 
-- `src/song/` pure, tested: schema (zod, shared with the server), chord theory, pattern generators, `applyOps`.
-- `src/audio/` Tone.js engine, instrument factory, formant singer.
-- `src/input/` speech recognition, pitch tracking, melody recorder.
-- `src/intent/` API client + offline parser.
-- `src/visuals/`, `src/ui/` tunnel, JSON stream, note HUD, track chips, status pill.
-- `server/` Vite middleware: `POST /api/intent` calls Claude with the song state + transcript.
+The code is in `mac/`; see [mac/README.md](../mac/README.md).
 
 ## Using it
 
-1. `npm install`, then `ant auth login` (or set `ANTHROPIC_API_KEY`), then `npm run dev`.
-2. Open it in Chrome, click **Start**, allow the mic. Put it on a projector with `F` (fullscreen).
+1. Build and open the app (`mac/build.sh`).
+2. Click **Start**, allow the mic and speech recognition. Put it on a projector with `F` (full screen).
 3. Talk. Say "I'll sing it" to record a melody over the loop.

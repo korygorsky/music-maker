@@ -1,4 +1,4 @@
-// Speech recognition on this Mac with SpeechAnalyzer: the spike's SpeechBridge (mac/LumoraWeb/SpeechBridge.swift)
+// Speech recognition on this Mac with SpeechAnalyzer: the web-view spike's SpeechBridge
 // without the web view. Each session listens to a `SpeechAudio` source (the mic, or a file in tests) and reports
 // unfinished words as they change and finished phrases once the recognizer settles on them.
 @preconcurrency import AVFoundation

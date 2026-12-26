@@ -1,9 +1,9 @@
 # LumoraIntent
 
 Layer 2 of the native Mac app (see `mac/NATIVE-PLAN.md`): one spoken sentence in, song edits out. It sends
-Claude the request `server/intent.ts` sends today, falls back to LumoraCore's offline rules when Claude can't
-answer (as `src/intent/client.ts` does), and applies the result to the session, saved songs included (as
-`src/main.ts` does). Swift 6, macOS 27, Swift Testing.
+Claude the request the web app's `server/intent.ts` sent, falls back to LumoraCore's offline rules when Claude
+can't answer (as its `src/intent/client.ts` did), and applies the result to the session, saved songs included (as
+its `src/main.ts` did). The web app is gone from this repository; `03a3162` is the last commit that has it. Swift 6, macOS 27, Swift Testing.
 
 ```bash
 cd mac/Packages/LumoraIntent && swift test       # offline: no network, no credentials
@@ -55,12 +55,12 @@ offline tests use a fake transport, and the live tests use the developer's Conso
 
 **Offline** (`LumoraIntentTests`, run by plain `swift test`):
 
-- *Request parity.* `scripts/intent-golden.ts` runs the web app's own `server/intent.ts` with `fetch` stubbed
-  out, and writes the exact request bodies it would send into `Tests/LumoraIntentTests/Golden/requests.json`.
+- *Request parity.* `Tests/LumoraIntentTests/Golden/requests.json` holds the exact request bodies the web app's
+  `server/intent.ts` sent, recorded before the web app was removed (`03a3162` is the last commit that has it).
   The tests check that the Swift system prompt, user message and output schema match them. A loopback server
   standing in for the API checks the wire: model, max tokens, effort, `fallbacks: "default"`, prompt caching,
-  and that an over-long request is refused before it is sent. Regenerate after changing the web app's prompt
-  or schema: `npm ci && node scripts/intent-golden.ts` from the repository root.
+  and that an over-long request is refused before it is sent. The file is frozen: when the
+  prompt or schema changes on purpose, change it by hand in the same commit.
 - *Behaviour.* `ReplayTransport` returns given answers, failures or delays: the interpreter's fallback,
   timeout and both orders; the producer's notice, stale-edit skip and song commands; the transport's
   error mapping (401, 429, 500, unreachable) through the loopback server.

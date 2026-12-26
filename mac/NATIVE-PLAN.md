@@ -1,5 +1,9 @@
 # Lumora for Mac: the move to native Swift
 
+**The web app was removed on 2026-12-22.** Kory decided to be Mac only and the web app, its Node tooling and the web-view hybrid were
+removed without waiting for the listening checks in `PARITY.md`. `03a3162` is the last commit that has them. The
+rest of this file is the plan as it was written, and names files that are no longer here.
+
 Kory's decisions (2026-12-20):
 - **The Mac app replaces the web app.** The web version keeps working until the Mac app matches it, then freezes.
 - **Rebuild in layers.** The core first, with its tests; then audio, input, UI and visuals; switch over at parity.

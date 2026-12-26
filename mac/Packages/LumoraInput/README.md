@@ -26,7 +26,7 @@ spoken commands from audio files to the real on-device recognizer, about 17 s in
 | `SystemMicDriver.swift` | `getUserMedia`, `enumerateDevices` | The real driver: Core Audio lists the inputs (id = device UID, which survives restarts), AVAudioEngine opens one. Raw input, never voice processing. Restarts itself when the hardware's format changes; reports the input gone when it's unplugged. |
 | `MelodyRecorder.swift` | `recorder.ts` | `@MainActor MelodyRecorder(clock:microphone:)`: `record(bars:progress:)` → Core's `RecordedMelody`; `cancel()` or cancelling the calling task ends a take. `Take` is the pure part (frames in, progress and notes out). `BarClock` is what it needs from the music's clock. `FrameSource` turns mic buffers into frames on the audio thread. |
 | `Speech/SpeechInput.swift` | `speech.ts` | `@MainActor SpeechInput(recognizer:callbacks:)`: the web app's state machine (hands-free and push-to-talk, holding, mute, lyrics routing, restarts, the interim flush), driving a `Recognizer` in place of the browser's SpeechRecognition. A session reports one `RecognitionEvent` enum (started, result, error, ended). |
-| `Speech/AnalyzerRecognizer.swift` | `mac/LumoraWeb/SpeechBridge.swift` (the spike) | `AnalyzerRecognizer`: SpeechAnalyzer + SpeechTranscriber, on-device, with the music vocabulary as contextual strings. Audio sources: `MicrophoneSpeechAudio` (the app's mic) and `FileSpeechAudio` (tests). |
+| `Speech/AnalyzerRecognizer.swift` | the web-view spike's `SpeechBridge.swift` | `AnalyzerRecognizer`: SpeechAnalyzer + SpeechTranscriber, on-device, with the music vocabulary as contextual strings. Audio sources: `MicrophoneSpeechAudio` (the app's mic) and `FileSpeechAudio` (tests). |
 | `Speech/MusicVocabulary.swift` | the spike's `MusicVocabulary` | The phrases the recognizer is told to expect, and `commandText`, which puts right what it still mishears: "baseline", "base line" and "vaseline" become "bassline"; "the base" and "base guitar" become bass. Commands only; lyrics are left as sung. |
 
 ## Wiring it into the app
@@ -51,8 +51,8 @@ Mute is wired once: `Microphone.setMuted` silences the samples for everything th
 
 ## Parity with the web app
 
-`scripts/input-golden.ts` runs the web app's own `pitch.ts` over synthetic cases and writes what it got into
-`Tests/LumoraInputTests/`:
+Before the web app was removed (`03a3162` is the last commit that has it), a script ran its `pitch.ts` over
+synthetic cases and wrote what it got into `Tests/LumoraInputTests/`:
 
 - `Golden/frames.f32`: 43 frames of raw Float32 samples: pure sines from 82 to 1046 Hz, voice-like tones at
   48 and 44.1 kHz, noise, breath, silence, a tone too quiet to count, glides, notes out of range, short buffers,
@@ -74,11 +74,8 @@ The signals are saved, not regenerated, so Swift reads exactly the samples the T
 - **Whether a frame has a pitch, how many notes, the quantized steps, lengths and MIDI notes: exactly.**
   The quantizer rounds like JavaScript's `Math.round` (halves up, so a note half a step early lands on step 0).
 
-Regenerate after changing `src/input/pitch.ts` (needs `npm ci` once), then make the Swift side match:
-
-```bash
-node scripts/input-golden.ts
-```
+The goldens are frozen: nothing writes them now that the TypeScript is gone. There is no way yet to re-record
+them from Swift: until there is, a deliberate change to the pitch tracking means deleting the cases it breaks.
 
 The spoken commands in `Tests/LumoraInputTests/Audio/speech-*.m4a` are the Mac's own text to speech, made by
 `Scripts/make-speech-fixtures.sh` (it writes files and plays nothing).
