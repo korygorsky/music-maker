@@ -12,24 +12,24 @@ public let minVoiceLevel = 0.004
 /// How low a YIN dip must go to count as a pitch. A clean voice dips far lower; one sung over music bleeding
 /// from the speakers often only gets to 0.2-0.35.
 let dipLimit: Float = 0.4
-/// How much shallower than the deepest dip the chosen one may be. A voice with a strong octave overtone also dips
-/// at half its period, to 0.2-0.4, and reads an octave high there; its real period dips almost to 0.
-public let defaultDipSlack: Float = 0.15
+/// A dip this much shallower than the one at twice its period is an overtone, not the note. A voice with a strong
+/// octave overtone dips to 0.2-0.4 at half its period; its real period dips almost to 0.
+public let defaultOctaveSlack: Float = 0.15
 /// Notes this much quieter than the loudest one in a take are bleed from the speakers, not the singer.
 let bleedRatio = 1.0 / 8 // about -18 dB
 
 /// The sung pitch of one frame (Hz), or nil when it isn't singing: too quiet, or not periodic enough.
-public func voicedPitch(_ buf: [Float], sampleRate: Double, level: Double? = nil, dipSlack: Float = defaultDipSlack) -> Double? {
+public func voicedPitch(_ buf: [Float], sampleRate: Double, level: Double? = nil, octaveSlack: Float = defaultOctaveSlack) -> Double? {
     if (level ?? rms(buf)) < minVoiceLevel { return nil }
-    return detectPitch(buf, sampleRate: sampleRate, dipSlack: dipSlack)
+    return detectPitch(buf, sampleRate: sampleRate, octaveSlack: octaveSlack)
 }
 
-/// YIN pitch detection (de Cheveigné & Kawahara): the bottom of the first dip under the limit that is about as deep
-/// as the deepest one. Not simply the deepest: the dip at twice the period is often a little deeper, and would read
-/// an octave low. The web app took the first dip under the limit however shallow (`dipSlack: .infinity`). Returns
-/// the pitch in Hz, or nil for unvoiced or silent frames.
+/// YIN pitch detection (de Cheveigné & Kawahara): the bottom of the first dip under the limit, or of the one an
+/// octave below it when that's clearly deeper. Never simply the deepest: the dip at twice the period is often a
+/// little deeper, and would read an octave low. The web app always took the first (`octaveSlack: .infinity`).
+/// Returns the pitch in Hz, or nil for unvoiced or silent frames.
 public func detectPitch(_ buf: [Float], sampleRate: Double, minHz: Double = 70, maxHz: Double = 1100,
-                        dipSlack: Float = defaultDipSlack) -> Double? {
+                        octaveSlack: Float = defaultOctaveSlack) -> Double? {
     let maxTau = min(Int((sampleRate / minHz).rounded(.down)), buf.count / 2)
     let minTau = max(2, Int((sampleRate / maxHz).rounded(.down)))
     if maxTau <= minTau { return nil }
@@ -54,7 +54,7 @@ public func detectPitch(_ buf: [Float], sampleRate: Double, minHz: Double = 70, 
         running += Double(diff[tau])
         cmnd[tau] = running == 0 ? 1 : Float(Double(diff[tau]) * Double(tau) / running)
     }
-    guard let tau = firstDip(cmnd, minTau: minTau, maxTau: maxTau, slack: dipSlack) else { return nil }
+    guard let tau = period(cmnd, minTau: minTau, maxTau: maxTau, octaveSlack: octaveSlack) else { return nil }
     // Parabolic interpolation for sub-sample accuracy.
     let a = Double(cmnd[tau - 1])
     let b = Double(cmnd[tau])
@@ -64,18 +64,19 @@ public func detectPitch(_ buf: [Float], sampleRate: Double, minHz: Double = 70, 
     return sampleRate / refined
 }
 
-/// The bottom of the first dip under the limit and within `slack` of the deepest, or nil if there is none.
-private func firstDip(_ cmnd: [Float], minTau: Int, maxTau: Int, slack: Float) -> Int? {
-    let limit = min(dipLimit, cmnd[minTau...maxTau].min()! + slack)
-    var t = minTau
-    while t <= maxTau {
-        if cmnd[t] < limit {
-            while t + 1 <= maxTau, cmnd[t + 1] < cmnd[t] { t += 1 }
-            return t
-        }
-        t += 1
-    }
-    return nil
+/// The lag of the note's period, or nil if no dip is under the limit.
+private func period(_ cmnd: [Float], minTau: Int, maxTau: Int, octaveSlack: Float) -> Int? {
+    guard var t = (minTau...maxTau).first(where: { cmnd[$0] < dipLimit }) else { return nil }
+    while t + 1 <= maxTau, cmnd[t + 1] < cmnd[t] { t += 1 }
+    // Only the octave is checked, not every deeper dip: music in the mic shares a longer period with the voice, and
+    // would pull the note down to it.
+    let near = max(2, t / 16)
+    guard 2 * t + near <= maxTau else { return t }
+    let octave = (2 * t - near)...(2 * t + near)
+    let twice = octave.min { cmnd[$0] < cmnd[$1] }!
+    // At the edge of the range it's the side of some other dip.
+    guard twice > octave.lowerBound, twice < octave.upperBound else { return t }
+    return cmnd[twice] < cmnd[t] - octaveSlack ? twice : t
 }
 
 private func dbfs(_ level: Double) -> Double { 20 * log10(max(level, 1e-6)) }

@@ -37,8 +37,22 @@ struct PitchTests {
     func aStrongOctaveOvertoneDoesNotReadAnOctaveHigh(hz: Double) throws {
         let voice = tone(hz, harmonics: [0.45, 1, 0.15, 0.2])
         #expect(cents(try #require(detectPitch(voice, sampleRate: sr)), hz) < 10)
-        #expect(cents(try #require(detectPitch(voice, sampleRate: sr, dipSlack: .infinity)), hz * 2) < 50) // the web app's rule
+        #expect(cents(try #require(detectPitch(voice, sampleRate: sr, octaveSlack: .infinity)), hz * 2) < 50) // the web app's rule
     }
+
+    /// Music under the voice shares a longer period with it, which must not become the note.
+    @Test(arguments: musicBelow)
+    func lowerMusicInTheMicDoesNotPullTheNoteDown(_ music: (name: String, ratio: Double, dB: Double)) throws {
+        let gain = Float(pow(10, music.dB / 20))
+        for hz in [220, 293.7, 440, 659.3] {
+            let heard = zip(tone(hz), tone(hz * music.ratio)).map { $0 + $1 * gain }
+            #expect(cents(try #require(detectPitch(heard, sampleRate: sr)), hz) < 50, "\(hz) Hz")
+        }
+    }
+
+    private static let musicBelow: [(name: String, ratio: Double, dB: Double)] = [
+        ("a fourth", 0.75, -8), ("a fifth", 2.0 / 3, -8), ("two octaves", 0.25, -8), ("an octave", 0.5, -12),
+    ]
 
     @Test func noiseHasNoPitch() {
         var rnd = ParkMiller(seed: 1)

@@ -88,7 +88,7 @@ The tests also port `src/input/pitch.test.ts`, `microphone.test.ts` and `speech.
 microphone cases run against a fake driver in place of `getUserMedia`. `recorder.ts` had no tests; its tests here
 run a take from the sung phrase through a fake mic and clock and get the golden notes back.
 
-The web app's segmenter is `NoteSegmenter(maxLostFrames: 0)` and its pitch detector is `detectPitch(…, dipSlack:
+The web app's segmenter is `NoteSegmenter(maxLostFrames: 0)` and its pitch detector is `detectPitch(…, octaveSlack:
 .infinity)`; the goldens run them that way (see the first two differences below).
 
 ## Where it differs from the web app, on purpose
@@ -99,11 +99,12 @@ The web app's segmenter is `NoteSegmenter(maxLostFrames: 0)` and its pitch detec
   has settled, `NoteSegmenter` now carries on if the same pitch (within `jump`) comes back after up to five lost
   frames (60 ms). The cost: the same note sung again after a silence of up to 70-80 ms counts as one (a frame looks
   at 43 ms of sound, so it bridges a little of the silence itself). A stray pitch at the edge of a gap can still
-  split a note.
+  split a note, and a half-step sung right after one can be swallowed if the first note was sharp.
 - **No octave slips on a strong overtone.** The web app took the first YIN dip under 0.4. In the first live melody
   (2026-12-26), notes around G3 often had a shallow dip (0.2-0.4) at G4 before the real one (about 0), so they
-  jumped up an octave: 63 frames, now none. `detectPitch` passes over a dip more than `dipSlack` (0.15) shallower
-  than the deepest.
+  jumped up an octave: 63 frames, now none. `detectPitch` moves to the dip at twice the period when that's more
+  than `octaveSlack` (0.15) deeper. The cost: music in the mic exactly an octave below the voice, and louder than
+  about -12 dB under it, can read as the note. Headphones avoid that.
 - **Frames on a fixed hop, not a timer.** The web recorder read the analyser's latest 2048 samples whenever its
   12 ms timer fired. `PitchTracker` frames every 12 ms of samples instead, so the same audio always gives the
   same frames, from the mic or a file. The 12 ms tick still drives the count-in and progress.
