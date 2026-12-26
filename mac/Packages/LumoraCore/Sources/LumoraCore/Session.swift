@@ -21,7 +21,7 @@ public final class Session {
 
     public private(set) var song: Song = .empty()
     /// The sung takes, oldest first.
-    public var takes: [MelodyTake] { entries.map(\.take) }
+    public var takes: [MelodyTake] { live.compactMap { id in entries.first { $0.take.id == id }?.take } }
     /// The conversation so far, oldest first.
     public private(set) var recent: [Exchange] = []
     /// The track the last sentence changed, so "make it darker" knows what "it" is.
@@ -31,8 +31,12 @@ public final class Session {
     public private(set) var generation = 0
 
     /// The takes with the serial each was last handed out or updated under (see TakeHandle).
+    /// A take that was taken back stays here while it can still be put back, so words that arrive for it late
+    /// aren't lost; `live` names the ones in the song now.
     private var entries: [(take: MelodyTake, serial: Int)] = []
+    private var live: [String] = []
     private var nextSerial = 0
+    private var history = History()
     private var listeners: [(id: Int, call: (SessionChange) -> Void)] = []
     private var nextListener = 0
 
@@ -61,12 +65,13 @@ public final class Session {
     public func apply(said: String, intent: Intent) -> (result: ApplyResult, before: Song) {
         let before = song
         let applied = applyOps(before, intent.ops, takes: takes)
-        song = applied.song
-
+        let touched = intent.ops.compactMap { $0.track?.id ?? $0.trackId }.filter { !$0.isEmpty }
+        remember(said) {
+            song = applied.song
+            lastTrackId = touched.last ?? lastTrackId
+        }
         recent.append(Exchange(said: said, reply: intent.reply))
         if recent.count > Self.memory { recent.removeFirst() }
-        let touched = intent.ops.compactMap { $0.track?.id ?? $0.trackId }.filter { !$0.isEmpty }
-        lastTrackId = touched.last ?? lastTrackId
 
         changed()
         return (applied, before)
@@ -75,10 +80,13 @@ public final class Session {
     /// Stores a sung melody as a new take and puts it on the track it was recorded for.
     @discardableResult
     public func addTake(_ melody: RecordedMelody, trackId: String) -> TakeHandle {
-        let take = MelodyTake(id: nextTakeId(takes), bars: melody.bars, startBar: melody.startBar, notes: melody.notes, lyrics: "")
+        let take = MelodyTake(id: nextTakeId(entries.map(\.take)), bars: melody.bars, startBar: melody.startBar, notes: melody.notes, lyrics: "")
         let handle = TakeHandle(take: take, serial: serial())
-        entries.append((take, handle.serial))
-        song = attachTake(song, trackId: trackId, takeId: take.id)
+        remember("the line you sang") {
+            entries.append((take, handle.serial))
+            live.append(take.id)
+            song = attachTake(song, trackId: trackId, takeId: take.id)
+        }
         changed()
         return handle
     }
@@ -101,7 +109,7 @@ public final class Session {
     public func setTempo(_ bpm: Double) {
         let next = applyOps(song, [Op(.setTempo, bpm: bpm)], takes: takes).song
         guard next.bpm != song.bpm else { return }
-        song = next
+        remember("the tapped tempo") { song = next }
         changed()
     }
 
@@ -114,7 +122,8 @@ public final class Session {
     @discardableResult
     public func toggleTrack(_ trackId: String) -> Bool? {
         guard song.tracks.contains(where: { $0.id == trackId }) else { return nil }
-        song = toggleMuted(song, trackId: trackId)
+        let muting = song.tracks.first { $0.id == trackId }?.muted == false
+        remember("\(muting ? "muting" : "unmuting") the \(trackId)") { song = toggleMuted(song, trackId: trackId) }
         changed()
         return song.tracks.first { $0.id == trackId }!.muted
     }
@@ -127,10 +136,55 @@ public final class Session {
         loaded.playing = true
         self.song = loaded
         entries = takes.map { ($0, serial()) }
+        live = takes.map(\.id)
         recent = []
         lastTrackId = nil
+        history.clear()
         changed(.load)
     }
+
+    // MARK: Undo
+
+    /// What can be taken back, oldest first: the sentence behind each change.
+    public var changes: [String] { history.names }
+    public var canRedo: Bool { history.canRedo }
+
+    private var state: History.State { History.State(song: song, takeIDs: live, lastTrackId: lastTrackId) }
+
+    /// Makes a change and remembers what was there before, so it can be taken back.
+    private func remember(_ change: String, _ make: () -> Void) {
+        let before = state
+        make()
+        guard history.record(change, from: before, to: state) else { return }
+        // Nothing can be put back any more, so takes only a put-back would have needed can go.
+        let kept = history.takeIDs.union(live)
+        entries.removeAll { !kept.contains($0.take.id) }
+    }
+
+    /// Goes to a remembered state and tells whoever listens. Whether the song is playing stays as it is.
+    private func go(to step: (name: String, state: History.State)?) -> String? {
+        guard let step else { return nil }
+        let playing = song.playing
+        song = step.state.song
+        song.playing = playing
+        live = step.state.takeIDs
+        lastTrackId = step.state.lastTrackId
+        changed()
+        return step.name
+    }
+
+    /// Takes back the last change. Returns the sentence that made it, nil when there's nothing to take back.
+    @discardableResult
+    public func undo() -> String? { go(to: history.undo(from: state)) }
+
+    /// Puts back the last change taken back. Returns the sentence that made it.
+    @discardableResult
+    public func redo() -> String? { go(to: history.redo(from: state)) }
+
+    /// Goes back to before a change that's named by what it did or what was said ("the piano" finds "add some
+    /// keys"). Returns that change's sentence; nil when none matches.
+    @discardableResult
+    public func goBack(before words: String) -> String? { go(to: history.back(before: words, from: state)) }
 
     /// For development: put a song in place without going through a sentence.
     public func replaceSong(_ song: Song) {

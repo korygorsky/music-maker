@@ -70,7 +70,7 @@ public struct EvalSet: Sendable {
                 do { checks.append(try Check(line, for: song)) } catch { throw CheckError(description: "\(c.id): \(error)") }
             }
             // Unless a case asks for one, no song is saved or opened and nothing is recorded.
-            if !checks.contains(where: \.expectsCommand) { checks += try ["save", "load", "new"].map { try Check("not command(\($0))", for: song) } }
+            if !checks.contains(where: \.expectsCommand) { checks += try SongCommand.Kind.allCases.map { try Check("not command(\($0.rawValue))", for: song) } }
             if !checks.contains(where: \.allowsRecord) { checks.append(try Check("not record(any)", for: song)) }
             cases.append(EvalCase(id: c.id, group: c.group, from: c.from, say: c.say, checks: checks, recent: c.recent ?? [], last: c.last, saved: c.saved ?? [], held: c.held ?? false))
         }

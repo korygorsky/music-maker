@@ -67,6 +67,11 @@
     {"id": "chat-03", "group": "chatter", "from": "loop", "say": "hmm, let me think", "expect": ["nothing"], "held": true},
     {"id": "chat-04", "group": "chatter", "from": "full", "say": "okay cool, I like that", "expect": ["nothing"]},
     {"id": "songs-01", "group": "songs", "from": "loop", "say": "save this as Sunset Disco", "expect": ["command(save, Sunset Disco)", "same(parts, chords, bpm)"]},
-    {"id": "songs-02", "group": "songs", "from": "loop", "say": "open Night Drive", "expect": ["command(load, Night Drive)"], "saved": ["Night Drive"]}
+    {"id": "songs-02", "group": "songs", "from": "loop", "say": "open Night Drive", "expect": ["command(load, Night Drive)"], "saved": ["Night Drive"]},
+    {"id": "undo-01", "group": "undo", "from": "full", "say": "undo", "expect": ["command(undo)", "same(parts, bpm, key, chords)"], "last": "arp", "recent": [{"said": "add an arp", "reply": "Arp sparkling on top"}]},
+    {"id": "undo-02", "group": "undo", "from": "full", "say": "no, take that back", "expect": ["command(undo)", "same(parts, bpm, key, chords)"], "last": "arp", "recent": [{"said": "add an arp", "reply": "Arp sparkling on top"}]},
+    {"id": "undo-03", "group": "undo", "from": "full", "say": "go back to before the arp", "expect": ["command(back) or command(undo)", "same(parts, bpm, key, chords)"], "last": "bass", "recent": [{"said": "add an arp", "reply": "Arp sparkling on top"}, {"said": "make the bass louder", "reply": "Bass up"}]},
+    {"id": "undo-04", "group": "undo", "from": "full", "say": "actually, put that back", "expect": ["command(redo)", "same(parts, bpm, key, chords)"], "held": true, "recent": [{"said": "add an arp", "reply": "Arp sparkling on top"}, {"said": "undo", "reply": "Took back “add an arp”"}]},
+    {"id": "undo-05", "group": "undo", "from": "full", "say": "I liked it better before", "expect": ["command(undo)", "same(parts, bpm, key, chords)"], "held": true, "last": "keys", "recent": [{"said": "make the keys brighter", "reply": "Brighter keys"}]}
   ]
 }

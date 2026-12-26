@@ -60,7 +60,7 @@ Ops (every field not used by an op is null; sections, seconds and section are ne
   section: its name, with a number when the name repeats ("verse 2" is the second verse). "" plays the
   song through again, from its first bar ("play the whole thing", "from the top").
 
-song_command (null unless they ask to save, open or start a song; songs are kept in the browser,
+song_command (null unless they ask to save, open or start a song, or to undo; songs are kept in the browser,
 library.current is the open song's name and library.saved the kept songs' names):
 - save {name}: "save this as Sunset Disco", "call it Night Drive", "save it". name: the name they give, as
   they'd write it ("Sunset Disco"); null when they just say "save it".
@@ -68,6 +68,13 @@ library.current is the open song's name and library.saved the kept songs' names)
   library.saved, the closest match to what they said. If nothing there matches, null; say so in the reply.
 - new: "new song", "start from scratch", "clear everything". The current song is kept, so this is safe.
 Asking to open or start a song is about that song alone: send no ops with load or new.
+- undo: "undo", "take that back", "no, go back", "I liked it better before". Takes back the last change. The
+  app keeps every change, so never rebuild the old song with ops: send undo alone. name: null.
+- redo: "redo", and "put that back" or "actually that was good" right after an undo. Puts back what was just
+  taken back. After a part was taken out by an edit, "bring that back" is undo, not redo. name: null.
+- back {name}: "go back to before the piano", "undo the tempo change", "it was better before the strings".
+  name: a word or two of theirs naming the change ("piano", "tempo"); the app finds the sentence that made it.
+Send no ops with undo, redo or back.
 
 """
 
@@ -196,6 +203,13 @@ songs' names):
   library.saved, the closest match to what they said. If nothing there matches, ""; say so in the reply.
 - do "new": "new song", "start from scratch", "clear everything". The current song is kept, so this is safe.
 Asking to open or start a song is about that song alone: send no ops with load or new.
+- do "undo": "undo", "take that back", "no, go back", "I liked it better before". Takes back the last change.
+  The app keeps every change, so never rebuild the old song with ops: send undo alone. name: "".
+- do "redo": "redo", and "put that back" or "actually that was good" right after an undo. Puts back what was
+  just taken back. After a part was taken out by an edit, "bring that back" is undo, not redo. name: "".
+- do "back", name: "go back to before the piano", "undo the tempo change", "it was better before the strings".
+  name: a word or two of theirs naming the change ("piano", "tempo"); the app finds the sentence that made it.
+Send no ops with undo, redo or back.
 
 """
 

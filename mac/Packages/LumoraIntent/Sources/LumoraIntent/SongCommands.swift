@@ -65,10 +65,10 @@ public struct SongCommands {
     }
 
     /// Carries out "save this as …", "load …", "new song".
-    func run(_ command: SongCommand) -> SongOutcome {
-        switch command.action {
-        case .save: save(as: command.name)
-        case .load: open(named: command.name)
+    func run(_ command: LibraryCommand) -> SongOutcome {
+        switch command {
+        case .save(let name): save(as: name)
+        case .load(let name): open(named: name)
         case .new: startNew()
         }
     }

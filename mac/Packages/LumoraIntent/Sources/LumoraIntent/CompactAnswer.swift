@@ -55,7 +55,7 @@ struct CompactAnswer: Decodable {
 
     static let trackFields = TrackField.allCases.map(\.rawValue) + Fx.fields.map { "fx.\($0.name)" }
     static let fields = SongField.allCases.map(\.rawValue) + trackFields + VerbField.allCases.map(\.rawValue)
-    static let commands = ["none"] + [SongCommand.Kind.save, .load, .new].map(\.rawValue)
+    static let commands = ["none"] + SongCommand.Kind.allCases.map(\.rawValue)
 
     /// The answer as edits to `song`. A change that can't be read (a part that isn't there, a value that isn't
     /// one) is left out and named in `notes`; the rest still applies.

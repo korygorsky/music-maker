@@ -68,17 +68,29 @@ public final class Producer {
             notice = "Claude unavailable (\(problem)). Using offline rules."
         }
 
-        let applied = session.apply(said: text, intent: interpretation.intent)
-        var answer = interpretation.intent.reply
+        let intent = interpretation.intent
+        var answer = intent.reply
         var songEvent: SongEvent?
-        var record = applied.result.record
-        if let command = interpretation.intent.songCommand {
+        let applied: (result: ApplyResult, before: Song)
+        var record: RecordRequest?
+        switch intent.songCommand?.meaning {
+        case .history(let step):
+            // Taking a change back is the whole request: edits sent along with it would be taken back at once, or
+            // be the change that's found. The conversation remembers what was really taken back.
+            answer = self.step(step)
+            applied = session.apply(said: text, intent: Intent(reply: answer, ops: []))
+        case .library(let command):
+            applied = session.apply(said: text, intent: intent)
+            record = applied.result.record
             let outcome = songs.run(command)
             answer = outcome.answer ?? answer
             songEvent = outcome.event
             // Opening or starting a song replaces this one: a recording asked for in the same breath has no track
             // left. If it couldn't be opened or started, the recording was still meant for it, not for this song.
-            if session.generation != generation || (command.action != .save && outcome.event == nil) { record = nil }
+            if session.generation != generation || (intent.songCommand?.action != .save && outcome.event == nil) { record = nil }
+        case nil:
+            applied = session.apply(said: text, intent: intent)
+            record = applied.result.record
         }
         return Turn(
             said: text,
@@ -89,6 +101,15 @@ public final class Producer {
             notice: notice,
             record: record
         )
+    }
+
+    /// Carries out "undo", "redo" and "go back to before …", and says what it did in the words that made the change.
+    private func step(_ step: HistoryStep) -> String {
+        switch step {
+        case .undo: session.undo().map { "Took back “\($0)”" } ?? "Nothing to take back"
+        case .redo: session.redo().map { "Put back “\($0)”" } ?? "Nothing to put back"
+        case .back(let words): session.goBack(before: words).map { "Back to before “\($0)”" } ?? "I can't find “\(words)” in what we've done"
+        }
     }
 
 }

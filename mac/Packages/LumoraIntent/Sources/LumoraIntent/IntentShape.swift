@@ -48,8 +48,8 @@ enum IntentShape {
         .init("reply", .string, "a few words shown on screen, like a producer answering ('Disco chords, coming up'); '' when there is nothing to say"),
         .init("ops", .array(compactOp), "edits to apply in order; empty when the speaker is just reacting ('nice', 'that's sick')"),
         .init("command", .object("Command", [
-            .init("do", .choice("CommandVerb", CompactAnswer.commands), "none unless they ask to save, open or start a song"),
-            .init("name", .string, "save: the name to save under ('' keeps the current name); load: a song's name from library.saved; else ''"),
+            .init("do", .choice("CommandVerb", CompactAnswer.commands), "none unless they ask to save, open or start a song, or to undo, redo or go back"),
+            .init("name", .string, "save: the name to save under ('' keeps the current name); load: a song's name from library.saved; back: a word or two naming the change; else ''"),
         ])),
     ])
 
@@ -69,7 +69,7 @@ enum IntentShape {
     static let intent = Shape.object("Intent", [
         .init("reply", .string, "a few words shown on screen, like a producer answering ('Disco chords, coming up')"),
         .init("ops", .array(op), "edits to apply in order; empty when the speaker is just reacting ('nice', 'that's sick')"),
-        .init("song_command", songCommand, "save, open or start a song; null for anything else", nullable: true),
+        .init("song_command", songCommand, "save, open or start a song, or undo, redo or go back; null for anything else", nullable: true),
     ])
 
     static let op = Shape.object("Op", [
@@ -136,10 +136,10 @@ enum IntentShape {
     ])
 
     static let songCommand = Shape.object("SongCommand", [
-        .init("action", .choice("SongCommandAction", ["save", "load", "new"])),
+        .init("action", .choice("SongCommandAction", SongCommand.Kind.allCases.map(\.rawValue))),
         .init(
             "name", .string,
-            "save: the name to save under (null: keep the current name); load: a song's name from library.saved",
+            "save: the name to save under (null: keep the current name); load: a song's name from library.saved; back: a word or two naming the change",
             nullable: true
         ),
     ])

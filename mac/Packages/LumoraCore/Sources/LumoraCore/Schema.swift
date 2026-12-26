@@ -303,17 +303,55 @@ public struct Op: Codable, Equatable, Sendable {
     }
 }
 
-/// Saving, opening and starting songs: not edits to the song, so not ops.
+/// Saving, opening and starting songs, and stepping back and forth through what was done to this one: not
+/// edits to the song, so not ops.
 public struct SongCommand: Codable, Equatable, Sendable {
-    public enum Kind: String, Codable, Sendable { case save, load, new }
+    public enum Kind: String, Codable, Sendable, CaseIterable {
+        case save, load, new
+        /// Takes back the last change; puts back the last one taken back; goes back to before a change that's named.
+        case undo, redo, back
+    }
+
     public var action: Kind
-    /// save: the name to save under (nil keeps the current name); load: a kept song's name.
+    /// save: the name to save under (nil keeps the current name); load: a kept song's name; back: words
+    /// from the change to go back to before ("the piano").
     @Nullable public var name: String?
 
     public init(_ action: Kind, name: String? = nil) {
         self.action = action
         self.name = name
     }
+
+    /// What it asks for. Claude answers in one flat shape; the app acts on this.
+    public var meaning: Meaning {
+        switch action {
+        case .save: .library(.save(as: name))
+        case .load: .library(.load(name))
+        case .new: .library(.new)
+        case .undo: .history(.undo)
+        case .redo: .history(.redo)
+        // Going back to before nothing in particular is taking back the last change.
+        case .back: .history(name.flatMap { $0.isEmpty ? nil : .back(before: $0) } ?? .undo)
+        }
+    }
+
+    public enum Meaning: Equatable, Sendable {
+        /// About the songs kept on disk.
+        case library(LibraryCommand)
+        /// About what was done to the open song.
+        case history(HistoryStep)
+    }
+}
+
+public enum LibraryCommand: Equatable, Sendable {
+    case save(as: String?)
+    case load(String?)
+    case new
+}
+
+public enum HistoryStep: Equatable, Sendable {
+    case undo, redo
+    case back(before: String)
 }
 
 /// What a sentence meant: a few words for the screen, the edits, and maybe a song command.
