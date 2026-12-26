@@ -11,8 +11,11 @@ public struct EvalAnswer: Sendable {
     /// Why there was no answer.
     public var problem: String?
     public var usage: TokenUsage?
+    /// What in the answer couldn't be used and was left out.
+    public var notes: [String]
 
-    public init(intent: Intent?, problem: String? = nil, usage: TokenUsage? = nil) {
+    public init(intent: Intent?, problem: String? = nil, usage: TokenUsage? = nil, notes: [String] = []) {
+        self.notes = notes
         self.intent = intent
         self.problem = problem
         self.usage = usage
@@ -33,7 +36,7 @@ public enum Answerers {
         { sentence, context in
             do {
                 let answer = try await transport.interpret(context.request(for: sentence))
-                return EvalAnswer(intent: answer.intent, usage: answer.usage)
+                return EvalAnswer(intent: answer.intent, usage: answer.usage, notes: answer.notes)
             } catch {
                 return EvalAnswer(intent: nil, problem: (error as? IntentFailure)?.message ?? "\(error)")
             }
@@ -84,8 +87,11 @@ public struct EvalReport: Codable, Sendable {
         public var cost: Double
         /// The answer itself, so a saved report can be scored again after a check changes without paying twice.
         public var answer: Intent?
+        /// What in the answer couldn't be used and was left out; nil in reports saved before this was kept.
+        public var notes: [String]?
 
-        public init(passed: Bool, failed: [String], problem: String?, ms: Double, inputTokens: Int, cachedInputTokens: Int, outputTokens: Int, cost: Double, answer: Intent?) {
+        public init(passed: Bool, failed: [String], problem: String?, ms: Double, inputTokens: Int, cachedInputTokens: Int, outputTokens: Int, cost: Double, answer: Intent?, notes: [String]? = nil) {
+            self.notes = notes
             self.passed = passed
             self.failed = failed
             self.problem = problem
@@ -230,7 +236,7 @@ public enum EvalRunner {
                     passed: answered.intent != nil && failed.isEmpty, failed: failed, problem: answered.problem,
                     ms: Double(elapsed.components.seconds) * 1000 + Double(elapsed.components.attoseconds) / 1e15,
                     inputTokens: answered.usage?.input ?? 0, cachedInputTokens: answered.usage?.cachedInput ?? 0,
-                    outputTokens: answered.usage?.output ?? 0, cost: cost, answer: answered.intent
+                    outputTokens: answered.usage?.output ?? 0, cost: cost, answer: answered.intent, notes: answered.notes
                 )
                 result.rounds.append(round)
                 try afterEach?(c, round)

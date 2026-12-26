@@ -34,6 +34,36 @@ enum IntentShape {
         return intent
     }
 
+    // MARK: - the format that says only what changes
+
+    static let compactSchema: GenerationSchema = {
+        do {
+            return try GenerationSchema(root: compact.dynamicSchema, dependencies: [])
+        } catch {
+            preconditionFailure("the compact intent schema doesn't build: \(error)")
+        }
+    }()
+
+    static let compact = Shape.object("Intent", [
+        .init("reply", .string, "a few words shown on screen, like a producer answering ('Disco chords, coming up'); '' when there is nothing to say"),
+        .init("ops", .array(compactOp), "edits to apply in order; empty when the speaker is just reacting ('nice', 'that's sick')"),
+        .init("command", .object("Command", [
+            .init("do", .choice("CommandVerb", CompactAnswer.commands), "none unless they ask to save, open or start a song"),
+            .init("name", .string, "save: the name to save under ('' keeps the current name); load: a song's name from library.saved; else ''"),
+        ])),
+    ])
+
+    static let compactOp = Shape.object("Op", [
+        .init("do", .choice("Verb", CompactAnswer.Verb.allCases.map(\.rawValue))),
+        .init("on", .string, "what it applies to: 'song', a part's id, or (for loop) a section's name"),
+        .init("set", .array(.object("Change", [
+            .init("field", .choice("Field", CompactAnswer.fields)),
+            .init("to", .string, "the new value, always as text: '0.6', 'walking', 'true', '1/16', 'D minor'"),
+        ])), "set and add: only the fields that change; record: bars; arrange: seconds; else []"),
+        .init("chords", .array(chordSlot), "chords: the whole loop, in order; else []"),
+        .init("sections", .array(section), "sections: the whole form, in order ([] goes back to one loop); else []"),
+    ])
+
     // MARK: - the shape
 
     static let intent = Shape.object("Intent", [

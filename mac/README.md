@@ -92,6 +92,9 @@ swift run lumora-eval                                  # the offline rules: free
 LUMORA_LIVE_BEARER=$(ant auth print-credentials --access-token) swift run lumora-eval --models opus5_5 --rounds 3
 ```
 
+`--format compact` runs the answer format that says only what changes (a third faster, half the output, but
+not yet as reliable as the one the app uses: see `AnswerFormat`).
+
 A Claude run counts what it spends, stops at its cap, and fails if a group falls more than one case below the
 kept baseline. How to write a case, and every check, is in
 `Packages/LumoraIntent/Sources/LumoraEvals/Resources/README.md`. To try a sentence of your own, add a line to

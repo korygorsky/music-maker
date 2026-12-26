@@ -302,7 +302,7 @@ public func uniqueId(in song: Song, base: String) -> String {
 private let notSlug = JSRegex("[^a-z0-9_]+")
 private let slugEdges = JSRegex("^_+|_+$")
 
-func slug(_ s: String) -> String {
+public func slug(_ s: String) -> String {
     JS.slice(slugEdges.replace(notSlug.replace(JS.lowercase(s), with: "_", all: true), with: "", all: true), 0, 24)
 }
 
