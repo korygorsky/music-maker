@@ -51,7 +51,7 @@ struct StudioTests {
     func claudeAnswer() async throws {
         let rig = try Rig(claude: FakeClaude(["faster please": Intent(reply: "130 it is", ops: [Op(.setTempo, bpm: 130), Op(.setKey, key: "D minor")])]))
         await rig.say("faster please")
-        #expect(rig.studio.session.song.bpm == 130 && rig.engine.bpm == 130)
+        #expect(rig.studio.session.song.bpm == 130 && rig.engine.settledBpm == 130)
         #expect(rig.studio.tapButton.tempo == "130")
         #expect(rig.studio.status.answer?.text == "130 it is")
         let entry = try #require(rig.studio.stream.entries.first { $0.event == "voice.prompt" }).text
@@ -205,7 +205,7 @@ struct StudioTests {
         #expect(rig.studio.tapButton.beats == 0)
         rig.studio.start()
         for beat in 0..<4 { rig.studio.tapTempo(at: 5 + Double(beat) * 0.6) }
-        #expect(rig.studio.session.song.bpm == 100 && rig.engine.bpm == 100)
+        #expect(rig.studio.session.song.bpm == 100 && rig.engine.settledBpm == 100)
         rig.scheduler.advance(by: 2.1)
         #expect(rig.studio.status.answer?.text == "100 BPM")
         #expect(rig.studio.stream.entries.last?.text.contains(#""taps": 4"#) == true)

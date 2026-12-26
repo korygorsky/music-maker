@@ -4,22 +4,16 @@ import LumoraCore
 
 /// Everything the engine needs from a song: its tracks' settings and where their notes come from.
 struct SongSound {
+    var score: Score
     var tracks: [TrackSettings]
     var source: StepSource
 
     init(song: Song, takes: [MelodyTake]) {
-        // A song edited by hand could repeat an id; the engine keeps one track per id, so the first wins.
-        var byID: [String: Track] = [:]
-        tracks = []
-        for track in song.tracks where byID[track.id] == nil {
-            byID[track.id] = track
-            tracks.append(TrackSettings(track, takes: takes))
-        }
-        // The arrangement works every chord and rhythm out once, here; the scheduler's thread only looks them up.
-        let arrangement = Arrangement(song: song, takes: takes)
-        source = { [byID] id, step in
-            byID[id].map { arrangement.events(for: $0, at: step) } ?? []
-        }
+        // The score works every chord and rhythm out once, here; the scheduler's thread only looks them up.
+        let score = Score(song: song, takes: takes)
+        self.score = score
+        tracks = score.tracks.map { TrackSettings($0, takes: takes) }
+        source = { id, step in score.events(for: id, at: step) }
     }
 }
 

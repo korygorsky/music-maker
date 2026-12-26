@@ -150,7 +150,10 @@ public final class Studio {
     private func connect() {
         session.subscribe { [weak self] _ in self?.sync() }
         takes.routeSpeech = { [weak self] in self?.speech.setRoute($0) }
-        takes.onEnd = { [weak self] in self?.showListenState() }
+        takes.onEnd = { [weak self] in
+            self?.playback.hold(false)
+            self?.showListenState()
+        }
         tapButton.onTempo = { [session] in session.setTempo($0) }
         tapButton.onRunEnd = { [weak self] run in
             guard let self else { return }
@@ -215,6 +218,7 @@ public final class Studio {
     private func sync() {
         guard isStarted else { return }
         let song = session.song
+        playback.hold(takes.isSinging)
         playback.update(song, takes: session.takes)
         tapButton.showTempo(song.bpm)
         isPlaying = song.playing
@@ -279,6 +283,7 @@ public final class Studio {
             return showListenState()
         }
         takes.record(request)
+        playback.hold(takes.isSinging)
     }
 
     /// R: record a lead line, as if it had been asked for out loud.

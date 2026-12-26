@@ -206,6 +206,25 @@ public final class AudioEngine {
         }
     }
 
+    /// The tempo once any change on its way has landed.
+    public var settledBpm: Double { scheduler.settledBpm }
+
+    /// Changes the notes, the tempo or both on the next bar line at least 150 ms away, the tempo easing over
+    /// that bar; a change already waiting keeps its bar line. While stopped it happens at once. Returns the
+    /// step it lands on, nil for at once.
+    @discardableResult
+    public func land(source: StepSource? = nil, bpm: Double? = nil) -> Int? {
+        let step = scheduler.land(source: source, bpm: bpm, now: clockTime.value.load(ordering: .acquiring))
+        if bpm != nil { delay.delayTime = 60 / scheduler.settledBpm * 0.75 }
+        return step
+    }
+
+    /// The step a waiting change lands on at the earliest; nil when nothing is waiting.
+    public var comingStep: Int? { scheduler.comingStep }
+
+    /// Holds waiting changes back while a take is sung; they land on the first bar line after.
+    public func holdLanding(_ on: Bool) { scheduler.hold(on) }
+
     public var isPlaying: Bool { scheduler.isPlaying }
 
     /// The step most recently scheduled (steps since play).
