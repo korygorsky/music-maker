@@ -195,13 +195,9 @@ final class SampleConverter: @unchecked Sendable {
 
     func convert(_ samples: [Float], sampleRate: Double) -> AVAudioPCMBuffer? {
         lock.withLock {
-            guard !samples.isEmpty,
-                  let source = AVAudioFormat(commonFormat: .pcmFormatFloat32, sampleRate: sampleRate, channels: 1, interleaved: false),
-                  let buffer = AVAudioPCMBuffer(pcmFormat: source, frameCapacity: AVAudioFrameCount(samples.count)) else { return nil }
-            buffer.frameLength = AVAudioFrameCount(samples.count)
-            samples.withUnsafeBufferPointer { buffer.floatChannelData![0].update(from: $0.baseAddress!, count: samples.count) }
+            guard let buffer = monoBuffer(samples, sampleRate: sampleRate) else { return nil }
             if converter == nil || from != sampleRate {
-                converter = AVAudioConverter(from: source, to: format)
+                converter = AVAudioConverter(from: buffer.format, to: format)
                 from = sampleRate
             }
             guard let converter else { return nil }

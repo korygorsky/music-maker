@@ -103,6 +103,37 @@ struct LibraryTests {
         #expect(store.data[SongLibrary.songsKey]?.contains(newer) == true)
     }
 
+    @Test func leavesTheOtherSongsAsTheyWereWhenOneIsSaved() throws {
+        let store = MemoryStore()
+        _ = SongLibrary(store: store).put(entry("a", "Older", 1))
+        let newer = String(try #require(store.data[SongLibrary.songsKey]).dropFirst().dropLast(2)) + #", "mood":"late","n":9007199254740993,"half":"\ud83c"}"#
+        store.data[SongLibrary.songsKey] = "[\(newer)]"
+        let library = SongLibrary(store: store)
+        #expect(library.list().map(\.name) == ["Older"]) // a field this version doesn't know is no reason not to read it
+        #expect(library.put(entry("b", "Newer", 2)) == .ok)
+        #expect(library.put(entry("b", "Newer", 3)) == .ok)
+        let text = try #require(store.data[SongLibrary.songsKey])
+        #expect(text.contains(newer))
+    }
+
+    @Test func noticesAChangeOnlyInHowAnAccentIsWritten() {
+        let store = MemoryStore()
+        let library = SongLibrary(store: store)
+        _ = library.put(entry("a", "Caf\u{e9}", 1))
+        store.data[SongLibrary.songsKey]!.replace("\u{e9}", with: "e\u{301}")
+        #expect(library.list().map { Array($0.name.unicodeScalars).count } == [5])
+    }
+
+    @Test func seesWhatAnotherLumoraKeptInTheSameFolder() {
+        let store = MemoryStore()
+        let (one, other) = (SongLibrary(store: store), SongLibrary(store: store))
+        _ = one.put(entry("a", "A", 1))
+        _ = other.put(entry("b", "B", 2))
+        _ = one.put(entry("c", "C", 3))
+        #expect(one.list().map(\.id) == ["c", "b", "a"])
+        #expect(one.list() == other.list() && other.list() == SongLibrary(store: store).list())
+    }
+
     @Test(arguments: ["", "[{\"id\":\"a\",\"na", "{}"])
     func neverWritesOverAListItCantRead(stored: String) {
         let store = MemoryStore([SongLibrary.songsKey: stored])
@@ -343,6 +374,16 @@ struct JSONValueTests {
         let value = try JSONValue(parsing: Data(text.utf8))
         #expect(value.text == #"{"z":1,"a":[true,null,"é\n🎹"],"m":{"y":-0.5,"b":1e+22}}"#)
         #expect(try JSONValue(parsing: Data(#""\ud83c\udfb9""#.utf8)) == .string("🎹"))
+    }
+
+    @Test func givesAnArraysItemsAsTheyWereWritten() throws {
+        let items = try JSONValue.items(parsing: Data(#" [ {"n": 1.50} ,"a,]", [ ] , 9007199254740993 ] "#.utf8))
+        #expect(items.map(\.text) == [#"{"n": 1.50}"#, #""a,]""#, "[ ]", "9007199254740993"])
+        #expect(items.map(\.value) == [.object([JSONMember("n", .number(1.5))]), .string("a,]"), .array([]), .number(9_007_199_254_740_992)])
+        #expect(try JSONValue.items(parsing: Data("[]".utf8)).isEmpty)
+        for text in ["{}", "[1", "[1] x", "", "1"] {
+            #expect(throws: JSONValue.ParseError.self) { try JSONValue.items(parsing: Data(text.utf8)) }
+        }
     }
 
     @Test(arguments: ["", "tru", "nul", "[1,", "{\"a\":1", "{\"a\" 1}", "\"open", "[1] x", "-", "\"\\q\"", "\"\\u12\""])

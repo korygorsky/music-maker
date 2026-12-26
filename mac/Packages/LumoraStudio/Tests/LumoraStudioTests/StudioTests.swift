@@ -279,6 +279,24 @@ struct KeepingSongsTests {
         #expect(second.studio.stream.entries.isEmpty) // nothing is logged before Start
     }
 
+    @Test("a song that can't be saved stays open, the panel says why, and quitting saves it once there's room")
+    func fullDisk() async throws {
+        let disk = Disk()
+        let rig = try Rig(store: disk)
+        await rig.say("add some drums")
+        let song = rig.studio.session.song
+        disk.isFull = true
+        rig.studio.songs.open()
+        rig.studio.songs.startNew()
+        #expect(rig.studio.songs.isOpen && rig.studio.songs.note.contains("stays open until it's saved"))
+        #expect(rig.studio.session.song == song)
+        #expect(rig.studio.stream.entries.contains { $0.text.contains("Lumora keeps trying") })
+        #expect(rig.studio.saveNow()?.hasPrefix("The disk is full: “Draft · ") == true) // what quitting asks about
+        disk.isFull = false
+        #expect(rig.studio.saveNow() == nil)
+        #expect(try Rig(store: disk).studio.session.song == song)
+    }
+
     @Test("the songs panel names, opens and deletes songs")
     func panel() async throws {
         let rig = try Rig()

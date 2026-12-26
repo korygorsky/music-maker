@@ -4,6 +4,7 @@
 //   swift run lumora-input-check --seconds 10 --bpm 100
 //   swift run lumora-input-check --list             the inputs it can open
 //   swift run lumora-input-check --device <id>      listen to one of them
+//   swift run lumora-input-check --save take.wav    also keep what the mic heard, to read again with --file
 //   swift run lumora-input-check --file take.wav    read a recording instead of the mic
 import Foundation
 import LumoraCore
@@ -15,6 +16,7 @@ struct Options {
     var bpm = 120.0
     var device = defaultInputID
     var file: String?
+    var save: String?
     var list = false
 
     init(_ args: [String]) {
@@ -25,26 +27,58 @@ struct Options {
             case "--bpm": bpm = Double(it.next() ?? "") ?? bpm
             case "--device": device = it.next() ?? device
             case "--file": file = it.next()
+            case "--save":
+                guard let name = it.next() else { fail("--save needs a file name, such as take.wav") }
+                save = name
             case "--list": list = true
             default:
-                print("Unknown option \(arg)")
-                exit(2)
+                fail("Unknown option \(arg)")
             }
+        }
+        // Anything wrong with where a take goes is said here, before the singing.
+        if let save {
+            if file != nil { fail("--save keeps what the mic hears; it can't go with --file") }
+            let url = URL(fileURLWithPath: save)
+            if url.pathExtension.lowercased() != "wav" { fail("\(save) must end in .wav") }
+            if FileManager.default.fileExists(atPath: url.path) { fail("\(save) already exists. Pick another name.") }
+            if !FileManager.default.isWritableFile(atPath: url.deletingLastPathComponent().path) { fail("Can't write in the folder of \(save)") }
         }
     }
 }
 
-/// Collects the frames heard, from the mic's audio thread.
-final class Frames: Sendable {
+/// Says what's wrong with the options, and stops.
+func fail(_ message: String) -> Never {
+    print(message)
+    exit(2)
+}
+
+/// Collects what the mic heard, from its audio thread.
+final class Heard: Sendable {
     private let source = FrameSource()
-    private let heard = Mutex<[PitchFrame]>([])
+    private let state = Mutex<(buffers: [MicSamples], frames: [PitchFrame])>(([], []))
 
     func push(_ samples: MicSamples) {
         let frames = source.push(samples)
-        heard.withLock { $0 += frames }
+        state.withLock {
+            $0.buffers.append(samples)
+            $0.frames += frames
+        }
     }
 
-    var all: [PitchFrame] { heard.withLock { $0 } }
+    /// The frames, timed from the first sample.
+    var frames: [PitchFrame] {
+        let (buffers, frames) = state.withLock { $0 }
+        let start = buffers.first?.hostTime ?? 0
+        return frames.map { PitchFrame(time: $0.time - start, hz: $0.hz, level: $0.level) }
+    }
+
+    /// The sound itself, up to where the input changed its sample rate, if it did. An input switched at the same rate
+    /// is joined on, so reading the file back can differ there from the live report.
+    var audio: AudioFileSamples? {
+        let buffers = state.withLock { $0.buffers }
+        guard let rate = buffers.first?.sampleRate else { return nil }
+        return AudioFileSamples(samples: buffers.prefix { $0.sampleRate == rate }.flatMap(\.samples), sampleRate: rate)
+    }
 }
 
 func report(_ frames: [PitchFrame], bpm: Double) {
@@ -82,8 +116,8 @@ func main() async {
         return
     }
     let mic = Microphone(store: MemoryStore(), driver: SystemMicDriver())
-    let frames = Frames()
-    let listening = mic.listen { frames.push($0) }
+    let heard = Heard()
+    let listening = mic.listen { heard.push($0) }
     do {
         if options.device == defaultInputID { try await mic.open() } else { try await mic.use(options.device) }
     } catch {
@@ -100,7 +134,16 @@ func main() async {
     try? await Task.sleep(for: .seconds(options.seconds))
     listening.cancel()
     mic.close()
-    report(frames.all, bpm: options.bpm)
+    report(heard.frames, bpm: options.bpm)
+    guard let save = options.save else { return }
+    guard let audio = heard.audio else { return print("Nothing to save.") }
+    do {
+        try audio.write(to: URL(fileURLWithPath: save))
+        print("Saved to \(save)")
+    } catch {
+        print("Can't save \(save): \(error)")
+        exit(1)
+    }
 }
 
 await main()

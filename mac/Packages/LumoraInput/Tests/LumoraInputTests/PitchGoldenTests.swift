@@ -9,6 +9,10 @@
 // - Segmenter notes: 1e-12 on times, MIDI and levels; the same notes, in the same order, exactly.
 // - The quantizer (steps, lengths, MIDI): exactly. Velocity: 1e-12.
 // A record run leaves a value that is within its tolerance as it is, so it rewrites only what really changed.
+//
+// The web app's segmenter ended a note at the first frame with no pitch; ours rides over short gaps. So the goldens
+// run with `maxLostFrames: 0`, which is the web app's rule; HeldNoteTests covers the gaps. In the same way the frame
+// goldens run with `octaveSlack: .infinity`, since ours corrects octave slips; the phrases read the same either way.
 import Foundation
 import GoldenRecorder
 import LumoraCore
@@ -195,15 +199,15 @@ struct PitchGoldenTests {
         let buf = Array(PitchGolden.samples[c.offset..<(c.offset + c.length)])
         let level = rms(buf)
         expect(close(level, c.rms), at: "frames", .index(i), "rms", is: json(level), "rms \(level) vs \(c.rms)")
-        let pitch = detectPitch(buf, sampleRate: c.sampleRate)
+        let pitch = detectPitch(buf, sampleRate: c.sampleRate, octaveSlack: .infinity)
         expect(close(pitch, c.detect), at: "frames", .index(i), "detect", is: json(pitch), "detectPitch")
-        let voiced = voicedPitch(buf, sampleRate: c.sampleRate, level: level)
+        let voiced = voicedPitch(buf, sampleRate: c.sampleRate, level: level, octaveSlack: .infinity)
         expect(close(voiced, c.voiced), at: "frames", .index(i), "voiced", is: json(voiced), "voicedPitch")
-        let measured = voicedPitch(buf, sampleRate: c.sampleRate)
+        let measured = voicedPitch(buf, sampleRate: c.sampleRate, octaveSlack: .infinity)
         expect(close(measured, c.voiced), at: "frames", .index(i), "voiced", is: json(measured), "voicedPitch, measuring the level itself")
         expect(close(levelMeter(level), c.meter), at: "frames", .index(i), "meter", is: json(levelMeter(level)), "levelMeter")
         for (j, r) in c.ranges.enumerated() {
-            let narrowed = detectPitch(buf, sampleRate: c.sampleRate, minHz: r.minHz, maxHz: r.maxHz)
+            let narrowed = detectPitch(buf, sampleRate: c.sampleRate, minHz: r.minHz, maxHz: r.maxHz, octaveSlack: .infinity)
             expect(close(narrowed, r.hz), at: "frames", .index(i), "ranges", .index(j), "hz", is: json(narrowed), "\(r.minHz)-\(r.maxHz) Hz")
         }
     }
@@ -222,7 +226,7 @@ struct PitchGoldenTests {
     func segmenter(named name: String) {
         let i = golden.segmenter.firstIndex { $0.name == name }!
         let c = golden.segmenter[i]
-        var seg = c.jump.map { NoteSegmenter(jump: $0, minDuration: c.minDuration!) } ?? NoteSegmenter()
+        var seg = c.jump.map { NoteSegmenter(jump: $0, minDuration: c.minDuration!, maxLostFrames: 0) } ?? NoteSegmenter(maxLostFrames: 0)
         // Each frame's push, and the note in progress after it.
         let pushed = c.frames.map { row in
             let note = seg.push(pitchFrame(row))
@@ -264,7 +268,7 @@ struct PitchGoldenTests {
             chunk = chunk == 300 ? 1024 : chunk == 1024 ? 97 : 300
         }
         expectList(frames, c.frames.map(pitchFrame), at: "phrases", .index(p), "frames", same: { same($0, $1) }, json: { json($0) }, "frame")
-        var seg = NoteSegmenter()
+        var seg = NoteSegmenter(maxLostFrames: 0)
         for f in frames { _ = seg.push(f) }
         seg.flush(at: frames.last!.time)
         expectList(seg.notes, c.notes, at: "phrases", .index(p), "notes", same: { same($0, $1) }, json: { json($0) }, "note")
