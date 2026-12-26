@@ -237,6 +237,9 @@ public final class AudioEngine {
     public nonisolated var energy: Double { meter.value }
 
     /// Starts the loop from bar 0, 50 ms from now.
+    /// How long after `play()` the first note sounds.
+    public var startLead: Double { scheduler.startLead }
+
     public func play() {
         scheduler.play(now: clockTime.value.load(ordering: .acquiring))
         if mode == .realtime { beginActivity() }

@@ -95,8 +95,8 @@ public enum MixMeter {
     /// The two filters of BS.1770's K-weighting, worked out for any sample rate (the standard prints them
     /// for 48 kHz only).
     private struct KWeighting {
-        var shelf: Section
-        var highPass: Section
+        var shelf: Biquad64
+        var highPass: Biquad64
 
         init(sampleRate: Double) {
             do {
@@ -105,7 +105,7 @@ public enum MixMeter {
                 let vh = pow(10, 3.999843853973347 / 20)
                 let vb = pow(vh, 0.4996667741545416)
                 let a0 = 1 + k / q + k * k
-                shelf = Section(
+                shelf = Biquad64(
                     b0: (vh + vb * k / q + k * k) / a0, b1: 2 * (k * k - vh) / a0, b2: (vh - vb * k / q + k * k) / a0,
                     a1: 2 * (k * k - 1) / a0, a2: (1 - k / q + k * k) / a0
                 )
@@ -114,7 +114,7 @@ public enum MixMeter {
                 let k = tan(.pi * 38.13547087602444 / sampleRate)
                 let q = 0.5003270373238773
                 let a0 = 1 + k / q + k * k
-                highPass = Section(b0: 1, b1: -2, b2: 1, a1: 2 * (k * k - 1) / a0, a2: (1 - k / q + k * k) / a0)
+                highPass = Biquad64(b0: 1, b1: -2, b2: 1, a1: 2 * (k * k - 1) / a0, a2: (1 - k / q + k * k) / a0)
             }
         }
 
@@ -122,7 +122,7 @@ public enum MixMeter {
     }
 
     /// A second-order filter in double precision (the engine's `Biquad` is single, for the audio thread).
-    private struct Section {
+    private struct Biquad64 {
         var b0, b1, b2, a1, a2: Double
         var z1 = 0.0, z2 = 0.0
 
@@ -134,11 +134,11 @@ public enum MixMeter {
         }
 
         /// A Butterworth low-pass.
-        static func lowPass(_ frequency: Double, sampleRate: Double) -> Section {
+        static func lowPass(_ frequency: Double, sampleRate: Double) -> Biquad64 {
             let k = tan(.pi * frequency / sampleRate)
             let q = 0.5.squareRoot()
             let a0 = 1 + k / q + k * k
-            return Section(b0: k * k / a0, b1: 2 * k * k / a0, b2: k * k / a0, a1: 2 * (k * k - 1) / a0, a2: (1 - k / q + k * k) / a0)
+            return Biquad64(b0: k * k / a0, b1: 2 * k * k / a0, b2: k * k / a0, a1: 2 * (k * k - 1) / a0, a2: (1 - k / q + k * k) / a0)
         }
     }
 
@@ -178,18 +178,19 @@ public enum MixMeter {
     // MARK: - balance
 
     static func bands(left: [Float], right: [Float], sampleRate: Double) -> [MixMeasurement.Band] {
-        // The energy under each crossover, through two low-passes in a row; a band is what lies between two
-        // of them. Measured on the two channels separately, so wide parts count in full.
+        // The energy under each crossover, through a low-pass that passes half the power at the crossover itself;
+        // a band is what lies between two of them. Measured on the two channels separately, so wide parts
+        // count in full.
         let crossovers = bandEdges.compactMap(\.upTo).filter { $0 < sampleRate / 2 }
         var under = [Double](repeating: 0, count: crossovers.count)
         var whole = 0.0
         for channel in [left, right] {
-            var filters = crossovers.map { edge in (Section.lowPass(edge, sampleRate: sampleRate), Section.lowPass(edge, sampleRate: sampleRate)) }
+            var filters = crossovers.map { Biquad64.lowPass($0, sampleRate: sampleRate) }
             for sample in channel {
                 let x = Double(sample)
                 whole += x * x
                 for i in filters.indices {
-                    let through = filters[i].1.process(filters[i].0.process(x))
+                    let through = filters[i].process(x)
                     under[i] += through * through
                 }
             }

@@ -78,4 +78,12 @@ struct MixMeterTests {
         #expect(loudest.name == band)
         #expect(try #require(loudest.share) > -1.5)
     }
+
+    @Test func `a tone on the line between two bands counts half in each`() throws {
+        let tone = Self.sine(500, amplitude: 0.1)
+        let bands = MixMeter.measure(left: tone, right: tone, sampleRate: 48_000).bands
+        let below = try #require(bands.first { $0.name == "low mids" }?.share)
+        let above = try #require(bands.first { $0.name == "mids" }?.share)
+        #expect(abs(below - above) < 1.5)
+    }
 }

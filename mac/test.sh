@@ -6,8 +6,9 @@ cd "${0:A:h}"
 for package in Core Intent Audio Input Visuals Studio; do
   echo "== Lumora$package"
   log=$(mktemp)
-  if (cd "Packages/Lumora$package" && swift test --quiet >"$log" 2>&1); then
+  if (cd "Packages/Lumora$package" && env -u LUMORA_LIVE swift test --quiet >"$log" 2>&1); then
     grep "Test run with" "$log" || tail -n 3 "$log"
+    rm -f "$log"
   else
     tail -n 80 "$log"
     echo "== Lumora$package failed" >&2

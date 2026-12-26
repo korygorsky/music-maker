@@ -63,8 +63,7 @@ struct Report: Codable {
 func load(_ options: Options) throws -> (name: String, song: Song, takes: [MelodyTake]) {
     guard let file = options.file else { return ("new song", .empty(), []) }
     let data = try Data(contentsOf: URL(filePath: file))
-    let decoder = JSONDecoder()
-    if let shelf = try? decoder.decode([StoredSong].self, from: data) {
+    if let shelf = try? SongLibrary.songs(inFile: String(decoding: data, as: UTF8.self)) {
         let names = shelf.map(\.name).joined(separator: ", ")
         guard let wanted = options.songName else {
             guard shelf.count == 1 else { throw Usage(description: "\(file) holds \(shelf.count) songs; pick one with --song: \(names)") }
@@ -75,6 +74,7 @@ func load(_ options: Options) throws -> (name: String, song: Song, takes: [Melod
         }
         return (found.name, found.song, found.takes)
     }
+    let decoder = JSONDecoder()
     if let kept = try? decoder.decode(StoredSong.self, from: data) { return (kept.name, kept.song, kept.takes) }
     return (URL(filePath: file).deletingPathExtension().lastPathComponent, try decoder.decode(Song.self, from: data), [])
 }
@@ -90,28 +90,18 @@ func line(_ m: MixMeasurement) -> String {
 @MainActor
 func run() async throws {
     let options = try Options(Array(CommandLine.arguments.dropFirst()))
-    var (name, song, takes) = try load(options)
-    var warnings: [String] = []
-    var lastTrack: String?
-    for sentence in options.sentences {
-        let context = LocalContext(takes: takes, lastTrackId: lastTrack, library: LibraryView(current: name, saved: []))
-        let intent = parseLocally(sentence, song: song, context: context)
-        if intent.ops.isEmpty { warnings.append("the offline rules found nothing to do for “\(sentence)”") }
-        let result = applyOps(song, intent.ops, takes: takes)
-        lastTrack = intent.ops.last { $0.track != nil || $0.trackId != nil }.flatMap { $0.track?.id ?? $0.trackId } ?? lastTrack
-        warnings += result.warnings
-        song = result.song
-    }
+    let (name, start, takes) = try load(options)
+    let (song, warnings) = SpokenSong.make(from: start, takes: takes, name: name, saying: options.sentences)
     guard song.tracks.contains(where: { !$0.muted }) else { throw Usage(description: "the song has no parts playing: nothing to measure") }
 
     let library: SampleLibrary? = options.synthOnly ? nil : SampleLibrary()
-    var file: AVAudioFile?
+    let audio = try await SongRender.render(song, takes: takes, seconds: options.seconds, library: library)
     if let wav = options.wav {
-        let settings: [String: Any] = [AVFormatIDKey: kAudioFormatLinearPCM, AVSampleRateKey: 48_000, AVNumberOfChannelsKey: 2,
+        let settings: [String: Any] = [AVFormatIDKey: kAudioFormatLinearPCM, AVSampleRateKey: audio.format.sampleRate, AVNumberOfChannelsKey: audio.format.channelCount,
                                        AVLinearPCMBitDepthKey: 24, AVLinearPCMIsFloatKey: false]
-        file = try AVAudioFile(forWriting: URL(filePath: wav), settings: settings, commonFormat: .pcmFormatFloat32, interleaved: false)
+        try AVAudioFile(forWriting: URL(filePath: wav), settings: settings, commonFormat: .pcmFormatFloat32, interleaved: false).write(from: audio)
     }
-    let mix = MixMeter.measure(try await SongRender.render(song, takes: takes, seconds: options.seconds, library: library, into: file))
+    let mix = MixMeter.measure(audio)
     var alone: [String: MixMeasurement] = [:]
     if options.parts {
         for track in song.tracks where !track.muted {
