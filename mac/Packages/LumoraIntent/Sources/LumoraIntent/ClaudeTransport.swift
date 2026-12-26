@@ -81,20 +81,21 @@ public struct ClaudeTransport: IntentTransport {
         let message = try Self.message(for: request)
         let response: LanguageModelSession.Response<GeneratedContent>
         do {
-            response = try await makeSession().respond(to: message, schema: IntentShape.schema(configuration.format), options: options)
+            response = try await makeSession().respond(to: message, schema: configuration.format.schema, options: options)
         } catch {
             throw Self.failure(error)
         }
         let json = response.rawContent.jsonString
-        let intent: Intent
+        let read: (intent: Intent, notes: [String])
         do {
-            intent = try IntentShape.decode(json, format: configuration.format, song: request.song)
+            read = try configuration.format.decode(json, song: request.song)
         } catch {
             throw .notAnIntent
         }
         let usage = response.usage
         let answer = IntentAnswer(
-            intent: intent,
+            intent: read.intent,
+            notes: read.notes,
             model: Self.answeringModel(response, asked: configuration.model.id),
             usage: TokenUsage(input: usage.input.totalTokenCount, cachedInput: usage.input.cachedTokenCount, output: usage.output.totalTokenCount)
         )
@@ -103,7 +104,7 @@ public struct ClaudeTransport: IntentTransport {
 
     /// A fresh session per sentence: each request carries its own context, as the web app's does.
     func makeSession() -> LanguageModelSession {
-        LanguageModelSession(model: languageModel, instructions: IntentPrompt.system(configuration.format))
+        LanguageModelSession(model: languageModel, instructions: configuration.format.instructions)
     }
 
     var options: GenerationOptions {

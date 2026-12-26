@@ -13,12 +13,15 @@ public protocol IntentTransport: Sendable {
 /// What came back for one sentence.
 public struct IntentAnswer: Equatable, Sendable {
     public var intent: Intent
+    /// What in Claude's answer couldn't be used and was left out: a part that isn't there, a value that isn't one.
+    public var notes: [String]
     /// The model that answered: the one asked for, or the fallback that took over after a refusal.
     public var model: String
     public var usage: TokenUsage?
 
-    public init(intent: Intent, model: String, usage: TokenUsage? = nil) {
+    public init(intent: Intent, notes: [String] = [], model: String, usage: TokenUsage? = nil) {
         self.intent = intent
+        self.notes = notes
         self.model = model
         self.usage = usage
     }

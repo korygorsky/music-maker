@@ -10,10 +10,10 @@ struct CompactAnswerTests {
     )
 
     /// The song after an answer in the compact format, and what was skipped.
-    static func after(_ ops: String, command: String = #"{"do":"none","name":""}"#) throws -> (song: Song, intent: Intent, skipped: [String]) {
+    static func after(_ ops: String, command: String = #"{"do":"none","name":""}"#) throws -> (song: Song, intent: Intent, notes: [String]) {
         let json = #"{"reply":"ok","ops":["# + ops + #"],"command":"# + command + "}"
         let read = try JSONDecoder().decode(CompactAnswer.self, from: Data(json.utf8)).intent(for: SongView(song))
-        return (applyOps(song, read.intent.ops, takes: []).song, read.intent, read.skipped)
+        return (applyOps(song, read.intent.ops, takes: []).song, read.intent, read.notes)
     }
 
     static func op(_ verb: String, on: String, set: String = "", chords: String = "", sections: String = "") -> String {
@@ -27,7 +27,7 @@ struct CompactAnswerTests {
         let keys = try #require(result.song.tracks.first { $0.id == "keys" })
         #expect(keys == Self.song.tracks[1].with { $0.fx.reverb = 0.6; $0.volume = 0.3 })
         #expect(result.song.tracks[0] == Self.song.tracks[0])
-        #expect(result.skipped.isEmpty)
+        #expect(result.notes.isEmpty)
     }
 
     @Test func `two edits to one part build on each other`() throws {
@@ -73,9 +73,35 @@ struct CompactAnswerTests {
             Self.op("set", on: "strings", set: Self.change("volume", "0.9")) + ","
                 + Self.op("set", on: "bass", set: Self.change("instrument", "tuba") + "," + Self.change("volume", "loud") + "," + Self.change("muted", "true"))
         )
-        #expect(result.skipped == ["no part called strings", "bass: instrument tuba", "bass: volume loud"])
+        #expect(result.notes == ["no part called strings", "bass: instrument tuba", "bass: volume loud"])
         #expect(result.song.tracks.first { $0.id == "bass" }?.muted == true)
         #expect(result.song.tracks.first { $0.id == "bass" }?.instrument == Self.song.tracks[0].instrument)
+    }
+
+    @Test func `adding a part that is already there changes it and keeps the rest`() throws {
+        let result = try Self.after(Self.op("add", on: "keys", set: Self.change("role", "keys") + "," + Self.change("volume", "0.9")))
+        #expect(result.song.tracks.first { $0.id == "keys" } == Self.song.tracks[1].with { $0.volume = 0.9 })
+        #expect(result.song.tracks.count == 2)
+    }
+
+    @Test func `new drums take the groove of the style as it is by then`() throws {
+        let result = try Self.after(Self.op("set", on: "song", set: Self.change("style", "house")) + "," + Self.op("add", on: "drums"))
+        #expect(result.song.tracks.first { $0.id == "drums" }?.pattern == .house)
+    }
+
+    @Test func `a part is found as LumoraCore finds one, and a removed part stays removed`() throws {
+        let byRole = try Self.after(Self.op("set", on: "Bass ", set: Self.change("volume", "0.2")))
+        #expect(byRole.song.tracks.first { $0.id == "bass" }?.volume == 0.2)
+        let gone = try Self.after(Self.op("remove", on: "bass") + "," + Self.op("set", on: "bass", set: Self.change("volume", "0.2")))
+        #expect(gone.song.tracks.map(\.id) == ["keys"])
+        #expect(gone.notes == ["no part called bass"])
+    }
+
+    @Test func `a number no part could hold doesn't trap, and one that can't be read is named`() throws {
+        let result = try Self.after(Self.op("set", on: "bass", set: Self.change("octave", "1e300")) + "," + Self.op("record", on: "keys", set: Self.change("bars", "a few")))
+        #expect(result.song.tracks.first { $0.id == "bass" } != nil)
+        #expect(result.notes == ["record: bars a few"])
+        #expect(result.intent.ops.last == Op(.recordMelody, trackId: "keys"))
     }
 
     @Test func `text that can be cleared`() throws {
@@ -102,9 +128,13 @@ struct CompactAnswerTests {
     }
 
     @Test func `the compact prompt keeps the advice and drops the old format's words`() {
-        let prompt = IntentPrompt.system(.compact)
+        let prompt = AnswerFormat.compact.instructions
         #expect(prompt.contains("How to hear requests:"))
         for word in ["update_track", "set_progression", "melody_id", "song_command", "set_sections", "add_track"] { #expect(!prompt.contains(word), "\(word)") }
-        #expect(IntentPrompt.system(.full) == IntentPrompt.system)
+        #expect(AnswerFormat.full.instructions == IntentPrompt.system)
+        // The advice the formats share is one text: only the words for "none", the melody field and sections differ.
+        let full = IntentPrompt.tracks(.full).split(separator: "\n"), compact = IntentPrompt.tracks(.compact).split(separator: "\n")
+        #expect(full.count == compact.count)
+        #expect(zip(full, compact).count(where: { $0 != $1 }) == 6)
     }
 }

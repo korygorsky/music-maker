@@ -100,6 +100,7 @@ func show(_ report: EvalReport, showHeld: Bool) {
         print("  ✗ \(c.id) “\(c.say)”")
         for (i, round) in c.rounds.enumerated() where !round.passed {
             print("      round \(i + 1): \(round.problem ?? round.failed.joined(separator: "; "))  ← \(round.ops.joined(separator: ", ")) “\(round.reply)”")
+            if let notes = round.notes, !notes.isEmpty { print("        left out: \(notes.joined(separator: "; "))") }
         }
     }
     let held = report.cases.filter(\.held)

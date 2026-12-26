@@ -44,16 +44,6 @@ enum IntentShape {
         }
     }()
 
-    static func schema(_ format: AnswerFormat) -> GenerationSchema { format == .compact ? compactSchema : schema }
-
-    /// Claude's JSON in either format, as LumoraCore's Intent. The compact one is read against the song it edits.
-    static func decode(_ json: String, format: AnswerFormat, song: SongView) throws -> Intent {
-        switch format {
-        case .full: try decode(json)
-        case .compact: try JSONDecoder().decode(CompactAnswer.self, from: Data(json.utf8)).intent(for: song).intent
-        }
-    }
-
     static let compact = Shape.object("Intent", [
         .init("reply", .string, "a few words shown on screen, like a producer answering ('Disco chords, coming up'); '' when there is nothing to say"),
         .init("ops", .array(compactOp), "edits to apply in order; empty when the speaker is just reacting ('nice', 'that's sick')"),
@@ -64,10 +54,10 @@ enum IntentShape {
     ])
 
     static let compactOp = Shape.object("Op", [
-        .init("do", .choice("Verb", CompactAnswer.verbs)),
+        .init("do", .choice("Verb", CompactAnswer.Verb.allCases.map(\.rawValue))),
         .init("on", .string, "what it applies to: 'song', a part's id, or (for loop) a section's name"),
         .init("set", .array(.object("Change", [
-            .init("field", .choice("Field", CompactAnswer.songFields + CompactAnswer.trackFields + CompactAnswer.verbFields)),
+            .init("field", .choice("Field", CompactAnswer.fields)),
             .init("to", .string, "the new value, always as text: '0.6', 'walking', 'true', '1/16', 'D minor'"),
         ])), "set and add: only the fields that change; record: bars; arrange: seconds; else []"),
         .init("chords", .array(chordSlot), "chords: the whole loop, in order; else []"),
