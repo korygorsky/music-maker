@@ -1,7 +1,7 @@
 // Runs the test set and says how it went.
 //   swift run lumora-eval                          the offline rules: free, no network
 //   swift run lumora-eval --models opus5_5         Claude; needs LUMORA_LIVE_BEARER or ANTHROPIC_API_KEY
-//       [--format compact] [--rounds 3] [--cap 4.00] [--group feelings] [--case feel-01] [--out report.json] [--show-held]
+//       [--format compact] [--warm] [--rounds 3] [--cap 4.00] [--group feelings] [--case feel-01] [--out report.json] [--show-held]
 //   swift run lumora-eval --keep-baseline          also writes the pass counts into Resources/baseline.json
 //   swift run lumora-eval --rescore report.json    checks a saved run's answers again; asks nobody, costs nothing
 //   swift run lumora-eval --kory [--models opus5_5] says the sentences in Resources/kory.txt and prints what each did
@@ -35,6 +35,8 @@ struct Options {
     var keepBaseline = false
     var kory = false
     var format = AnswerFormat.full
+    /// Begin every request with the same opening, sent once first, so the instructions are read from the cache.
+    var warm = false
 
     var wholeSet: Bool { group == nil && only == nil && !kory }
 
@@ -70,6 +72,7 @@ struct Options {
             case "--show-held": showHeld = true
             case "--keep-baseline": keepBaseline = true
             case "--kory": kory = true
+            case "--warm": warm = true
             case "--format":
                 guard let chosen = AnswerFormat(rawValue: try value(argument)) else { throw Usage(description: "--format is full or compact") }
                 format = chosen
@@ -106,7 +109,7 @@ func show(_ report: EvalReport, showHeld: Bool) {
     let held = report.cases.filter(\.held)
     if !held.isEmpty, !showHeld { print("  held out: \(held.count(where: \.passed)) of \(held.count) passed (not listed; --show-held lists them)") }
     if report.inputTokens > 0 {
-        print(String(format: "  median %.0f ms, slowest %.0f ms · %d tokens in, %d out · $%.2f", report.medianMs, report.slowestMs, report.inputTokens, report.outputTokens, report.cost))
+        print(String(format: "  median %.0f ms, slowest %.0f ms · %d tokens in (%d from the cache), %d out · $%.2f", report.medianMs, report.slowestMs, report.inputTokens, report.cachedInputTokens, report.outputTokens, report.cost))
     }
     if report.unanswered > 0 { print("  \(report.unanswered) of \(report.calls) rounds got no answer") }
     if report.stoppedAtCap { print("  stopped early at the spending cap") }
@@ -161,8 +164,17 @@ func run() async throws {
         }
         let day = Date.now.formatted(.iso8601.year().month().day())
         for (model, price) in options.models {
-            let transport = ClaudeTransport(.init(model: model, auth: auth, format: options.format))
-            let name = options.format == .full ? model.id : "\(model.id) \(options.format.rawValue)"
+            let transport = ClaudeTransport(.init(model: model, auth: auth, format: options.format, cache: options.warm ? .shared(renews: false) : .perSentence))
+            let name = ([model.id] + (options.format == .full ? [] : [options.format.rawValue]) + (options.warm ? ["warm"] : [])).joined(separator: " ")
+            if options.warm {
+                // Charged like a sentence: Price already takes input that wasn't read from the cache as written to it.
+                let usage: TokenUsage
+                do { usage = try await transport.warm() } catch {
+                    try ledger.add(.init(day: day, model: model.id, usd: price.failedCall, why: "\(options.why) (warming the cache, failed)"))
+                    throw error
+                }
+                try ledger.add(.init(day: day, model: model.id, usd: price.cost(usage), why: "\(options.why) (warming the cache)"))
+            }
             let report = try await EvalRunner.run(set, cases: cases, answeredBy: name, rounds: options.rounds, price: price, cap: options.cap, answer: Answerers.claude(transport)) { c, round in
                 // Written before the next call is made, so a run that's stopped has still been counted.
                 try ledger.add(.init(day: day, model: model.id, usd: round.cost, why: options.why))

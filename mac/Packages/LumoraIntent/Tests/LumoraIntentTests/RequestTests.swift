@@ -89,6 +89,76 @@ import Testing
         #expect(api.requests.isEmpty)
     }
 
+    // MARK: The shared cache
+
+    private func messages(_ body: Data) throws -> [[String: Any]] {
+        let object = try #require(try JSONSerialization.jsonObject(with: body) as? [String: Any])
+        return try #require(object["messages"] as? [[String: Any]])
+    }
+
+    @Test func `with a shared cache every sentence begins with the same opening, under the same instructions`() async throws {
+        let api = try await StubAPI(response: StubAPI.message(text: #"{"reply":"","ops":[],"song_command":null}"#))
+        defer { api.stop() }
+        let transport = ClaudeTransport(.init(auth: .apiKey("test"), baseURL: api.baseURL, cache: .shared(renews: false)))
+        try await transport.warm()
+        let golden = try GoldenRequest.all()
+        for one in golden.prefix(2) { _ = try await transport.interpret(one.request()) }
+        #expect(api.requests.count == 3)
+
+        let bodies = try api.requests.map { try #require(try JSONSerialization.jsonObject(with: $0) as? [String: Any]) }
+        // Everything but the messages is what the cache holds, with the opening: the same bytes in all three,
+        // or nothing is ever read back.
+        #expect(Set(bodies.compactMap(systemText)) == [IntentPrompt.system])
+        func bytes(_ value: Any?) throws -> Data { try JSONSerialization.data(withJSONObject: try #require(value), options: .sortedKeys) }
+        #expect(Set(try bodies.map { try bytes($0.filter { $0.key != "messages" }) }).count == 1)
+        #expect(Set(try api.requests.map { try bytes(try messages($0)[0]) }).count == 1)
+
+        // Warming is the opening alone; a sentence is the opening, its answer, then the sentence.
+        let warm = try messages(api.requests[0])
+        #expect(warm.count == 1 && text(of: warm[0]["content"]) == ClaudeTransport.opening.ask)
+        for (body, one) in zip(api.requests.dropFirst(), golden) {
+            let sent = try messages(body)
+            #expect(sent.map { $0["role"] as? String } == ["user", "assistant", "user"])
+            #expect(text(of: sent[0]["content"]) == ClaudeTransport.opening.ask)
+            #expect(text(of: sent[1]["content"]) == ClaudeTransport.opening.answer)
+            #expect(text(of: sent[2]["content"]) == one.userMessage)
+        }
+    }
+
+    @Test func `a sentence that read nothing from the cache sends the opening again, once, for the next`() async throws {
+        // This stub reports nothing read from the cache, as the API does once five quiet minutes have passed.
+        let api = try await StubAPI(response: StubAPI.message(text: #"{"reply":"","ops":[],"song_command":null}"#, cacheRead: 0))
+        defer { api.stop() }
+        let request = try #require(try GoldenRequest.all().first).request()
+
+        let renewing = ClaudeTransport(.init(auth: .apiKey("test"), baseURL: api.baseURL, cache: .shared(renews: true)))
+        _ = try await renewing.interpret(request)
+        for _ in 0..<200 where api.requests.count < 2 { try await Task.sleep(for: .milliseconds(10)) }
+        #expect(api.requests.count == 2)
+        #expect(try messages(api.requests[1]).count == 1)
+
+        // Two that miss at once send it once between them.
+        let slow = try await StubAPI(response: StubAPI.message(text: #"{"reply":"","ops":[],"song_command":null}"#, cacheRead: 0))
+        defer { slow.stop() }
+        let both = ClaudeTransport(.init(auth: .apiKey("test"), baseURL: slow.baseURL, cache: .shared(renews: true)))
+        async let first = both.interpret(request), second = both.interpret(request)
+        _ = try await (first, second)
+        try await Task.sleep(for: .milliseconds(300))
+        #expect((3...4).contains(slow.requests.count)) // four only if the first renewal finished before the second missed
+        try await both.prepare() // at launch too, behind the call
+        for _ in 0..<200 where slow.requests.count < 4 { try await Task.sleep(for: .milliseconds(10)) }
+        #expect(try messages(try #require(slow.requests.last)).count == 1)
+
+        // Not when it was told not to, and not when the cache was read.
+        let before = api.requests.count
+        _ = try await ClaudeTransport(.init(auth: .apiKey("test"), baseURL: api.baseURL, cache: .shared(renews: false))).interpret(request)
+        let read = try await StubAPI(response: StubAPI.message(text: #"{"reply":"","ops":[],"song_command":null}"#))
+        defer { read.stop() }
+        _ = try await ClaudeTransport(.init(auth: .apiKey("test"), baseURL: read.baseURL, cache: .shared(renews: true))).interpret(request)
+        try await Task.sleep(for: .milliseconds(200))
+        #expect(api.requests.count == before + 1 && read.requests.count == 1)
+    }
+
     // MARK: -
 
     /// Sends one request through ClaudeTransport to a stub API and returns the body it received: as a

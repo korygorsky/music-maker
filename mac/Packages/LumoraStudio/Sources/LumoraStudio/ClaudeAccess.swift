@@ -8,7 +8,8 @@ import OSLog
 public func claudeTransport(clientID: String) -> any IntentTransport {
     guard !clientID.isEmpty else { return NoClientID() }
     let claude = ClaudeTransport(.appAttest(clientID: clientID))
-    // The first run's attestation takes a few seconds: do it now, not on the first sentence. A failure shows
+    // The first run's attestation takes a few seconds: do it now, not on the first sentence, and have Claude
+    // read the instructions once so the first sentence doesn't wait for that either. A failure shows
     // up again, with its reason, when a sentence is said.
     Task {
         do throws(IntentFailure) { try await claude.prepare() } catch {

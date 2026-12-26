@@ -73,10 +73,10 @@ final class StubAPI: Sendable {
     }
 
     /// A streamed message whose one text block is `text` (the structured answer).
-    static func message(text: String, model: String = "claude-opus-5-5", stop: String = "end_turn") -> Data {
+    static func message(text: String, model: String = "claude-opus-5-5", stop: String = "end_turn", cacheRead: Int = 2900) -> Data {
         let quoted = String(decoding: try! JSONEncoder().encode(text), as: UTF8.self)
         let events: [(String, String)] = [
-            ("message_start", #"{"type":"message_start","message":{"id":"msg_1","type":"message","role":"assistant","content":[],"model":"\#(model)","usage":{"input_tokens":3000,"output_tokens":1,"cache_read_input_tokens":2900,"cache_creation_input_tokens":0}}}"#),
+            ("message_start", #"{"type":"message_start","message":{"id":"msg_1","type":"message","role":"assistant","content":[],"model":"\#(model)","usage":{"input_tokens":3000,"output_tokens":1,"cache_read_input_tokens":\#(cacheRead),"cache_creation_input_tokens":0}}}"#),
             ("content_block_start", #"{"type":"content_block_start","index":0,"content_block":{"type":"text","text":""}}"#),
             ("content_block_delta", #"{"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":\#(quoted)}}"#),
             ("content_block_stop", #"{"type":"content_block_stop","index":0}"#),
