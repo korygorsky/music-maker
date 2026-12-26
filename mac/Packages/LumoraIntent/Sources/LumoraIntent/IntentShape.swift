@@ -22,6 +22,18 @@ enum IntentShape {
     }()
 
     /// Claude's JSON as LumoraCore's Intent, decoded and validated as LumoraCore reads any intent.
+    /// A changed track comes back whole and this format has nowhere to write a part's dials, so each keeps the
+    /// dials of the part it takes the place of in `song`: an edit by Claude doesn't turn them back to zero.
+    static func decode(_ json: String, keepingDialsOf song: SongView) throws -> Intent {
+        var intent = try decode(json)
+        for i in intent.ops.indices {
+            guard let track = intent.ops[i].track else { continue }
+            guard let now = replacedTrack(by: track, in: song.tracks, updating: intent.ops[i].action == .updateTrack) else { continue }
+            intent.ops[i].track?.dials = song.tracks[now].dials
+        }
+        return intent
+    }
+
     static func decode(_ json: String) throws -> Intent {
         var intent = try JSONDecoder().decode(Intent.self, from: Data(json.utf8))
         // The form's fields are never null in the answer: each means something only on its own action.
@@ -116,6 +128,9 @@ enum IntentShape {
         .init("rate", .choice("Rate", Rate.allCases.map(\.rawValue)), "note rate for arp tracks"),
         .init("humanize", .number, "0-1 timing and velocity looseness; 'live' feel is 0.4-0.7"),
         .init("swing", .number, "0-1 swing of the off 16ths"),
+        // No dials (complexity, intensity, fills, feel): this shape is at the size Claude accepts. Four plain
+        // numbers here, even with lyrics made non-nullable to pay for them, were refused ("the compiled grammar
+        // is too large", 2026-12-26). The compact format has them; here a part keeps the ones it has (decode).
         .init("fx", fx),
         .init(
             "melody_id", .string,

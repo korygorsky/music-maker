@@ -72,6 +72,20 @@
     {"id": "undo-02", "group": "undo", "from": "full", "say": "no, take that back", "expect": ["command(undo)", "same(parts, bpm, key, chords)"], "last": "arp", "recent": [{"said": "add an arp", "reply": "Arp sparkling on top"}]},
     {"id": "undo-03", "group": "undo", "from": "full", "say": "go back to before the arp", "expect": ["command(back) or command(undo)", "same(parts, bpm, key, chords)"], "last": "bass", "recent": [{"said": "add an arp", "reply": "Arp sparkling on top"}, {"said": "make the bass louder", "reply": "Bass up"}]},
     {"id": "undo-04", "group": "undo", "from": "full", "say": "actually, put that back", "expect": ["command(redo)", "same(parts, bpm, key, chords)"], "held": true, "recent": [{"said": "add an arp", "reply": "Arp sparkling on top"}, {"said": "undo", "reply": "Took back “add an arp”"}]},
-    {"id": "undo-05", "group": "undo", "from": "full", "say": "I liked it better before", "expect": ["command(undo)", "same(parts, bpm, key, chords)"], "held": true, "last": "keys", "recent": [{"said": "make the keys brighter", "reply": "Brighter keys"}]}
+    {"id": "undo-05", "group": "undo", "from": "full", "say": "I liked it better before", "expect": ["command(undo)", "same(parts, bpm, key, chords)"], "held": true, "last": "keys", "recent": [{"said": "make the keys brighter", "reply": "Brighter keys"}]},
+    {"id": "dials-01", "group": "dials", "from": "loop", "say": "make the drums busier", "expect": ["up(drums.complexity) or changed(drums.pattern)", "only(drums)"]},
+    {"id": "dials-02", "group": "dials", "from": "loop", "say": "a simpler bassline", "expect": ["down(bass.complexity) or changed(bass.pattern)", "only(bass)"]},
+    {"id": "dials-03", "group": "dials", "from": "loop", "say": "more fills", "expect": ["up(drums.fills) or is(drums.pattern, live_groove)", "only(drums)"]},
+    {"id": "dials-04", "group": "dials", "from": "loop", "say": "hit the drums harder", "expect": ["up(drums.intensity)", "only(drums)"]},
+    {"id": "dials-05", "group": "dials", "from": "loop", "say": "play the keys more gently", "expect": ["down(keys.intensity)", "only(keys)"]},
+    {"id": "dials-06", "group": "dials", "from": "loop", "say": "give it more bounce", "expect": ["moreSwing or up(drums.swing)", "same(key, chords, bpm)", "adds(0)"]},
+    {"id": "dials-07", "group": "dials", "from": "loop", "say": "make the drums more laid back", "expect": ["up(drums.feel)", "only(drums)"]},
+    {"id": "dials-08", "group": "dials", "from": "loop", "say": "the bass should be pushing", "expect": ["down(bass.feel)", "only(bass)"]},
+    {"id": "dials-09", "group": "dials", "from": "pop", "say": "make it jazzier", "expect": ["richer or style(jazz)", "adds(0) or adds(1)", "same(key)"]},
+    {"id": "dials-10", "group": "dials", "from": "loop", "say": "simpler chords", "expect": ["plainer", "same(parts, key, bpm)"]},
+    {"id": "dials-11", "group": "dials", "from": "pop", "say": "make it brighter", "expect": ["brighter or up(any.fx.filter)", "not darker", "adds(0)", "edits(4)"]},
+    {"id": "dials-12", "group": "dials", "from": "loop", "say": "make the drums robotic", "expect": ["down(drums.humanize) or is(drums.instrument, kit_808, kit_909)", "only(drums)"]},
+    {"id": "dials-13", "group": "dials", "from": "pop", "say": "the drums are too stiff, loosen them up", "expect": ["up(drums.humanize) or up(drums.complexity) or up(drums.fills) or up(drums.swing)", "only(drums)"]},
+    {"id": "dials-14", "group": "dials", "from": "loop", "say": "more energy from the drums", "expect": ["up(drums.intensity) or up(drums.complexity) or changed(drums.pattern) or up(drums.volume)", "only(drums)"]}
   ]
 }

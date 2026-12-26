@@ -125,6 +125,15 @@ public enum Mode: String, Codable, CaseIterable, Sendable {
     }
 }
 
+/// The modes from darkest to brightest: each step raises one note of the scale.
+public let modesByBrightness: [Mode] = [.phrygian, .minor, .dorian, .mixolydian, .major, .lydian]
+
+/// The key on the same note, `steps` modes brighter (darker when negative); nil when there's none further.
+public func keyName(_ key: Key, brighterBy steps: Int) -> String? {
+    guard let now = modesByBrightness.firstIndex(of: key.mode), modesByBrightness.indices.contains(now + steps), steps != 0 else { return nil }
+    return "\(spellPitchClass(key.tonic, in: key)) \(modesByBrightness[now + steps].rawValue)"
+}
+
 /// A key, as parseKey reads it. Its fields are constants so the scale always is the mode's.
 public struct Key: Encodable, Equatable, Hashable, Sendable {
     public let tonic: Int
@@ -246,6 +255,39 @@ private func diatonicSuffix(_ key: Key, degree: Int, seventh: Bool) -> String? {
     func step(_ n: Int) -> Int { mod(key.scale[(degree + n) % 7] - key.scale[degree], 12) }
     let triad = "\(step(2)),\(step(4))"
     return seventh ? sevenths["\(triad),\(step(6))"] : triads[triad]
+}
+
+private let plainer: [String: String] = [
+    "maj13": "maj7", "maj11": "maj7", "maj9": "maj7", "maj7": "", "M7": "", "m13": "m7", "m11": "m7", "m9": "m7", "m7": "m",
+    "13": "7", "11": "7", "9": "7", "7": "", "m7b5": "dim", "dim7": "dim", "madd9": "m", "add9": "", "6": "", "m6": "m",
+]
+private let richerSevenths: [String: String] = ["maj7": "maj9", "M7": "maj9", "m7": "m9", "7": "9"]
+
+/// A chord one step richer (a plain chord gains its seventh, the key's own when it belongs to the key; a
+/// seventh gains its ninth, when the key has that note) or one step plainer. One that has no such step stays as written.
+public func chordSymbol(_ symbol: String, richer: Bool, in key: Key) -> String {
+    guard let chord = parseChord(symbol) else { return symbol }
+    let quality: String
+    if !richer {
+        guard let less = plainer[chord.quality] else { return chord.symbol }
+        quality = less
+    } else if let more = richerSevenths[chord.quality] {
+        // The ninth only when the key has it: Em7 in C major stays, where Em9 would bring an F sharp.
+        guard key.scale.contains(mod(chord.root + 2 - key.tonic, 12)) else { return chord.symbol }
+        quality = more
+    } else {
+        let plain = sameAs[chord.quality] ?? chord.quality
+        let degree = key.scale.firstIndex(of: mod(chord.root - key.tonic, 12))
+        let own = degree.flatMap { diatonicSuffix(key, degree: $0, seventh: false) == plain ? diatonicSuffix(key, degree: $0, seventh: true) : nil }
+        // A major chord from outside the key takes whichever seventh the key has; with neither, the major one.
+        let inKey = { (above: Int) in key.scale.contains(mod(chord.root + above - key.tonic, 12)) }
+        let borrowed = ["": inKey(10) && !inKey(11) ? "7" : "maj7", "m": "m7", "dim": "m7b5"][plain]
+        guard let seventh = own ?? borrowed else { return chord.symbol }
+        quality = seventh
+    }
+    // The bass of a slash chord stays as it was written.
+    let bass = chord.slash ? chord.symbol.split(separator: "/").last.map { "/\($0)" } ?? "" : ""
+    return "\(chord.rootName)\(quality)\(bass)"
 }
 
 /// Moves chord symbols from one key to another. In a mode change, a chord that belongs to the old key becomes

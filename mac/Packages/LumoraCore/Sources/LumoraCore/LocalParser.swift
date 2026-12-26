@@ -131,8 +131,44 @@ private let fxRules: [(JSRegex, @Sendable (inout Track, String) -> Void, String)
     (JSRegex("\\b(bright|brighter|open it up)\\b"), { t, _ in t.fx.filter = 1 }, "filter open"),
     (JSRegex("\\b(louder|turn (it )?up|more of)\\b"), { t, _ in t.volume = min(1, t.volume + 0.15) }, "louder"),
     (JSRegex("\\b(quieter|softer|turn (it )?down|less of)\\b"), { t, _ in t.volume = max(0.05, t.volume - 0.15) }, "quieter"),
-    (JSRegex("\\bswing"), { t, _ in t.swing = 0.5 }, "swing"),
 ]
+
+/// The dials (Dials): how a part plays what it plays. Said with no part named they are the part changed last,
+/// else the drums'. Words that are as often a complaint or a mood ("rushing", "a relaxed vibe", "something
+/// lighter") are left for Claude.
+private let dialRules: [(JSRegex, @Sendable (inout Track) -> Void, String)] = [
+    // "Too busy" asks for the opposite.
+    (JSRegex("\\b(busier|(?<!too )(?<!so )(?<!less )(?<!as )busy|more (going on|notes|complex\\w*|movement))\\b"), { $0.dials.complexity = turned($0.dials.complexity, up: true) }, "busier"),
+    (JSRegex("\\b(simpler|simplify|simple|sparser|sparse|(too|so|less|as) busy|fewer notes|less (going on|notes))\\b"), { $0.dials.complexity = turned($0.dials.complexity, up: false) }, "simpler"),
+    (JSRegex("\\b(harder|heavier|more (energy|aggressive|attack|power)|energetic)\\b"), { $0.dials.intensity = turned($0.dials.intensity, up: true) }, "harder"),
+    (JSRegex("\\b(gentler|gentle|gently|delicate|more lightly|lighter touch|less (energy|aggressive))\\b"), { $0.dials.intensity = turned($0.dials.intensity, up: false) }, "gentler"),
+    (JSRegex("\\b(laid[ -]?back|lazier|behind the beat)\\b"), { $0.dials.feel = turned($0.dials.feel, up: true) }, "laid back"),
+    (JSRegex("\\b(pushing|push it|pushy|ahead of the beat)\\b"), { $0.dials.feel = turned($0.dials.feel, up: false) }, "pushing"),
+    // "Too stiff" asks for the opposite.
+    (JSRegex("(?<!too )(?<!less )(?<!so )\\b(stiff|stiffer|robotic|mechanical|quantized|on the grid)\\b"), { $0.humanize = 0 }, "stiff"),
+    (JSRegex("\\b(looser|loose|loosen\\w*|more human|human feel|(too|less|so) (stiff|robotic|mechanical))\\b"), { $0.humanize = more($0.humanize) }, "looser"),
+]
+
+/// A dial a notch up or down: half its travel.
+private func turned(_ v: Double, up: Bool) -> Double { up ? min(1, v + 0.5) : max(-1, v - 0.5) }
+
+// Said of the whole song, with no part named: the key's mode, the chords' colour, the band's swing.
+private let darkerWords = JSRegex("\\b(darker|sadder|moodier|gloomier|more (sad|dark|melanchol\\w*))\\b")
+private let brighterWords = JSRegex("\\b(brighter|happier|sunnier|more (happy|uplifting|cheerful))\\b")
+/// Words for the chords' colour. "Jazzy" alone is the style; "jazzier" and "less jazzy" are these.
+private let colourWords = "chords|harmony|changes"
+private let richerChords = JSRegex("\\b(jazzier|richer|lusher|fancier|more (colou?rful|sophisticated|interesting)) (\(colourWords))\\b")
+private let plainerChords = JSRegex("\\b((plainer|simpler|plain|basic|simple)( the)? (\(colourWords))|simplify the (\(colourWords)))\\b")
+/// The same said with nothing named, which is the chords' only when no other part is ("a richer bass" isn't).
+private let richerWords = JSRegex("\\b(jazzier|richer|lusher)\\b(?! (sound|tone|bass|drums|beat|mix))")
+private let plainerWords = JSRegex("\\b(plainer|less jazzy)\\b")
+private let chordColourWords = JSRegex("\\b(jazzier|less jazzy)\\b")
+private let straightWords = JSRegex("\\b(straighter|straighten\\w*|(play|make|keep)( \\w+)? straight|straight (feel|time|eighths|sixteenths|8ths|16ths)|no (swing|bounce|shuffle)|(without|lose the|drop the) (swing|bounce|shuffle))\\b")
+private let lessSwingWords = JSRegex("\\bless (swing|bounce|shuffle|swung|bouncy)\\b")
+private let swingWords = JSRegex("\\b(more bounce|some bounce|(give|needs?|add)( \\w+){0,3} bounce|bouncy|bouncier|shuffle|shuffled|swing\\w*|swung)\\b")
+private let fillsWords = JSRegex("\\b(drum )?fills\\b|\\b(a|another|more|fewer|less|no|some|any) (drum )?fill\\b")
+private let noFills = JSRegex("\\b(no|without|stop|lose the|drop the)\\b")
+private let fewerFills = JSRegex("\\b(fewer|less)\\b")
 
 private func more(_ v: Double) -> Double { min(1, max(v + 0.35, 0.5)) }
 
@@ -178,7 +214,8 @@ public func parseLocally(_ transcript: String, song: Song, context ctx: LocalCon
 
     // "house piano" is an instrument, not a request to switch the style to house.
     let styleText = housePianoWords.replace(hiphopWord.replace(lofiWord.replace(text, with: "lofi", all: false), with: "hiphop", all: false), with: "piano", all: true)
-    let style = stylePatterns.first { $0.1.test(styleText) }?.0
+    // "Jazzier" and "less jazzy" are the chords' colour, not the style.
+    let style = stylePatterns.first { $0.1.test(chordColourWords.replace(styleText, with: "", all: true)) }?.0
     if let style {
         ops.append(Op(.setStyle, style: style.name))
         if newBpm == nil, song.style != style.name { newBpm = style.bpm }
@@ -193,9 +230,11 @@ public func parseLocally(_ transcript: String, song: Song, context ctx: LocalCon
     // "C major to A minor to F" is chords, so a bare "to E minor" is a key only when no chords were named.
     let progression = extractProgression(transcript)
     let key = keyInWords.exec(text) ?? (progression == nil ? keyToWords.exec(text) : nil) ?? keyOfWords.exec(text)
+    var newKey: Key?
     if let key, let letter = key[1] {
         let mode = key[3] ?? (majorWord.test(JS.lowercase(song.key)) ? "major" : "minor")
         let name = "\(letter.uppercased())\(accidental(key[2])) \(mode)"
+        newKey = parseKey(name)
         ops.append(Op(.setKey, key: name))
         said.append("now in \(name)")
     }
@@ -349,11 +388,73 @@ public func parseLocally(_ transcript: String, song: Song, context ctx: LocalCon
         ?? sungPart.flatMap { tracks[$0.id] }
         ?? touched.ids.compactMap { tracks[$0] }.first { $0.role != .perc }
         ?? fallbackTarget()
+    // --- said of the whole song: darker and brighter, richer and plainer chords, the band's swing ---
+    var partText = text
+    func claim(_ words: JSRegex) -> Bool {
+        guard words.test(partText) else { return false }
+        partText = words.replace(partText, with: "", all: true)
+        return true
+    }
+    let songKey = parseKey(song.key)
+    if progression == nil {
+        // Chords are named ("simpler chords"), or nothing is and it's a word for them ("jazzier").
+        let unnamed = mentioned == nil || mentioned == .chords
+        let richer = claim(plainerChords) ? false : claim(richerChords) ? true
+            : unnamed && claim(plainerWords) ? false : unnamed && claim(richerWords) ? true : nil
+        if let richer {
+            // In the key the same sentence asks for, if it asks for one ("plainer chords in D major").
+            let move = newKey.map { chordMover(from: songKey, to: $0) } ?? { $0 }
+            let chords = song.progression.map { ChordSlot(chord: chordSymbol(move($0.chord), richer: richer, in: newKey ?? songKey), bars: $0.bars) }
+            let moved = song.progression.map { ChordSlot(chord: move($0.chord), bars: $0.bars) }
+            if chords != moved { ops.append(Op(.setProgression, progression: chords)) }
+            said.append(chords == moved ? "the chords are as \(richer ? "rich" : "plain") as they go" : "\(richer ? "richer" : "plainer") chords: \(chords.map(\.chord).joined(separator: " → "))")
+        }
+    }
+    // With a part named these are its sound: "a darker pad" closes its filter.
+    if mentioned == nil, key == nil, let steps = darkerWords.test(partText) ? -1 : brighterWords.test(partText) ? 1 : nil {
+        _ = claim(steps < 0 ? darkerWords : brighterWords)
+        if let name = keyName(songKey, brighterBy: steps) {
+            ops.append(Op(.setKey, key: name))
+            said.append("\(steps < 0 ? "darker" : "brighter"): \(name)")
+        } else {
+            said.append("\(song.key) is as \(steps < 0 ? "dark" : "bright") as it gets")
+        }
+    }
+    // Swing is the part's when one is named and the whole band's when none is: every part gets the same.
+    // A notch more starts at a light swing for the band and a plain one for a single part.
+    let swing: (word: String, to: (_ now: Double, _ least: Double) -> Double)? = claim(straightWords) ? ("straight, no swing", { _, _ in 0 })
+        : claim(lessSwingWords) ? ("less swing", { now, _ in max(0, now - 0.25) })
+        : claim(swingWords) ? ("swing", { now, least in min(1, max(least, now + 0.25)) }) : nil
+    if let swing {
+        if mentioned != nil {
+            if let fxTarget {
+                edit(fxTarget.id) { $0.swing = swing.to($0.swing, 0.5) }
+                said.append(swing.word)
+            }
+        } else {
+            let to = swing.to(tracks.all.map(\.swing).max() ?? 0, 0.3)
+            for part in tracks.all { edit(part.id) { $0.swing = to } }
+            said.append("\(swing.word)\(to > 0 ? ", on everything" : "")")
+        }
+    }
+    if claim(fillsWords), let drums = tracks.byRole(.drums) {
+        let fills = noFills.test(text) ? 0 : fewerFills.test(text) ? max(0, drums.dials.fills - 0.25) : min(1, max(0.5, drums.dials.fills + 0.25))
+        edit(drums.id) { $0.dials.fills = fills }
+        said.append(fills == 0 ? "no fills" : fills < drums.dials.fills ? "fewer fills" : "more fills")
+    }
+
+    // "Loop the chorus", "in the chorus": a section of the song, not the effect.
+    let fxText = sectionTalk(song)?.replace(partText, with: "", all: true) ?? partText
     if let fxTarget {
-        // "Loop the chorus", "in the chorus": a section of the song, not the effect.
-        let fxText = sectionTalk(song)?.replace(text, with: "", all: true) ?? text
         for (pattern, apply, label) in fxRules where pattern.test(fxText) {
             edit(fxTarget.id) { apply(&$0, text) }
+            said.append(label)
+        }
+    }
+    let saidOf = mentioned.flatMap { tracks.byRole($0) } ?? sungPart.flatMap { tracks[$0.id] } ?? touched.ids.compactMap { tracks[$0] }.first { $0.role != .perc }
+    if let dialTarget = saidOf ?? ctx.lastTrackId.flatMap({ tracks[$0] }) ?? tracks.byRole(.drums) ?? fxTarget {
+        for (pattern, apply, label) in dialRules where pattern.test(fxText) {
+            edit(dialTarget.id) { apply(&$0) }
             said.append(label)
         }
     }

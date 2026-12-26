@@ -67,6 +67,7 @@ enum Field: Sendable, Equatable {
         var table: [String: @Sendable (Track) -> Double] = [
             "volume": { $0.volume }, "octave": { Double($0.octave) }, "transpose": { Double($0.transpose) },
             "humanize": { $0.humanize }, "swing": { $0.swing },
+            "complexity": { $0.dials.complexity }, "intensity": { $0.dials.intensity }, "fills": { $0.dials.fills }, "feel": { $0.dials.feel },
             // A rate as notes to the bar: 1/16 is 16.
             "rate": { Double($0.rate.rawValue.dropFirst(2)) ?? 0 },
         ]
@@ -192,7 +193,7 @@ enum Term: Sendable, Equatable {
     case tempo(faster: Bool, mostPercent: Double)
     case bpm(ClosedRange<Double>)
     case key([Key]), mode([Mode])
-    case brightness(up: Bool), minorShare(up: Bool)
+    case brightness(up: Bool), minorShare(up: Bool), sharedSwing(up: Bool), richness(up: Bool)
     case chords([Chord?])
     case loopBars(ClosedRange<Int>), style([String])
     case has(Selector), added(Selector), adds(Int), gone(Selector), heard(Selector)
@@ -274,6 +275,8 @@ enum Term: Sendable, Equatable {
             self = .mode(modes)
         case "darker", "brighter": try count(0...0); self = .brightness(up: name == "brighter")
         case "moreMinor", "lessMinor": try count(0...0); self = .minorShare(up: name == "moreMinor")
+        case "moreSwing", "lessSwing": try count(0...0); self = .sharedSwing(up: name == "moreSwing")
+        case "richer", "plainer": try count(0...0); self = .richness(up: name == "richer")
         case "chords":
             // "Dm7:2, Fmaj7, G": each chord and how many bars it lasts (1 when not said), kept bar by bar.
             try count(1...32)
@@ -350,6 +353,16 @@ enum Term: Sendable, Equatable {
         case .minorShare(let up):
             let change = Self.minorShare(o.after) - Self.minorShare(o.before)
             return up ? change > 0.01 : change < -0.01
+        case .sharedSwing(let up):
+            // Every part that was there swings more (or less) than it did, and they all swing alike.
+            let changes = o.before.tracks.compactMap { was in o.after.tracks.first { $0.id == was.id }.map { $0.swing - was.swing } }
+            let alike = Set(o.after.tracks.map(\.swing)).count == 1
+            return alike && !changes.isEmpty && changes.allSatisfy { up ? $0 > 0.01 : $0 < -0.01 }
+        case .richness(let up):
+            // The same roots, bar for bar, with more notes in the chords, or fewer.
+            let roots: (Song) -> [Int?] = { $0.progression.flatMap { slot in Array(repeating: parseChord(slot.chord)?.root, count: slot.bars) } }
+            let change = Self.richness(o.after) - Self.richness(o.before)
+            return roots(o.after) == roots(o.before) && (up ? change > 0 : change < 0)
         case .chords(let wanted):
             let got = o.after.progression.flatMap { slot in Array(repeating: parseChord(slot.chord), count: slot.bars) }
             return got.count == wanted.count && zip(got, wanted).allSatisfy { g, w in
@@ -404,7 +417,12 @@ enum Term: Sendable, Equatable {
 
     /// Modes from darkest to brightest.
     private static func brightness(_ key: String) -> Int {
-        [Mode.phrygian, .minor, .dorian, .mixolydian, .major, .lydian].firstIndex(of: parseKey(key).mode) ?? 0
+        modesByBrightness.firstIndex(of: parseKey(key).mode) ?? 0
+    }
+
+    /// How many notes the loop's chords have, bar by bar.
+    private static func richness(_ song: Song) -> Int {
+        song.progression.reduce(0) { $0 + (parseChord($1.chord)?.intervals.count ?? 0) * $1.bars }
     }
 
     /// The share of the loop's bars spent on a minor or diminished chord.

@@ -78,6 +78,9 @@ private func describeUpdate(_ t: Track, before: Song) -> JSONValue {
     if let prev {
         if abs(prev.volume - t.volume) > 0.01 { out.append(JSONMember("volume", .number(JS.round2(t.volume)))) }
         if abs(prev.humanize - t.humanize) > 0.01 { out.append(JSONMember("humanize", .number(JS.round2(t.humanize)))) }
+        for field in Dials.fields where abs(prev.dials[keyPath: field.path] - t.dials[keyPath: field.path]) > 0.01 {
+            out.append(JSONMember(field.name, .number(JS.round2(t.dials[keyPath: field.path]))))
+        }
         if prev.transpose != t.transpose { out.append(JSONMember("transpose", .number(Double(t.transpose)))) }
         if prev.muted != t.muted { out.append(JSONMember("muted", .bool(t.muted))) }
     }

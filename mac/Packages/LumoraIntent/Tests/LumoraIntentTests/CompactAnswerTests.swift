@@ -132,9 +132,51 @@ struct CompactAnswerTests {
         #expect(prompt.contains("How to hear requests:"))
         for word in ["update_track", "set_progression", "melody_id", "song_command", "set_sections", "add_track"] { #expect(!prompt.contains(word), "\(word)") }
         #expect(AnswerFormat.full.instructions == IntentPrompt.system)
-        // The advice the formats share is one text: only the words for "none", the melody field and sections differ.
-        let full = IntentPrompt.tracks(.full).split(separator: "\n"), compact = IntentPrompt.tracks(.compact).split(separator: "\n")
+        // The advice the formats share is one text: only the words for "none", the melody field and sections
+        // differ. What each says about the dials is its own: this format sets them, the other is told to leave them.
+        var compactWords = IntentPrompt.Words.compact, fullWords = IntentPrompt.Words.full
+        (compactWords.dials, compactWords.dialWords, fullWords.dials) = ("", "", "")
+        let full = IntentPrompt.tracks(fullWords).split(separator: "\n"), compact = IntentPrompt.tracks(compactWords).split(separator: "\n")
         #expect(full.count == compact.count)
-        #expect(zip(full, compact).count(where: { $0 != $1 }) == 6)
+        #expect(zip(full, compact).count(where: { $0 != $1 }) == 7)
+        #expect(prompt.contains("complexity -1 to 1") && prompt.contains("turn its dials"))
+        #expect(IntentPrompt.system.contains("They aren't yours to set here") && !IntentPrompt.system.contains("turn its dials"))
+        // Both are told what swing with no part named is, and both can set it: it is each track's own. Here that is
+        // every part; where a part is sent whole it is the drums, which is as much as one answer holds.
+        #expect(prompt.contains("with no part named: the same swing on every part") && IntentPrompt.system.contains("with no part named: the drums' swing"))
+    }
+
+    @Test func `a part's dials are set by name`() throws {
+        var song = Song.empty()
+        song.tracks = [Track(.drums), Track(.bass)]
+        let answer = try JSONDecoder().decode(CompactAnswer.self, from: Data(#"""
+        {"reply": "Busier drums", "command": {"do": "none", "name": ""}, "ops": [
+          {"do": "set", "on": "drums", "set": [{"field": "complexity", "to": "0.5"}, {"field": "fills", "to": "0.5"}, {"field": "feel", "to": "loose"}], "chords": [], "sections": []},
+          {"do": "set", "on": "bass", "set": [{"field": "swing", "to": "0.4"}, {"field": "fills", "to": "1"}], "chords": [], "sections": []}
+        ]}
+        """#.utf8))
+        let (intent, notes) = answer.intent(for: SongView(song))
+        #expect(notes == ["drums: feel loose"])
+        #expect(intent.ops.first?.track?.dials == Dials(complexity: 0.5, fills: 0.5))
+        let after = applyOps(song, intent.ops, takes: []).song
+        // Fills are the drums' alone.
+        #expect(after.tracks[0].dials.fills == 0.5 && after.tracks[1].swing == 0.4 && after.tracks[1].dials == Dials())
+    }
+
+    @Test func `the whole-track format can't write the dials, so a part keeps the ones it has`() throws {
+        var song = Song.empty()
+        song.tracks = [Track(.drums).with { $0.dials.intensity = 0.5 }, Track(.bass).with { $0.dials.feel = 0.5 }]
+        func op(_ action: String, _ track: Track) throws -> String {
+            let sent = String(decoding: try JSONEncoder().encode(track), as: UTF8.self)
+            return #"{"action": "\#(action)", "bpm": null, "key": null, "style": null, "progression": null, "track": \#(sent), "track_id": null, "bars": null, "sections": [], "seconds": 0, "section": ""}"#
+        }
+        // The drums by their id; the bass under a new id, which an update takes as the part with that role; and a
+        // part that is new.
+        let ops = try [op("update_track", Track(.drums).with { $0.volume = 0.3 }), op("update_track", Track(.bass).with { $0.id = "bassline" }), op("add_track", Track(.keys))]
+        let intent = try AnswerFormat.full.decode(#"{"reply": "", "song_command": null, "ops": [\#(ops.joined(separator: ","))]}"#, song: SongView(song)).intent
+        #expect(intent.ops[0].track?.dials == Dials(intensity: 0.5) && intent.ops[0].track?.volume == 0.3)
+        #expect(intent.ops[1].track?.dials == Dials(feel: 0.5) && intent.ops[2].track?.dials == Dials())
+        let after = applyOps(song, intent.ops, takes: []).song
+        #expect(after.tracks.map(\.id) == ["drums", "bass", "keys"] && after.tracks.map(\.dials) == [Dials(intensity: 0.5), Dials(feel: 0.5), Dials()])
     }
 }

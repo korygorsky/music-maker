@@ -53,7 +53,7 @@ struct CompactAnswer: Decodable {
     var ops: [Edit]
     var command: Command
 
-    static let trackFields = TrackField.allCases.map(\.rawValue) + Fx.fields.map { "fx.\($0.name)" }
+    static let trackFields = TrackField.allCases.map(\.rawValue) + Dials.fields.map(\.name) + Fx.fields.map { "fx.\($0.name)" }
     static let fields = SongField.allCases.map(\.rawValue) + trackFields + VerbField.allCases.map(\.rawValue)
     static let commands = ["none"] + SongCommand.Kind.allCases.map(\.rawValue)
 
@@ -170,6 +170,11 @@ struct CompactAnswer: Decodable {
             return true
         }
 
+        if let dial = Dials.fields.first(where: { $0.name == change.field }) {
+            guard let number else { return false }
+            track.dials[keyPath: dial.path] = number
+            return true
+        }
         guard let field = TrackField(rawValue: change.field) else {
             guard let fx = Fx.fields.first(where: { "fx.\($0.name)" == change.field }) else { return false }
             guard let number else { return false }
