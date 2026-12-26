@@ -119,60 +119,56 @@ public struct PitchFrame: Equatable, Sendable {
 }
 
 /// Groups pitch frames into notes. A note ends when the pitch moves more than `jump` semitones away from where the
-/// note settled, or is lost for longer than `maxGap` seconds; very short blips are dropped.
+/// note settled, or is lost for more than `maxLostFrames` in a row; very short blips are dropped.
 ///
-/// The tracker loses a real voice for a frame or a few in the middle of a held note, so a note carries on when its
-/// pitch comes back within `maxGap`. The web app ended it at the first lost frame (`maxGap: 0`), which cut held
-/// notes into pieces.
+/// The tracker loses a real voice for a frame or a few in the middle of a held note, so a settled note carries on
+/// when its pitch comes back in time. The web app ended it at the first lost frame (`maxLostFrames: 0`), which cut
+/// held notes into pieces.
 public struct NoteSegmenter: Sendable {
     /// The voiced frames of the note in progress, with their pitch as a (fractional) MIDI note.
     private var frames: [(time: Double, midi: Double, level: Double)] = []
-    /// When the pitch of the note in progress was lost, until it comes back or the note ends. The note ends here,
-    /// not when the wait is over.
-    private var lostAt: Double?
+    /// Where the note in progress lost its pitch, and for how many frames so far. If the pitch doesn't come back,
+    /// the note ended there.
+    private var lost: (at: Double, frames: Int)?
     private var done: [SungNote] = []
     private let jump: Double
     private let minDuration: Double
-    private let maxGap: Double
+    private let maxLostFrames: Int
 
-    /// The default `maxGap` lets a note through five lost frames (60 ms), with a little room for rounding.
-    public init(jump: Double = 0.75, minDuration: Double = 0.06, maxGap: Double = 0.065) {
+    /// The default `maxLostFrames` is 60 ms of the tracker's 12 ms frames.
+    public init(jump: Double = 0.75, minDuration: Double = 0.06, maxLostFrames: Int = 5) {
         self.jump = jump
         self.minDuration = minDuration
-        self.maxGap = maxGap
+        self.maxLostFrames = maxLostFrames
     }
+
+    /// Whether the note in progress has a pitch to compare with. Its first frames slide about, and a stray blip
+    /// never gets this far, so only a settled note carries on through a gap.
+    private var settled: Bool { frames.count >= 3 }
 
     /// Adds a frame. Returns the note it finished, if any.
     public mutating func push(_ frame: PitchFrame) -> SungNote? {
         guard let hz = frame.hz else {
-            if frames.isEmpty { return nil }
-            let lost = lostAt ?? frame.time
-            lostAt = lost
-            return frame.time - lost >= maxGap ? flush(at: frame.time) : nil
+            let gap = (at: lost?.at ?? frame.time, frames: (lost?.frames ?? 0) + 1)
+            if !settled || gap.frames > maxLostFrames { return flush(at: gap.at) }
+            lost = gap
+            return nil
         }
         let voiced = (time: frame.time, midi: hzToMidi(hz), level: frame.level)
-        let finished = carriesOn(voiced.midi, at: voiced.time) ? nil : flush(at: voiced.time)
-        lostAt = nil
+        let moved = settled && abs(voiced.midi - median(frames.map(\.midi))) > jump
+        let finished = moved ? flush(at: voiced.time) : nil
+        lost = nil
         frames.append(voiced)
         return finished
     }
 
-    /// Whether a pitch heard now belongs to the note in progress. A note's first frames slide about as it settles,
-    /// so they all count, unless the pitch was lost in between.
-    private func carriesOn(_ midi: Double, at time: Double) -> Bool {
-        if frames.isEmpty { return true }
-        if let lostAt, time - lostAt > maxGap { return false }
-        if frames.count < 3, lostAt == nil { return true }
-        return abs(midi - median(frames.map(\.midi))) <= jump
-    }
-
-    /// Ends the note in progress, if any.
+    /// Ends the note in progress, if any: at `time`, or where its pitch was lost.
     @discardableResult
     public mutating func flush(at time: Double) -> SungNote? {
         let frames = self.frames
-        let ended = lostAt ?? time
+        let ended = lost?.at ?? time
         self.frames = []
-        lostAt = nil
+        lost = nil
         guard frames.count >= 2 else { return nil }
         let start = frames[0].time
         let end = max(ended, frames[frames.count - 1].time)

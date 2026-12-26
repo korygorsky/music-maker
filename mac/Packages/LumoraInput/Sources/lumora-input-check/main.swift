@@ -27,14 +27,29 @@ struct Options {
             case "--bpm": bpm = Double(it.next() ?? "") ?? bpm
             case "--device": device = it.next() ?? device
             case "--file": file = it.next()
-            case "--save": save = it.next()
+            case "--save":
+                guard let name = it.next() else { fail("--save needs a file name, such as take.wav") }
+                save = name
             case "--list": list = true
             default:
-                print("Unknown option \(arg)")
-                exit(2)
+                fail("Unknown option \(arg)")
             }
         }
+        // Anything wrong with where a take goes is said here, before the singing.
+        if let save {
+            if file != nil { fail("--save keeps what the mic hears; it can't go with --file") }
+            let url = URL(fileURLWithPath: save)
+            if url.pathExtension.lowercased() != "wav" { fail("\(save) must end in .wav") }
+            if FileManager.default.fileExists(atPath: url.path) { fail("\(save) already exists. Pick another name.") }
+            if !FileManager.default.isWritableFile(atPath: url.deletingLastPathComponent().path) { fail("Can't write in the folder of \(save)") }
+        }
     }
+}
+
+/// Says what's wrong with the options, and stops.
+func fail(_ message: String) -> Never {
+    print(message)
+    exit(2)
 }
 
 /// Collects what the mic heard, from its audio thread.
@@ -57,7 +72,8 @@ final class Heard: Sendable {
         return frames.map { PitchFrame(time: $0.time - start, hz: $0.hz, level: $0.level) }
     }
 
-    /// The sound itself, up to where the input changed its sample rate, if it did.
+    /// The sound itself, up to where the input changed its sample rate, if it did. An input switched at the same rate
+    /// is joined on, so reading the file back can differ there from the live report.
     var audio: AudioFileSamples? {
         let buffers = state.withLock { $0.buffers }
         guard let rate = buffers.first?.sampleRate else { return nil }
@@ -98,11 +114,6 @@ func main() async {
             exit(1)
         }
         return
-    }
-    // Before singing, not after: a take is never written over another file.
-    if let save = options.save, FileManager.default.fileExists(atPath: save) {
-        print("\(save) already exists. Pick another name.")
-        exit(1)
     }
     let mic = Microphone(store: MemoryStore(), driver: SystemMicDriver())
     let heard = Heard()

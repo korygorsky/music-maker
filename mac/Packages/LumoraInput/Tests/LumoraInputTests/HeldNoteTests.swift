@@ -6,8 +6,8 @@ import Testing
 @testable import LumoraInput
 
 /// Feeds frames 12 ms apart, the tracker's hop: each part is a MIDI pitch (nil: none heard) and a number of frames.
-private func notes(_ parts: [(midi: Double?, frames: Int)], maxGap: Double? = nil) -> [SungNote] {
-    var seg = maxGap.map { NoteSegmenter(maxGap: $0) } ?? NoteSegmenter()
+private func notes(_ parts: [(midi: Double?, frames: Int)], maxLostFrames: Int? = nil) -> [SungNote] {
+    var seg = maxLostFrames.map { NoteSegmenter(maxLostFrames: $0) } ?? NoteSegmenter()
     var k = 0
     for part in parts {
         for _ in 0..<part.frames {
@@ -28,7 +28,7 @@ struct HeldNoteTests {
         let note = try #require(heard.first)
         #expect(note.start == 0)
         #expect(close(note.end, Double(80 + lost) * 0.012))
-        #expect(notes([(48.5, 40), (nil, lost), (48.4, 40)], maxGap: 0).count == 2) // the web app's rule
+        #expect(notes([(48.5, 40), (nil, lost), (48.4, 40)], maxLostFrames: 0).count == 2) // the web app's rule
     }
 
     @Test func aLongerGapEndsTheNoteWhereItWasLost() {
@@ -46,7 +46,7 @@ struct HeldNoteTests {
     }
 
     @Test func aBlipBeforeAGapIsNotPartOfTheNextNote() {
-        let heard = notes([(60, 1), (nil, 2), (48, 40)])
+        let heard = notes([(48, 1), (nil, 2), (48, 40)]) // even at the same pitch
         #expect(heard.count == 1)
         #expect(close(heard.first?.start, 3 * 0.012))
     }
@@ -55,14 +55,8 @@ struct HeldNoteTests {
         #expect(close(notes([(48, 40), (nil, 3)]).first?.end, 40 * 0.012))
     }
 
-    @Test func aJumpInTimeEndsTheNote() {
-        // The input was switched mid-take: no frames at all for a while, then the same pitch.
-        var seg = NoteSegmenter()
-        for k in 0..<20 { _ = seg.push(PitchFrame(time: Double(k) * 0.012, hz: 220, level: 0.1)) }
-        _ = seg.push(PitchFrame(time: 0.24, hz: nil, level: 0))
-        let ended = seg.push(PitchFrame(time: 1, hz: 220, level: 0.1))
-        #expect(close(ended?.end, 0.24))
-        #expect(seg.current() == nil) // one frame so far
+    @Test func scatteredBlipsAreNotANote() {
+        #expect(notes(Array(repeating: [(48, 1), (nil, 5)], count: 10).flatMap { $0 }).isEmpty)
     }
 
     @Test func theNoteBeingSungIsStillTheSameOneAfterAGap() {
@@ -79,15 +73,15 @@ struct HeldNoteTests {
             if (0.7..<0.74).contains(t) || (1.3..<1.34).contains(t) { return 0 }
             return Float((1...4).reduce(0.0) { $0 + sin(2 * .pi * 134.6 * Double($1) * t) / Double($1) } * 0.05)
         }
-        func count(maxGap: Double) -> Int {
+        func count(maxLostFrames: Int) -> Int {
             var tracker = PitchTracker(sampleRate: rate)
-            var seg = NoteSegmenter(maxGap: maxGap)
+            var seg = NoteSegmenter(maxLostFrames: maxLostFrames)
             for f in tracker.push(voice) { _ = seg.push(f) }
             seg.flush(at: 2)
             return seg.notes.count
         }
-        #expect(count(maxGap: 0) == 3)
-        #expect(count(maxGap: 0.065) == 1)
+        #expect(count(maxLostFrames: 0) == 3)
+        #expect(count(maxLostFrames: 5) == 1)
     }
 
     @Test func aSavedTakeReadsBackTheSame() throws {

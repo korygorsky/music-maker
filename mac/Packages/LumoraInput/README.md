@@ -88,15 +88,18 @@ The tests also port `src/input/pitch.test.ts`, `microphone.test.ts` and `speech.
 microphone cases run against a fake driver in place of `getUserMedia`. `recorder.ts` had no tests; its tests here
 run a take from the sung phrase through a fake mic and clock and get the golden notes back.
 
-The web app's segmenter is `NoteSegmenter(maxGap: 0)`, and the segmenter and phrase goldens run it that way (see
+The web app's segmenter is `NoteSegmenter(maxLostFrames: 0)`, and the segmenter and phrase goldens run it that way (see
 the first difference below).
 
 ## Where it differs from the web app, on purpose
 
 - **A held note rides over short gaps.** The web app ended a note at the first 12 ms frame with no pitch. On a real
   voice the tracker loses a frame or a few mid-note: the first live take of held notes (2026-12-26) came back as ten
-  pieces of two notes, with gaps of 10 to 50 ms. `NoteSegmenter` now carries on if the same pitch (within `jump`)
-  comes back after up to five lost frames (60 ms). The cost: the same note sung again within 60 ms counts as one.
+  pieces of two notes, with gaps of 10 to 50 ms. Once a note
+  has settled, `NoteSegmenter` now carries on if the same pitch (within `jump`) comes back after up to five lost
+  frames (60 ms). The cost: the same note sung again after a silence of up to 70-80 ms counts as one (a frame looks
+  at 43 ms of sound, so it bridges a little of the silence itself). A stray pitch at the edge of a gap can still
+  split a note.
 - **Frames on a fixed hop, not a timer.** The web recorder read the analyser's latest 2048 samples whenever its
   12 ms timer fired. `PitchTracker` frames every 12 ms of samples instead, so the same audio always gives the
   same frames, from the mic or a file. The 12 ms tick still drives the count-in and progress.
@@ -122,4 +125,4 @@ the first difference below).
   known; it needs a take kept with `--save`.
 - `BarClock` isn't wired to `AudioEngine` yet; that belongs in the app target (layer 6).
 - A take that spans an input switch starts its frame count again from the new input's first buffer; notes sung
-  across the switch may split.
+  across the switch may split or join.

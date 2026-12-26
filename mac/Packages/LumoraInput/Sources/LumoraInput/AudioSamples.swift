@@ -12,13 +12,11 @@ public struct AudioFileSamples: Sendable {
         self.sampleRate = sampleRate
     }
 
-    /// Writes a Float32 WAV file, so reading it back gives exactly these samples.
+    /// Writes a Float32 file, so reading it back gives exactly these samples. `url` ends in .wav: Core Audio picks
+    /// the file type from the name.
     public func write(to url: URL) throws {
-        let format = AVAudioFormat(commonFormat: .pcmFormatFloat32, sampleRate: sampleRate, channels: 1, interleaved: false)!
-        let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: AVAudioFrameCount(max(1, samples.count)))!
-        buffer.frameLength = AVAudioFrameCount(samples.count)
-        for (i, sample) in samples.enumerated() { buffer.floatChannelData![0][i] = sample }
-        let file = try AVAudioFile(forWriting: url, settings: format.settings, commonFormat: .pcmFormatFloat32, interleaved: false)
+        guard let buffer = monoBuffer(samples, sampleRate: sampleRate) else { throw CocoaError(.fileWriteUnknown) }
+        let file = try AVAudioFile(forWriting: url, settings: buffer.format.settings, commonFormat: .pcmFormatFloat32, interleaved: false)
         try file.write(from: buffer)
         file.close()
     }
@@ -28,6 +26,16 @@ public struct AudioFileSamples: Sendable {
         sampleRate = file.processingFormat.sampleRate
         samples = monoSamples(try file.read(frameCount: AVAudioFrameCount(file.length)))
     }
+}
+
+/// Samples as a one-channel Float32 buffer, or nil if there are none.
+func monoBuffer(_ samples: [Float], sampleRate: Double) -> AVAudioPCMBuffer? {
+    guard !samples.isEmpty,
+          let format = AVAudioFormat(commonFormat: .pcmFormatFloat32, sampleRate: sampleRate, channels: 1, interleaved: false),
+          let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: AVAudioFrameCount(samples.count)) else { return nil }
+    buffer.frameLength = AVAudioFrameCount(samples.count)
+    samples.withUnsafeBufferPointer { buffer.floatChannelData![0].update(from: $0.baseAddress!, count: samples.count) }
+    return buffer
 }
 
 /// The buffer's samples as one channel: the first channel as is, or all of them averaged. Only Float32 channels
