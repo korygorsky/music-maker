@@ -17,6 +17,8 @@ struct FrameUniforms {
     var sceneSize: SIMD2<Float>
     var bloomStrength: Float
     var padding: Float = 0
+    /// What the background's colours are multiplied by: the section's colour, 1 for none.
+    var tint: SIMD4<Float> = .one
 }
 
 /// A flat ring (or a disc, with inner radius 0) in its own xy plane.
@@ -35,6 +37,17 @@ struct SolidInstance {
     var model: float4x4
     /// Premultiplied, as for rings.
     var color: SIMD4<Float>
+}
+
+/// A word from the label texture, or a plain rectangle: the unit square, transformed.
+struct LabelInstance {
+    var model: float4x4
+    /// Where it is in the label texture: origin and size.
+    var uv: SIMD4<Float>
+    /// Premultiplied.
+    var color: SIMD4<Float>
+    /// x is 1 when `model` already gives a place on the glass, 0 when it gives one in the tunnel.
+    var space: SIMD4<Float>
 }
 
 struct SparkInstance {

@@ -46,6 +46,8 @@ struct TunnelSimulation {
     static let wobble = 0.5
     static let startWindow = 0.25
     private var isStopped = true
+    /// What the background's colours are multiplied by; it eases toward the colour of the section the line is in.
+    private(set) var tint: SIMD3<Float> = .one
     /// The marks that reached the line in the last frame.
     private(set) var struck: [Highway.Mark] = []
     private var nextBlock = 0
@@ -125,6 +127,8 @@ struct TunnelSimulation {
         time += dt
         let fdt = Float(dt)
         kick = Easing.decay(kick, dt: dt, ratePerSecond: Easing.kickDecayPerSecond)
+        let section = highway.whereabouts(at: position)?.section
+        tint = Easing.follow(tint, toward: NoteMapping.tint(ofSection: section), dt: dt, ratePerSecond: Easing.tintFollowPerSecond)
         energy = Easing.follow(energy, toward: energyTarget, dt: dt, ratePerSecond: Easing.energyFollowPerSecond)
         let travel = Float(bpm / 60) * Layout.ringGap * 0.5 * fdt
 
@@ -205,6 +209,8 @@ struct TunnelSimulation {
 enum Easing {
     /// The kick's glow dies away at e^-6 per second.
     static let kickDecayPerSecond: Double = 6
+    /// A new section's colour comes in over about a second.
+    static let tintFollowPerSecond: Double = 3
     /// Energy eased 15% of the way per 60 Hz frame: -ln(0.85) × 60 per second.
     static let energyFollowPerSecond: Double = -log(0.85) * 60
     /// Blocks far down the lane shrank 3% per 60 Hz frame: -ln(0.97) × 60 per second.
@@ -216,6 +222,10 @@ enum Easing {
 
     /// Move `value` toward `target`, covering the same share of the gap per second whatever the frame rate.
     static func follow(_ value: Float, toward target: Float, dt: Double, ratePerSecond: Double) -> Float {
+        value + (target - value) * Float(1 - exp(-dt * ratePerSecond))
+    }
+
+    static func follow(_ value: SIMD3<Float>, toward target: SIMD3<Float>, dt: Double, ratePerSecond: Double) -> SIMD3<Float> {
         value + (target - value) * Float(1 - exp(-dt * ratePerSecond))
     }
 }

@@ -24,6 +24,7 @@ final class TunnelRenderer {
     let device: MTLDevice
     let queue: MTLCommandQueue
     private let pipelines: Pipelines
+    private let labels: LabelAtlas
     private let kernels = Bloom.kernelRadii.map(BloomKernel.init(radius:))
     private let slots: [FrameSlot]
     private var nextSlot = 0
@@ -39,6 +40,7 @@ final class TunnelRenderer {
         self.queue = queue
         queue.label = "Tunnel"
         pipelines = try Pipelines(device: device)
+        labels = try LabelAtlas(device: device)
         slots = try (0..<Self.maxFramesInFlight).map { try FrameSlot(device: device, index: $0) }
     }
 
@@ -64,7 +66,7 @@ final class TunnelRenderer {
                 aspect: Float(output.width) / Float(max(output.height, 1)),
                 sceneSize: [Float(size.width), Float(size.height)]
             )
-            frame.write(instances)
+            frame.write(instances, labels: labels)
 
             try encodeScene(frame: frame, targets: targets, into: commandBuffer)
             try encodeBloom(targets: targets, into: commandBuffer)
@@ -131,6 +133,13 @@ final class TunnelRenderer {
             encoder.setRenderPipelineState(pipelines.spark)
             encoder.setVertexBuffer(frame.sparks, offset: 0, index: 1)
             encoder.drawPrimitives(type: .point, vertexStart: 0, vertexCount: frame.sparkCount)
+        }
+
+        if frame.labelCount > 0 {
+            encoder.setRenderPipelineState(pipelines.label)
+            encoder.setVertexBuffer(frame.labels, offset: 0, index: 1)
+            encoder.setFragmentTexture(labels.texture, index: 0)
+            encoder.drawPrimitives(type: .triangleStrip, vertexStart: 0, vertexCount: 4, instanceCount: frame.labelCount)
         }
         encoder.endEncoding()
     }
@@ -237,6 +246,8 @@ final class TunnelRenderer {
         let rings: MTLBuffer
         let solids: MTLBuffer
         let sparks: MTLBuffer
+        let labels: MTLBuffer
+        private(set) var labelCount = 0
         private(set) var ringCount = 0
         private(set) var solidCount = 0
         private(set) var sparkCount = 0
@@ -246,9 +257,12 @@ final class TunnelRenderer {
             rings = try device.buffer(MemoryLayout<RingInstance>.stride * SceneInstances.maxRings, label: "Rings \(index)")
             solids = try device.buffer(MemoryLayout<SolidInstance>.stride * SceneInstances.maxSolids, label: "Solids \(index)")
             sparks = try device.buffer(MemoryLayout<SparkInstance>.stride * SceneInstances.maxSparks, label: "Sparks \(index)")
+            labels = try device.buffer(MemoryLayout<LabelInstance>.stride * SceneInstances.maxLabels, label: "Labels \(index)")
         }
 
-        func write(_ scene: SceneInstances) {
+        func write(_ scene: SceneInstances, labels atlas: LabelAtlas) {
+            let aspect = scene.uniforms.aspect
+            labelCount = Self.copy(atlas.instances(of: scene.labels, aspect: aspect), into: labels)
             uniforms.contents().storeBytes(of: scene.uniforms, as: FrameUniforms.self)
             ringCount = Self.copy(scene.rings, into: rings)
             solidCount = Self.copy(scene.solids, into: solids)
@@ -274,6 +288,7 @@ final class TunnelRenderer {
         let lane: MTLRenderPipelineState
         let ring: MTLRenderPipelineState
         let spark: MTLRenderPipelineState
+        let label: MTLRenderPipelineState
         let bloomHighPass: MTLRenderPipelineState
         let bloomBlur: MTLRenderPipelineState
         let composite: MTLRenderPipelineState
@@ -315,6 +330,7 @@ final class TunnelRenderer {
             lane = try pipeline("laneVertex", "laneFragment", format: scene, scene: true, blended: true)
             ring = try pipeline("ringVertex", "colorFragment", format: scene, scene: true, blended: true)
             spark = try pipeline("sparkVertex", "sparkFragment", format: scene, scene: true, blended: true)
+            label = try pipeline("labelVertex", "labelFragment", format: scene, scene: true, blended: true)
             bloomHighPass = try pipeline("fullscreenVertex", "bloomHighPass", format: bloom)
             bloomBlur = try pipeline("fullscreenVertex", "bloomBlur", format: bloom)
             composite = try pipeline("fullscreenVertex", "compositeFragment", format: TunnelRenderer.outputFormat)

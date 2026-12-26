@@ -1,4 +1,5 @@
-// The road: the song's notes laid out ahead of the line they sound on.
+// The road: the song's notes laid out ahead of the line they sound on, and what is written along it. Drawing the
+// writing is in HighwaySigns.swift.
 import LumoraCore
 import simd
 
@@ -44,6 +45,8 @@ struct Highway {
     private(set) var lanes: [String] = []
     /// Every note from `barsBehind` behind the line to `barsAhead` ahead, as of the last `move`.
     private(set) var marks: [Mark] = []
+    /// What stands along the road ahead, in the order it comes: from the next bar line to `barsAhead` ahead.
+    private(set) var signs: [Sign] = []
     /// The notes of each bar, worked out once, and the bar `marks` was put together for.
     private var bars: [Int: [Mark]] = [:]
     private var bar: Int?
@@ -85,10 +88,72 @@ struct Highway {
         bar = now
         bars = bars.filter { wanted.contains($0.key) }
         marks.removeAll(keepingCapacity: true)
+        signs.removeAll(keepingCapacity: true)
         for bar in wanted {
             if bars[bar] == nil { bars[bar] = notes(inBar: bar) }
             marks += bars[bar] ?? []
+            if bar > now { signs += signs(atBar: bar) }
         }
+    }
+
+    /// Something written on the road at a bar line.
+    struct Sign: Equatable {
+        enum Kind: Equatable {
+            /// A chord's name, where it starts.
+            case chord
+            /// A section's name, where it starts: a gate across the road.
+            case section
+        }
+
+        var kind: Kind
+        var text: String
+        var step: Int
+    }
+
+    /// The score whose chords and sections are written at a step: the one that plays it, when it has any part.
+    /// Nothing is written for a song with no parts, nor before the song's start.
+    private func scoreWritten(at step: Int) -> Score? {
+        guard step >= 0, let score = score(at: step), !score.tracks.isEmpty else { return nil }
+        return score
+    }
+
+    private func signs(atBar bar: Int) -> [Sign] {
+        let step = bar * stepsPerBar
+        guard let score = scoreWritten(at: step) else { return [] }
+        var signs: [Sign] = []
+        if let place = score.place(at: step), place.barInSection == 0 {
+            signs.append(Sign(kind: .section, text: place.span.name, step: step))
+        }
+        if let chord = score.chord(at: step), chord.barInSlot == 0 {
+            signs.append(Sign(kind: .chord, text: chord.chord.symbol, step: step))
+        }
+        return signs
+    }
+
+    /// Where the song is among its bars: the section the line is in and the bar within it, or with no sections
+    /// the bar within the chords' round.
+    struct Whereabouts: Equatable {
+        /// The section's name; nil for a song with none.
+        var section: String?
+        /// Counted from 0.
+        var bar: Int
+        var bars: Int
+    }
+
+    func whereabouts(at position: Double) -> Whereabouts? {
+        let step = Int(position.rounded(.down))
+        guard let score = scoreWritten(at: step) else { return nil }
+        if let place = score.place(at: step) {
+            return Whereabouts(section: place.span.name, bar: place.barInSection, bars: place.span.bars)
+        }
+        return Whereabouts(section: nil, bar: (step / stepsPerBar) % score.loopBars, bars: score.loopBars)
+    }
+
+    /// The name of the chord sounding at a position, asked of the score that plays it, so a score that takes
+    /// over in the middle of a chord changes it at once.
+    func chord(at position: Double) -> String? {
+        let step = Int(position.rounded(.down))
+        return scoreWritten(at: step)?.chord(at: step)?.chord.symbol
     }
 
     /// The marks that sound after `from` and by `to`, in steps: what crossed the line in a frame.

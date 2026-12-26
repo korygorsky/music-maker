@@ -8,6 +8,9 @@ struct SceneInstances {
     /// sixteenths in every lane is about two thousand).
     static let maxSolids = Layout.blockCapacity + Layout.drifterCount * 4 + roadSolids
     static let roadSolids = 2600
+    /// Room for the most the road writes, about 50: a chord name and a gate at every bar ahead (8 each), the
+    /// chord on the glass, the count's three words and its pips (`Highway.mostPips`).
+    static let maxLabels = 96
     static let maxSparks = Layout.sparkCapacity
 
     var uniforms = FrameUniforms(
@@ -17,17 +20,20 @@ struct SceneInstances {
     var rings: [RingInstance] = []
     var solids: [SolidInstance] = []
     var sparks: [SparkInstance] = []
+    var labels: [Label] = []
 
     init() {
         rings.reserveCapacity(Self.maxRings)
         solids.reserveCapacity(Self.maxSolids)
         sparks.reserveCapacity(Self.maxSparks)
+        labels.reserveCapacity(Self.maxLabels)
     }
 
     mutating func removeAll() {
         rings.removeAll(keepingCapacity: true)
         solids.removeAll(keepingCapacity: true)
         sparks.removeAll(keepingCapacity: true)
+        labels.removeAll(keepingCapacity: true)
     }
 }
 
@@ -45,7 +51,7 @@ extension TunnelSimulation {
         let view = float4x4.lookAt(eye: cameraPosition, target: Self.cameraTarget, up: [0, 1, 0])
         scene.uniforms = FrameUniforms(
             viewProjection: projection * view, time: Float(time), energy: energy, kick: kick, aspect: aspect,
-            sceneSize: sceneSize, bloomStrength: bloomStrength
+            sceneSize: sceneSize, bloomStrength: bloomStrength, tint: SIMD4(tint, 1)
         )
 
         for (i, z) in ringZ.enumerated() {
@@ -96,6 +102,7 @@ extension TunnelSimulation {
         if !highway.isEmpty {
             let roadEnd = scene.solids.count + SceneInstances.roadSolids
             highway.lines(at: position, kick: kick, into: &scene.solids)
+            highway.signs(at: position, aspect: aspect, labels: &scene.labels, solids: &scene.solids)
             // Past what there's room for, the furthest notes go undrawn: marks come nearest bar first.
             for mark in highway.marks where scene.solids.count <= roadEnd - Highway.solidsPerMark {
                 highway.solids(for: mark, at: position, into: &scene.solids)
@@ -107,6 +114,7 @@ extension TunnelSimulation {
 
         assert(scene.rings.count <= SceneInstances.maxRings, "more rings than SceneInstances.maxRings")
         assert(scene.solids.count <= SceneInstances.maxSolids, "more solids than SceneInstances.maxSolids")
+        assert(scene.labels.count <= SceneInstances.maxLabels, "more labels than SceneInstances.maxLabels")
         assert(scene.sparks.count <= SceneInstances.maxSparks, "more sparks than SceneInstances.maxSparks")
     }
 }
