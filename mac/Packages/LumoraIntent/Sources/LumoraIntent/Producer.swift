@@ -72,7 +72,10 @@ public final class Producer {
         var answer = interpretation.intent.reply
         var songEvent: SongEvent?
         var record = applied.result.record
-        if let command = interpretation.intent.songCommand {
+        if let command = interpretation.intent.songCommand, command.action.isHistory {
+            answer = stepThroughHistory(command)
+            record = nil
+        } else if let command = interpretation.intent.songCommand {
             let outcome = songs.run(command)
             answer = outcome.answer ?? answer
             songEvent = outcome.event
@@ -89,6 +92,20 @@ public final class Producer {
             notice: notice,
             record: record
         )
+    }
+
+    /// Carries out "undo", "redo" and "go back to before …", and says what it did in the words that made the change.
+    private func stepThroughHistory(_ command: SongCommand) -> String {
+        let took = { (change: String?) in change.map { "Took back “\($0)”" } ?? "Nothing to take back" }
+        switch command.action {
+        case .redo:
+            return session.redo().map { "Put back “\($0)”" } ?? "Nothing to put back"
+        case .back:
+            guard let words = command.name, !words.isEmpty else { return took(session.undo()) }
+            return session.goBack(before: words).map { "Back to before “\($0)”" } ?? "I can't find “\(words)” in what we've done"
+        default:
+            return took(session.undo())
+        }
     }
 
 }

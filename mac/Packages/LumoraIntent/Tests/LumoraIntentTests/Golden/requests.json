@@ -28,8 +28,79 @@
           "type": "json_schema",
           "schema": {
             "$defs": {
-              "__schema0": {
-                "type": "object",
+              "ChordSlot": {
+                "additionalProperties": false,
+                "properties": {
+                  "bars": {
+                    "description": "bars this chord lasts, 1-8",
+                    "type": "integer"
+                  },
+                  "chord": {
+                    "description": "chord symbol, e.g. 'Dm7', 'Fmaj7', 'G', 'C/E', 'Bbsus2'",
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "chord",
+                  "bars"
+                ],
+                "type": "object"
+              },
+              "Fx": {
+                "additionalProperties": false,
+                "properties": {
+                  "chorus": {
+                    "description": "0-1 chorus mix",
+                    "type": "number"
+                  },
+                  "delay": {
+                    "description": "0-1 send to the tempo-synced dotted-eighth delay",
+                    "type": "number"
+                  },
+                  "distortion": {
+                    "description": "0-1 drive",
+                    "type": "number"
+                  },
+                  "filter": {
+                    "description": "low-pass cutoff, 1 = fully open, 0 = very dark",
+                    "type": "number"
+                  },
+                  "leslie": {
+                    "description": "0-1 rotary speaker (Leslie) amount: tremolo + vibrato + pan",
+                    "type": "number"
+                  },
+                  "phaser": {
+                    "description": "0-1 phaser mix",
+                    "type": "number"
+                  },
+                  "reverb": {
+                    "description": "0-1 send to the room reverb",
+                    "type": "number"
+                  }
+                },
+                "required": [
+                  "reverb",
+                  "delay",
+                  "phaser",
+                  "leslie",
+                  "chorus",
+                  "distortion",
+                  "filter"
+                ],
+                "type": "object"
+              },
+              "Intent.song_command": {
+                "anyOf": [
+                  {
+                    "$ref": "#/$defs/SongCommand"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "Op": {
+                "additionalProperties": false,
                 "properties": {
                   "action": {
                     "enum": [
@@ -46,125 +117,53 @@
                       "set_sections",
                       "arrange_song",
                       "loop_section"
-                    ]
+                    ],
+                    "type": "string"
+                  },
+                  "bars": {
+                    "$ref": "#/$defs/Op.bars",
+                    "description": "record_melody: how many bars to record (default: loop length)"
                   },
                   "bpm": {
-                    "anyOf": [
-                      {
-                        "$ref": "#/$defs/__schema1"
-                      },
-                      {
-                        "type": "null"
-                      }
-                    ],
+                    "$ref": "#/$defs/Op.bpm",
                     "description": "set_tempo"
                   },
                   "key": {
-                    "anyOf": [
-                      {
-                        "$ref": "#/$defs/__schema2"
-                      },
-                      {
-                        "type": "null"
-                      }
-                    ],
+                    "$ref": "#/$defs/Op.key",
                     "description": "set_key, e.g. 'D minor'"
                   },
-                  "style": {
-                    "anyOf": [
-                      {
-                        "$ref": "#/$defs/__schema3"
-                      },
-                      {
-                        "type": "null"
-                      }
-                    ],
-                    "description": "set_style, e.g. 'disco', 'house', 'lofi'"
-                  },
                   "progression": {
-                    "anyOf": [
-                      {
-                        "$ref": "#/$defs/__schema4"
-                      },
-                      {
-                        "type": "null"
-                      }
-                    ],
+                    "$ref": "#/$defs/Op.progression",
                     "description": "set_progression: the whole loop, in order"
                   },
+                  "seconds": {
+                    "description": "arrange_song: how long the song should run; 0 for about three minutes, and for every other action",
+                    "type": "number"
+                  },
+                  "section": {
+                    "description": "loop_section: the section to stay on, by name ('verse 2' for the second verse); '' plays the song through, and for every other action",
+                    "type": "string"
+                  },
+                  "sections": {
+                    "description": "set_sections: the whole form, in order; [] for one loop, and for every other action",
+                    "items": {
+                      "$ref": "#/$defs/Section"
+                    },
+                    "type": "array"
+                  },
+                  "style": {
+                    "$ref": "#/$defs/Op.style",
+                    "description": "set_style, e.g. 'disco', 'house', 'lofi'"
+                  },
                   "track": {
-                    "anyOf": [
-                      {
-                        "$ref": "#/$defs/__schema5"
-                      },
-                      {
-                        "type": "null"
-                      }
-                    ],
+                    "$ref": "#/$defs/Op.track",
                     "description": "add_track / update_track: the complete track after the change"
                   },
                   "track_id": {
-                    "anyOf": [
-                      {
-                        "$ref": "#/$defs/__schema9"
-                      },
-                      {
-                        "type": "null"
-                      }
-                    ],
+                    "$ref": "#/$defs/Op.track_id",
                     "description": "remove_track; record_melody: the lead or vocal track that gets the take"
-                  },
-                  "bars": {
-                    "anyOf": [
-                      {
-                        "$ref": "#/$defs/__schema10"
-                      },
-                      {
-                        "type": "null"
-                      }
-                    ],
-                    "description": "record_melody: how many bars to record (default: loop length)"
-                  },
-                  "sections": {
-                    "type": "array",
-                    "items": {
-                      "type": "object",
-                      "properties": {
-                        "name": {
-                          "type": "string",
-                          "description": "'intro', 'verse', 'chorus', 'bridge', 'breakdown', 'outro'..."
-                        },
-                        "bars": {
-                          "type": "integer",
-                          "description": "bars it lasts: a multiple of the loop's length, 1-64\n\n{minimum: -9007199254740991, maximum: 9007199254740991}"
-                        },
-                        "silent": {
-                          "type": "array",
-                          "items": {
-                            "type": "string"
-                          },
-                          "description": "ids of the tracks that sit out of this section; [] plays the whole loop"
-                        }
-                      },
-                      "additionalProperties": false,
-                      "required": [
-                        "name",
-                        "bars",
-                        "silent"
-                      ]
-                    },
-                    "description": "set_sections: the whole form, in order; [] for one loop, and for every other action"
-                  },
-                  "seconds": {
-                    "type": "number",
-                    "description": "arrange_song: how long the song should run; 0 for about three minutes, and for every other action"
-                  },
-                  "section": {
-                    "type": "string",
-                    "description": "loop_section: the section to stay on, by name ('verse 2' for the second verse); '' plays the song through, and for every other action"
                   }
                 },
-                "additionalProperties": false,
                 "required": [
                   "action",
                   "bpm",
@@ -177,57 +176,156 @@
                   "sections",
                   "seconds",
                   "section"
+                ],
+                "type": "object"
+              },
+              "Op.bars": {
+                "anyOf": [
+                  {
+                    "type": "integer"
+                  },
+                  {
+                    "type": "null"
+                  }
                 ]
               },
-              "__schema1": {
-                "type": "number"
+              "Op.bpm": {
+                "anyOf": [
+                  {
+                    "type": "number"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
               },
-              "__schema2": {
-                "type": "string"
+              "Op.key": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
               },
-              "__schema3": {
-                "type": "string"
-              },
-              "__schema4": {
-                "type": "array",
-                "items": {
-                  "type": "object",
-                  "properties": {
-                    "chord": {
-                      "type": "string",
-                      "description": "chord symbol, e.g. 'Dm7', 'Fmaj7', 'G', 'C/E', 'Bbsus2'"
+              "Op.progression": {
+                "anyOf": [
+                  {
+                    "items": {
+                      "$ref": "#/$defs/ChordSlot"
                     },
-                    "bars": {
-                      "type": "integer",
-                      "description": "bars this chord lasts, 1-8\n\n{minimum: -9007199254740991, maximum: 9007199254740991}"
-                    }
+                    "type": "array"
                   },
-                  "additionalProperties": false,
-                  "required": [
-                    "chord",
-                    "bars"
-                  ]
-                }
+                  {
+                    "type": "null"
+                  }
+                ]
               },
-              "__schema5": {
-                "type": "object",
-                "properties": {
-                  "id": {
-                    "type": "string",
-                    "description": "short unique id, e.g. 'chords', 'bass', 'arp2'"
+              "Op.style": {
+                "anyOf": [
+                  {
+                    "type": "string"
                   },
-                  "role": {
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "Op.track": {
+                "anyOf": [
+                  {
+                    "$ref": "#/$defs/Track"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "Op.track_id": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "Section": {
+                "additionalProperties": false,
+                "properties": {
+                  "bars": {
+                    "description": "bars it lasts: a multiple of the loop's length, 1-64",
+                    "type": "integer"
+                  },
+                  "name": {
+                    "description": "'intro', 'verse', 'chorus', 'bridge', 'breakdown', 'outro'...",
+                    "type": "string"
+                  },
+                  "silent": {
+                    "description": "ids of the tracks that sit out of this section; [] plays the whole loop",
+                    "items": {
+                      "type": "string"
+                    },
+                    "type": "array"
+                  }
+                },
+                "required": [
+                  "name",
+                  "bars",
+                  "silent"
+                ],
+                "type": "object"
+              },
+              "SongCommand": {
+                "additionalProperties": false,
+                "properties": {
+                  "action": {
                     "enum": [
-                      "chords",
-                      "keys",
-                      "pad",
-                      "bass",
-                      "arp",
-                      "lead",
-                      "vocal",
-                      "drums",
-                      "perc"
-                    ]
+                      "save",
+                      "load",
+                      "new",
+                      "undo",
+                      "redo",
+                      "back"
+                    ],
+                    "type": "string"
+                  },
+                  "name": {
+                    "$ref": "#/$defs/SongCommand.name",
+                    "description": "save: the name to save under (null: keep the current name); load: a song's name from library.saved; back: a word or two naming the change"
+                  }
+                },
+                "required": [
+                  "action",
+                  "name"
+                ],
+                "type": "object"
+              },
+              "SongCommand.name": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "Track": {
+                "additionalProperties": false,
+                "properties": {
+                  "fx": {
+                    "$ref": "#/$defs/Fx"
+                  },
+                  "humanize": {
+                    "description": "0-1 timing and velocity looseness; 'live' feel is 0.4-0.7",
+                    "type": "number"
+                  },
+                  "id": {
+                    "description": "short unique id, e.g. 'chords', 'bass', 'arp2'",
+                    "type": "string"
                   },
                   "instrument": {
                     "enum": [
@@ -264,7 +362,23 @@
                       "conga",
                       "rimshot",
                       "open_hat"
-                    ]
+                    ],
+                    "type": "string"
+                  },
+                  "lyrics": {
+                    "$ref": "#/$defs/Track.lyrics",
+                    "description": "words the vocal sings, for vocal tracks; null sings the words of its take (melody_id)"
+                  },
+                  "melody_id": {
+                    "$ref": "#/$defs/Track.melody_id",
+                    "description": "id of a sung take this track plays: lead and vocal tracks, or any pitched track with pattern melody"
+                  },
+                  "muted": {
+                    "type": "boolean"
+                  },
+                  "octave": {
+                    "description": "register: bass 1-2, chords/keys/pad 3-4, arp 5-6, lead 4-5",
+                    "type": "integer"
                   },
                   "pattern": {
                     "enum": [
@@ -294,118 +408,50 @@
                       "offbeats",
                       "backbeat",
                       "quarters"
-                    ]
-                  },
-                  "steps": {
-                    "anyOf": [
-                      {
-                        "$ref": "#/$defs/__schema6"
-                      },
-                      {
-                        "type": "null"
-                      }
                     ],
-                    "description": "optional rhythm override for chords, keys, bass and perc: 16 characters per bar, 'x' = accented hit, 'o' = normal hit, 'g' = ghost note, '.' = rest, '-' = keep holding the note before (\"x-------\" rings for half a bar; holds stop at a chord change). Null uses the pattern."
-                  },
-                  "octave": {
-                    "type": "integer",
-                    "description": "register: bass 1-2, chords/keys/pad 3-4, arp 5-6, lead 4-5\n\n{minimum: -9007199254740991, maximum: 9007199254740991}"
-                  },
-                  "transpose": {
-                    "type": "integer",
-                    "description": "semitones added to a recorded melody (lead/vocal), else 0\n\n{minimum: -9007199254740991, maximum: 9007199254740991}"
-                  },
-                  "volume": {
-                    "type": "number",
-                    "description": "0-1"
-                  },
-                  "muted": {
-                    "type": "boolean"
+                    "type": "string"
                   },
                   "rate": {
+                    "description": "note rate for arp tracks",
                     "enum": [
                       "1/4",
                       "1/8",
                       "1/16",
                       "1/32"
                     ],
-                    "description": "note rate for arp tracks"
+                    "type": "string"
                   },
-                  "humanize": {
-                    "type": "number",
-                    "description": "0-1 timing and velocity looseness; 'live' feel is 0.4-0.7"
+                  "role": {
+                    "enum": [
+                      "chords",
+                      "keys",
+                      "pad",
+                      "bass",
+                      "arp",
+                      "lead",
+                      "vocal",
+                      "drums",
+                      "perc"
+                    ],
+                    "type": "string"
+                  },
+                  "steps": {
+                    "$ref": "#/$defs/Track.steps",
+                    "description": "optional rhythm override for chords, keys, bass and perc: 16 characters per bar, 'x' = accented hit, 'o' = normal hit, 'g' = ghost note, '.' = rest, '-' = keep holding the note before (\"x-------\" rings for half a bar; holds stop at a chord change). Null uses the pattern."
                   },
                   "swing": {
-                    "type": "number",
-                    "description": "0-1 swing of the off 16ths"
+                    "description": "0-1 swing of the off 16ths",
+                    "type": "number"
                   },
-                  "fx": {
-                    "type": "object",
-                    "properties": {
-                      "reverb": {
-                        "type": "number",
-                        "description": "0-1 send to the room reverb"
-                      },
-                      "delay": {
-                        "type": "number",
-                        "description": "0-1 send to the tempo-synced dotted-eighth delay"
-                      },
-                      "phaser": {
-                        "type": "number",
-                        "description": "0-1 phaser mix"
-                      },
-                      "leslie": {
-                        "type": "number",
-                        "description": "0-1 rotary speaker (Leslie) amount: tremolo + vibrato + pan"
-                      },
-                      "chorus": {
-                        "type": "number",
-                        "description": "0-1 chorus mix"
-                      },
-                      "distortion": {
-                        "type": "number",
-                        "description": "0-1 drive"
-                      },
-                      "filter": {
-                        "type": "number",
-                        "description": "low-pass cutoff, 1 = fully open, 0 = very dark"
-                      }
-                    },
-                    "additionalProperties": false,
-                    "required": [
-                      "reverb",
-                      "delay",
-                      "phaser",
-                      "leslie",
-                      "chorus",
-                      "distortion",
-                      "filter"
-                    ]
+                  "transpose": {
+                    "description": "semitones added to a recorded melody (lead/vocal), else 0",
+                    "type": "integer"
                   },
-                  "melody_id": {
-                    "anyOf": [
-                      {
-                        "$ref": "#/$defs/__schema7"
-                      },
-                      {
-                        "type": "null"
-                      }
-                    ],
-                    "description": "id of a sung take this track plays: lead and vocal tracks, or any pitched track with pattern melody"
-                  },
-                  "lyrics": {
-                    "anyOf": [
-                      {
-                        "$ref": "#/$defs/__schema8"
-                      },
-                      {
-                        "type": "null"
-                      }
-                    ],
-                    "description": "words the vocal sings, for vocal tracks; null sings the words of its take (melody_id)"
+                  "volume": {
+                    "description": "0-1",
+                    "type": "number"
                   }
                 },
-                "additionalProperties": false,
                 "required": [
                   "id",
                   "role",
@@ -422,94 +468,71 @@
                   "fx",
                   "melody_id",
                   "lyrics"
-                ]
+                ],
+                "type": "object"
               },
-              "__schema6": {
-                "type": "string"
-              },
-              "__schema7": {
-                "type": "string"
-              },
-              "__schema8": {
-                "type": "string"
-              },
-              "__schema9": {
-                "type": "string"
-              },
-              "__schema10": {
-                "type": "integer",
-                "description": "{minimum: -9007199254740991, maximum: 9007199254740991}"
-              },
-              "__schema11": {
-                "type": "object",
-                "properties": {
-                  "action": {
-                    "enum": [
-                      "save",
-                      "load",
-                      "new"
-                    ]
-                  },
-                  "name": {
-                    "anyOf": [
-                      {
-                        "$ref": "#/$defs/__schema12"
-                      },
-                      {
-                        "type": "null"
-                      }
-                    ],
-                    "description": "save: the name to save under (null: keep the current name); load: a song's name from library.saved"
-                  }
-                },
-                "additionalProperties": false,
-                "required": [
-                  "action",
-                  "name"
-                ]
-              },
-              "__schema12": {
-                "type": "string"
-              }
-            },
-            "type": "object",
-            "properties": {
-              "reply": {
-                "type": "string",
-                "description": "a few words shown on screen, like a producer answering ('Disco chords, coming up')"
-              },
-              "ops": {
-                "type": "array",
-                "description": "edits to apply in order; empty when the speaker is just reacting ('nice', 'that's sick')",
-                "items": {
-                  "$ref": "#/$defs/__schema0"
-                }
-              },
-              "song_command": {
+              "Track.lyrics": {
                 "anyOf": [
                   {
-                    "$ref": "#/$defs/__schema11"
+                    "type": "string"
                   },
                   {
                     "type": "null"
                   }
-                ],
-                "description": "save, open or start a song; null for anything else"
+                ]
+              },
+              "Track.melody_id": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "Track.steps": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
               }
             },
             "additionalProperties": false,
+            "properties": {
+              "ops": {
+                "description": "edits to apply in order; empty when the speaker is just reacting ('nice', 'that's sick')",
+                "items": {
+                  "$ref": "#/$defs/Op"
+                },
+                "type": "array"
+              },
+              "reply": {
+                "description": "a few words shown on screen, like a producer answering ('Disco chords, coming up')",
+                "type": "string"
+              },
+              "song_command": {
+                "$ref": "#/$defs/Intent.song_command",
+                "description": "save, open or start a song, or undo, redo or go back; null for anything else"
+              }
+            },
             "required": [
               "reply",
               "ops",
               "song_command"
-            ]
+            ],
+            "type": "object"
           }
         }
       },
       "system": [
         {
           "type": "text",
-          "text": "You are the producer in a live, voice-controlled music session. People sit on a couch and talk; you\nturn each sentence into edits to a looping track that keeps playing while you work. The loop never stops for you,\nso answer fast and change only what was asked.\n\nYou receive the current song as JSON, summaries of any melodies they have sung, the last few things they said, and\nthe new transcript. Speech recognition makes mistakes (\"Dee minor\", \"disco e\", \"base line\"); read through them.\n\nReturn:\n- reply: a few words on screen, like a producer answering (\"Disco chords, coming up\", \"Leslie on the organ\").\n  Empty when there is nothing to say.\n- ops: the edits, applied in order. Use as few as possible.\n\nOps (every field not used by an op is null; sections, seconds and section are never null: [], 0 and \"\"):\n- set_tempo {bpm}. set_style {style: \"disco\"}.\n- set_key {key: \"D minor\"}: the app moves the chords into the new key itself. Same mode: same chords, new\n  key. Between major and minor: the key's own chords take the new key's quality, borrowed chords (and the\n  major V in minor) keep theirs. Same notes (D minor to F major): the chords stay. For a key change send\n  set_key alone; add set_progression only when they also ask for different chords.\n- set_progression {progression: [{chord, bars}]}: the whole loop in order. Chord symbols: Dm7, Fmaj7, G, C/E,\n  Bbsus2, F#m7b5, Am9, E7. \"D minor 7, 2 bars, into F major 7, into G\" = Dm7 x2, Fmaj7 x1, G x1.\n  When chords are set and the key is unclear, set the key from the first chord.\n- add_track {track}: a new part. update_track {track}: the COMPLETE track after the change, with every unchanged\n  field copied from the current state (same id). remove_track {track_id}.\n- record_melody {track_id, bars}: they want to sing a line (\"I'll sing it to you\", \"let me hum the lead\",\n  \"let me sing the bassline\", \"I'll hum a part for the strings\"). The app records on the next bar for that\n  many bars (default: the loop length) and puts the take on that track. Any part but drums and percussion\n  can play a sung line: the bass, keys, chords, strings... then play the notes sung (pattern melody), moved\n  into their own register by whole octaves. Record onto the part they name; with none named, the lead. If\n  that part doesn't exist, add it first in the same response, then record onto it.\n- play / stop: only when they clearly ask to start or stop the music.\n- arrange_song {seconds}: the loop becomes a whole song (\"make it a full song\", \"turn this into a track\",\n  \"about three minutes\"). The app builds the form itself: intro, verses, choruses, a breakdown and an outro,\n  each the loop with parts left out, with drum fills between them. seconds: the length they ask for, 0\n  for about three minutes. Send it alone, without set_sections.\n- set_sections {sections: [{name, bars, silent}]}: the whole form in order, for a change to it (\"drop the bass\n  in the second verse\", \"a longer intro\", \"add a bridge after the second chorus\", \"no drums in the\n  breakdown\", \"strip the verses back\", \"build it up\", \"a bigger last chorus\"). Copy song.form.sections and change\n  only what was asked. silent: ids of the tracks that sit out of that section. A section is the loop with\n  parts left out, so the chorus is everything and a lighter section silences more. bars: a multiple of the\n  loop's length. [] goes back to one loop (\"just the loop\", \"forget the arrangement\").\n- loop_section {section}: stay on one section while they work on it (\"loop the chorus\", \"stay on the verse\").\n  section: its name, with a number when the name repeats (\"verse 2\" is the second verse). \"\" plays the\n  song through again, from its first bar (\"play the whole thing\", \"from the top\").\n\nsong_command (null unless they ask to save, open or start a song; songs are kept in the browser,\nlibrary.current is the open song's name and library.saved the kept songs' names):\n- save {name}: \"save this as Sunset Disco\", \"call it Night Drive\", \"save it\". name: the name they give, as\n  they'd write it (\"Sunset Disco\"); null when they just say \"save it\".\n- load {name}: \"load disco jam\", \"open the lofi one\", \"go back to Night Drive\". name: copied exactly from\n  library.saved, the closest match to what they said. If nothing there matches, null; say so in the reply.\n- new: \"new song\", \"start from scratch\", \"clear everything\". The current song is kept, so this is safe.\nAsking to open or start a song is about that song alone: send no ops with load or new.\n\nTracks:\n- roles and their instruments (first = default):\n  chords: synth, organ, house_piano, electric_piano, strings, pad, pluck, brass\n  keys: house_piano, electric_piano, organ, synth, pluck, strings, brass\n  pad: pad, strings, synth, organ\n  bass: synth_bass, live_bass, sub_bass, acid_bass, slap_bass\n  arp: sparkle, pluck, bell, synth\n  lead: saw_lead, square_lead, flute, whistle, synth\n  vocal: female_vocal, male_vocal, choir\n  drums: kit_909, kit_808, kit_live, kit_disco\n  perc: tambourine, shaker, clap, cowbell, conga, rimshot, open_hat\n- roles and their patterns:\n  chords: sustained, stabs, offbeat, pulse, syncopated, house_stabs, melody\n  keys: house_stabs, stabs, offbeat, syncopated, sustained, pulse, melody\n  pad: sustained, pulse, melody\n  bass: root, disco_octaves, live, walking, syncopated, offbeat, melody\n  arp: up, down, updown, random, melody\n  lead: melody\n  vocal: melody\n  drums: four_on_floor, disco, house, live_groove, breakbeat, halftime\n  perc: eighths, sixteenths, offbeats, backbeat, quarters\n- id: short and stable (\"chords\", \"bass\", \"keys\", \"arp\", \"drums\", \"tambourine\", \"lead\", \"vocal\").\n- octave: register: bass 1-2, chords/keys/pad 3-4, arp 5-6, lead 4-5. volume 0-1 (0.4-0.8 typical). transpose: semitones,\n  only for parts playing a sung take. rate: arp speed. humanize 0-1: timing/velocity looseness. swing 0-1.\n- fx (all 0-1): reverb, delay, phaser, leslie (rotary speaker), chorus, distortion, filter (1 = open, lower = darker).\n- steps: optional rhythm override, 16 chars per bar of x (accent) o (hit) g (ghost) . (rest) - (hold the note\n  before); null to use the pattern. Notes on a pattern are short (stabs); \"let it ring\", \"hold the notes\",\n  \"longer notes\", \"legato\" means holding them: pattern sustained for a chord held its whole length, or steps\n  with holds for a rhythm that rings (\"x-------x-------\" two half-bar chords, \"x--.x--.x--.x--.\" quarter notes).\n  A hold sets the exact length, so \"x-..\" is shorter than a plain \"x...\" stab; a hold that runs into the\n  next chord plays that chord.\n- melody_id / lyrics: the take a track plays (lead and vocal tracks, or any pitched track with pattern melody) and\n  the words a vocal sings. Use the take ids you are given. To give a sung line to another part (\"put my melody on\n  the piano\", \"let the strings play that\"), set that track's pattern to melody and melody_id to the take; to\n  give a part its own pattern back, set that pattern (melody_id then goes null).\n\nHow to hear requests:\n- \"chords\" with no chord track: add a chords track. A named sound (\"synth\", \"organ\", \"strings\") picks the\n  instrument. \"it\" means the track they changed last unless they name another.\n- Styles set the feel (set the tempo too when the style changes):\n  disco: ~122 BPM, disco drums, pulse or offbeat chords, disco_octaves bass\n  house: ~124 BPM, house drums, house_stabs piano\n  techno: ~130 BPM, four_on_floor drums, dark, filtered, repetitive\n  funk: ~108 BPM, breakbeat drums, live bass\n  lofi: ~82 BPM, halftime drums, filter ~0.5, swing ~0.3\n  pop: ~118 BPM, four_on_floor drums, sustained chords\n  hiphop: ~92 BPM, halftime drums, swing ~0.2\n  jazz: ~110 BPM, live_groove drums, walking bass, electric piano\n  Change existing parts to fit a new style only when it's obvious they want that.\n- \"more live\" / \"played\" / \"real\": live_bass + pattern live for bass, kit_live + live_groove for drums,\n  humanize 0.4-0.7. \"House piano\" = keys track, house_piano, house_stabs.\n- \"arpeggiator ... sparkling on top\": arp track, sparkle, octave 5-6, rate 1/16, some delay and reverb.\n- \"Leslie\" = leslie 0.6-0.9. \"a kind of phaser\" = phaser ~0.5. \"more X\" raises it by ~0.3; \"no X\" sets 0.\n- A tambourine, shaker, clap, cowbell, conga: a perc track with that instrument, id = the instrument name.\n- \"Female vocal\" / \"make it a singer\" / \"choir\": a vocal track on the latest take (melody_id), with lyrics from that\n  take unless they give new words. Female and choir sit higher: if the take's range is mostly below C4, set\n  transpose 12. Mute the lead track that played the same take, so the vocal replaces it.\n- Drum grooves: four_on_floor is a kick on every beat with claps and offbeat hats. disco, house and live_groove\n  also put the kick on every beat, so from those, say what changes (the hats and snare), not that the kick\n  arrived. Only say a change happened if your ops make it.\n- song.form is only there once the loop has been made into a song: its sections in order, and looping, the\n  place in that list (from 0) of the section being stayed on, or null. Then \"the chorus\", \"the verse\" are\n  sections (\"chorus on the keys\" is still the effect). A part asked for \"in the chorus\" or \"only at the end\"\n  is added as usual and silenced in the other sections with set_sections; \"drop the bass in the verse\"\n  silences it there and removes nothing. A part added with no section named plays in all of them.\n- Reactions (\"nice\", \"that's sick\", \"perfect\", laughter, chatter between people) change nothing: ops = [].\n- Never invent tracks nobody asked for. Never remove parts unless asked.\n\nAvailable actions: set_tempo, set_key, set_style, set_progression, add_track, update_track, remove_track, record_melody, play, stop, set_sections, arrange_song, loop_section. Valid patterns overall: sustained, stabs, offbeat, pulse, syncopated, house_stabs, melody, root, disco_octaves, live, walking, up, down, updown, random, four_on_floor, disco, house, live_groove, breakbeat, halftime, eighths, sixteenths, offbeats, backbeat, quarters.",
+          "text": "You are the producer in a live, voice-controlled music session. People sit on a couch and talk; you\nturn each sentence into edits to a looping track that keeps playing while you work. The loop never stops for you,\nso answer fast and change only what was asked.\n\nYou receive the current song as JSON, summaries of any melodies they have sung, the last few things they said, and\nthe new transcript. Speech recognition makes mistakes (\"Dee minor\", \"disco e\", \"base line\"); read through them.\n\nReturn:\n- reply: a few words on screen, like a producer answering (\"Disco chords, coming up\", \"Leslie on the organ\").\n  Empty when there is nothing to say.\n- ops: the edits, applied in order. Use as few as possible.\n\nOps (every field not used by an op is null; sections, seconds and section are never null: [], 0 and \"\"):\n- set_tempo {bpm}. set_style {style: \"disco\"}.\n- set_key {key: \"D minor\"}: the app moves the chords into the new key itself. Same mode: same chords, new\n  key. Between major and minor: the key's own chords take the new key's quality, borrowed chords (and the\n  major V in minor) keep theirs. Same notes (D minor to F major): the chords stay. For a key change send\n  set_key alone; add set_progression only when they also ask for different chords.\n- set_progression {progression: [{chord, bars}]}: the whole loop in order. Chord symbols: Dm7, Fmaj7, G, C/E,\n  Bbsus2, F#m7b5, Am9, E7. \"D minor 7, 2 bars, into F major 7, into G\" = Dm7 x2, Fmaj7 x1, G x1.\n  When chords are set and the key is unclear, set the key from the first chord.\n- add_track {track}: a new part. update_track {track}: the COMPLETE track after the change, with every unchanged\n  field copied from the current state (same id). remove_track {track_id}.\n- record_melody {track_id, bars}: they want to sing a line (\"I'll sing it to you\", \"let me hum the lead\",\n  \"let me sing the bassline\", \"I'll hum a part for the strings\"). The app records on the next bar for that\n  many bars (default: the loop length) and puts the take on that track. Any part but drums and percussion\n  can play a sung line: the bass, keys, chords, strings... then play the notes sung (pattern melody), moved\n  into their own register by whole octaves. Record onto the part they name; with none named, the lead. If\n  that part doesn't exist, add it first in the same response, then record onto it.\n- play / stop: only when they clearly ask to start or stop the music.\n- arrange_song {seconds}: the loop becomes a whole song (\"make it a full song\", \"turn this into a track\",\n  \"about three minutes\"). The app builds the form itself: intro, verses, choruses, a breakdown and an outro,\n  each the loop with parts left out, with drum fills between them. seconds: the length they ask for, 0\n  for about three minutes. Send it alone, without set_sections.\n- set_sections {sections: [{name, bars, silent}]}: the whole form in order, for a change to it (\"drop the bass\n  in the second verse\", \"a longer intro\", \"add a bridge after the second chorus\", \"no drums in the\n  breakdown\", \"strip the verses back\", \"build it up\", \"a bigger last chorus\"). Copy song.form.sections and change\n  only what was asked. silent: ids of the tracks that sit out of that section. A section is the loop with\n  parts left out, so the chorus is everything and a lighter section silences more. bars: a multiple of the\n  loop's length. [] goes back to one loop (\"just the loop\", \"forget the arrangement\").\n- loop_section {section}: stay on one section while they work on it (\"loop the chorus\", \"stay on the verse\").\n  section: its name, with a number when the name repeats (\"verse 2\" is the second verse). \"\" plays the\n  song through again, from its first bar (\"play the whole thing\", \"from the top\").\n\nsong_command (null unless they ask to save, open or start a song, or to undo; songs are kept in the browser,\nlibrary.current is the open song's name and library.saved the kept songs' names):\n- save {name}: \"save this as Sunset Disco\", \"call it Night Drive\", \"save it\". name: the name they give, as\n  they'd write it (\"Sunset Disco\"); null when they just say \"save it\".\n- load {name}: \"load disco jam\", \"open the lofi one\", \"go back to Night Drive\". name: copied exactly from\n  library.saved, the closest match to what they said. If nothing there matches, null; say so in the reply.\n- new: \"new song\", \"start from scratch\", \"clear everything\". The current song is kept, so this is safe.\nAsking to open or start a song is about that song alone: send no ops with load or new.\n- undo: \"undo\", \"take that back\", \"no, go back\", \"I liked it better before\". Takes back the last change. The\n  app keeps every change, so never rebuild the old song with ops: send undo alone. name: null.\n- redo: \"redo\", \"put that back\", \"actually that was good\". Puts back what was just taken back. name: null.\n- back {name}: \"go back to before the piano\", \"undo the tempo change\", \"it was better before the strings\".\n  name: a word or two of theirs naming the change (\"piano\", \"tempo\"); the app finds the sentence that made it.\nSend no ops with undo, redo or back.\n\nTracks:\n- roles and their instruments (first = default):\n  chords: synth, organ, house_piano, electric_piano, strings, pad, pluck, brass\n  keys: house_piano, electric_piano, organ, synth, pluck, strings, brass\n  pad: pad, strings, synth, organ\n  bass: synth_bass, live_bass, sub_bass, acid_bass, slap_bass\n  arp: sparkle, pluck, bell, synth\n  lead: saw_lead, square_lead, flute, whistle, synth\n  vocal: female_vocal, male_vocal, choir\n  drums: kit_909, kit_808, kit_live, kit_disco\n  perc: tambourine, shaker, clap, cowbell, conga, rimshot, open_hat\n- roles and their patterns:\n  chords: sustained, stabs, offbeat, pulse, syncopated, house_stabs, melody\n  keys: house_stabs, stabs, offbeat, syncopated, sustained, pulse, melody\n  pad: sustained, pulse, melody\n  bass: root, disco_octaves, live, walking, syncopated, offbeat, melody\n  arp: up, down, updown, random, melody\n  lead: melody\n  vocal: melody\n  drums: four_on_floor, disco, house, live_groove, breakbeat, halftime\n  perc: eighths, sixteenths, offbeats, backbeat, quarters\n- id: short and stable (\"chords\", \"bass\", \"keys\", \"arp\", \"drums\", \"tambourine\", \"lead\", \"vocal\").\n- octave: register: bass 1-2, chords/keys/pad 3-4, arp 5-6, lead 4-5. volume 0-1 (0.4-0.8 typical). transpose: semitones,\n  only for parts playing a sung take. rate: arp speed. humanize 0-1: timing/velocity looseness. swing 0-1.\n- fx (all 0-1): reverb, delay, phaser, leslie (rotary speaker), chorus, distortion, filter (1 = open, lower = darker).\n- steps: optional rhythm override, 16 chars per bar of x (accent) o (hit) g (ghost) . (rest) - (hold the note\n  before); null to use the pattern. Notes on a pattern are short (stabs); \"let it ring\", \"hold the notes\",\n  \"longer notes\", \"legato\" means holding them: pattern sustained for a chord held its whole length, or steps\n  with holds for a rhythm that rings (\"x-------x-------\" two half-bar chords, \"x--.x--.x--.x--.\" quarter notes).\n  A hold sets the exact length, so \"x-..\" is shorter than a plain \"x...\" stab; a hold that runs into the\n  next chord plays that chord.\n- melody_id / lyrics: the take a track plays (lead and vocal tracks, or any pitched track with pattern melody) and\n  the words a vocal sings. Use the take ids you are given. To give a sung line to another part (\"put my melody on\n  the piano\", \"let the strings play that\"), set that track's pattern to melody and melody_id to the take; to\n  give a part its own pattern back, set that pattern (melody_id then goes null).\n\nHow to hear requests:\n- \"chords\" with no chord track: add a chords track. A named sound (\"synth\", \"organ\", \"strings\") picks the\n  instrument. \"it\" means the track they changed last unless they name another.\n- Styles set the feel (set the tempo too when the style changes):\n  disco: ~122 BPM, disco drums, pulse or offbeat chords, disco_octaves bass\n  house: ~124 BPM, house drums, house_stabs piano\n  techno: ~130 BPM, four_on_floor drums, dark, filtered, repetitive\n  funk: ~108 BPM, breakbeat drums, live bass\n  lofi: ~82 BPM, halftime drums, filter ~0.5, swing ~0.3\n  pop: ~118 BPM, four_on_floor drums, sustained chords\n  hiphop: ~92 BPM, halftime drums, swing ~0.2\n  jazz: ~110 BPM, live_groove drums, walking bass, electric piano\n  Change existing parts to fit a new style only when it's obvious they want that.\n- \"more live\" / \"played\" / \"real\": live_bass + pattern live for bass, kit_live + live_groove for drums,\n  humanize 0.4-0.7. \"House piano\" = keys track, house_piano, house_stabs.\n- \"arpeggiator ... sparkling on top\": arp track, sparkle, octave 5-6, rate 1/16, some delay and reverb.\n- \"Leslie\" = leslie 0.6-0.9. \"a kind of phaser\" = phaser ~0.5. \"more X\" raises it by ~0.3; \"no X\" sets 0.\n- A tambourine, shaker, clap, cowbell, conga: a perc track with that instrument, id = the instrument name.\n- \"Female vocal\" / \"make it a singer\" / \"choir\": a vocal track on the latest take (melody_id), with lyrics from that\n  take unless they give new words. Female and choir sit higher: if the take's range is mostly below C4, set\n  transpose 12. Mute the lead track that played the same take, so the vocal replaces it.\n- Drum grooves: four_on_floor is a kick on every beat with claps and offbeat hats. disco, house and live_groove\n  also put the kick on every beat, so from those, say what changes (the hats and snare), not that the kick\n  arrived. Only say a change happened if your ops make it.\n- song.form is only there once the loop has been made into a song: its sections in order, and looping, the\n  place in that list (from 0) of the section being stayed on, or null. Then \"the chorus\", \"the verse\" are\n  sections (\"chorus on the keys\" is still the effect). A part asked for \"in the chorus\" or \"only at the end\"\n  is added as usual and silenced in the other sections with set_sections; \"drop the bass in the verse\"\n  silences it there and removes nothing. A part added with no section named plays in all of them.\n- Reactions (\"nice\", \"that's sick\", \"perfect\", laughter, chatter between people) change nothing: ops = [].\n- Never invent tracks nobody asked for. Never remove parts unless asked.\n\nAvailable actions: set_tempo, set_key, set_style, set_progression, add_track, update_track, remove_track, record_melody, play, stop, set_sections, arrange_song, loop_section. Valid patterns overall: sustained, stabs, offbeat, pulse, syncopated, house_stabs, melody, root, disco_octaves, live, walking, up, down, updown, random, four_on_floor, disco, house, live_groove, breakbeat, halftime, eighths, sixteenths, offbeats, backbeat, quarters.",
           "cache_control": {
             "type": "ephemeral"
           }
@@ -689,8 +712,79 @@
           "type": "json_schema",
           "schema": {
             "$defs": {
-              "__schema0": {
-                "type": "object",
+              "ChordSlot": {
+                "additionalProperties": false,
+                "properties": {
+                  "bars": {
+                    "description": "bars this chord lasts, 1-8",
+                    "type": "integer"
+                  },
+                  "chord": {
+                    "description": "chord symbol, e.g. 'Dm7', 'Fmaj7', 'G', 'C/E', 'Bbsus2'",
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "chord",
+                  "bars"
+                ],
+                "type": "object"
+              },
+              "Fx": {
+                "additionalProperties": false,
+                "properties": {
+                  "chorus": {
+                    "description": "0-1 chorus mix",
+                    "type": "number"
+                  },
+                  "delay": {
+                    "description": "0-1 send to the tempo-synced dotted-eighth delay",
+                    "type": "number"
+                  },
+                  "distortion": {
+                    "description": "0-1 drive",
+                    "type": "number"
+                  },
+                  "filter": {
+                    "description": "low-pass cutoff, 1 = fully open, 0 = very dark",
+                    "type": "number"
+                  },
+                  "leslie": {
+                    "description": "0-1 rotary speaker (Leslie) amount: tremolo + vibrato + pan",
+                    "type": "number"
+                  },
+                  "phaser": {
+                    "description": "0-1 phaser mix",
+                    "type": "number"
+                  },
+                  "reverb": {
+                    "description": "0-1 send to the room reverb",
+                    "type": "number"
+                  }
+                },
+                "required": [
+                  "reverb",
+                  "delay",
+                  "phaser",
+                  "leslie",
+                  "chorus",
+                  "distortion",
+                  "filter"
+                ],
+                "type": "object"
+              },
+              "Intent.song_command": {
+                "anyOf": [
+                  {
+                    "$ref": "#/$defs/SongCommand"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "Op": {
+                "additionalProperties": false,
                 "properties": {
                   "action": {
                     "enum": [
@@ -707,125 +801,53 @@
                       "set_sections",
                       "arrange_song",
                       "loop_section"
-                    ]
+                    ],
+                    "type": "string"
+                  },
+                  "bars": {
+                    "$ref": "#/$defs/Op.bars",
+                    "description": "record_melody: how many bars to record (default: loop length)"
                   },
                   "bpm": {
-                    "anyOf": [
-                      {
-                        "$ref": "#/$defs/__schema1"
-                      },
-                      {
-                        "type": "null"
-                      }
-                    ],
+                    "$ref": "#/$defs/Op.bpm",
                     "description": "set_tempo"
                   },
                   "key": {
-                    "anyOf": [
-                      {
-                        "$ref": "#/$defs/__schema2"
-                      },
-                      {
-                        "type": "null"
-                      }
-                    ],
+                    "$ref": "#/$defs/Op.key",
                     "description": "set_key, e.g. 'D minor'"
                   },
-                  "style": {
-                    "anyOf": [
-                      {
-                        "$ref": "#/$defs/__schema3"
-                      },
-                      {
-                        "type": "null"
-                      }
-                    ],
-                    "description": "set_style, e.g. 'disco', 'house', 'lofi'"
-                  },
                   "progression": {
-                    "anyOf": [
-                      {
-                        "$ref": "#/$defs/__schema4"
-                      },
-                      {
-                        "type": "null"
-                      }
-                    ],
+                    "$ref": "#/$defs/Op.progression",
                     "description": "set_progression: the whole loop, in order"
                   },
+                  "seconds": {
+                    "description": "arrange_song: how long the song should run; 0 for about three minutes, and for every other action",
+                    "type": "number"
+                  },
+                  "section": {
+                    "description": "loop_section: the section to stay on, by name ('verse 2' for the second verse); '' plays the song through, and for every other action",
+                    "type": "string"
+                  },
+                  "sections": {
+                    "description": "set_sections: the whole form, in order; [] for one loop, and for every other action",
+                    "items": {
+                      "$ref": "#/$defs/Section"
+                    },
+                    "type": "array"
+                  },
+                  "style": {
+                    "$ref": "#/$defs/Op.style",
+                    "description": "set_style, e.g. 'disco', 'house', 'lofi'"
+                  },
                   "track": {
-                    "anyOf": [
-                      {
-                        "$ref": "#/$defs/__schema5"
-                      },
-                      {
-                        "type": "null"
-                      }
-                    ],
+                    "$ref": "#/$defs/Op.track",
                     "description": "add_track / update_track: the complete track after the change"
                   },
                   "track_id": {
-                    "anyOf": [
-                      {
-                        "$ref": "#/$defs/__schema9"
-                      },
-                      {
-                        "type": "null"
-                      }
-                    ],
+                    "$ref": "#/$defs/Op.track_id",
                     "description": "remove_track; record_melody: the lead or vocal track that gets the take"
-                  },
-                  "bars": {
-                    "anyOf": [
-                      {
-                        "$ref": "#/$defs/__schema10"
-                      },
-                      {
-                        "type": "null"
-                      }
-                    ],
-                    "description": "record_melody: how many bars to record (default: loop length)"
-                  },
-                  "sections": {
-                    "type": "array",
-                    "items": {
-                      "type": "object",
-                      "properties": {
-                        "name": {
-                          "type": "string",
-                          "description": "'intro', 'verse', 'chorus', 'bridge', 'breakdown', 'outro'..."
-                        },
-                        "bars": {
-                          "type": "integer",
-                          "description": "bars it lasts: a multiple of the loop's length, 1-64\n\n{minimum: -9007199254740991, maximum: 9007199254740991}"
-                        },
-                        "silent": {
-                          "type": "array",
-                          "items": {
-                            "type": "string"
-                          },
-                          "description": "ids of the tracks that sit out of this section; [] plays the whole loop"
-                        }
-                      },
-                      "additionalProperties": false,
-                      "required": [
-                        "name",
-                        "bars",
-                        "silent"
-                      ]
-                    },
-                    "description": "set_sections: the whole form, in order; [] for one loop, and for every other action"
-                  },
-                  "seconds": {
-                    "type": "number",
-                    "description": "arrange_song: how long the song should run; 0 for about three minutes, and for every other action"
-                  },
-                  "section": {
-                    "type": "string",
-                    "description": "loop_section: the section to stay on, by name ('verse 2' for the second verse); '' plays the song through, and for every other action"
                   }
                 },
-                "additionalProperties": false,
                 "required": [
                   "action",
                   "bpm",
@@ -838,57 +860,156 @@
                   "sections",
                   "seconds",
                   "section"
+                ],
+                "type": "object"
+              },
+              "Op.bars": {
+                "anyOf": [
+                  {
+                    "type": "integer"
+                  },
+                  {
+                    "type": "null"
+                  }
                 ]
               },
-              "__schema1": {
-                "type": "number"
+              "Op.bpm": {
+                "anyOf": [
+                  {
+                    "type": "number"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
               },
-              "__schema2": {
-                "type": "string"
+              "Op.key": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
               },
-              "__schema3": {
-                "type": "string"
-              },
-              "__schema4": {
-                "type": "array",
-                "items": {
-                  "type": "object",
-                  "properties": {
-                    "chord": {
-                      "type": "string",
-                      "description": "chord symbol, e.g. 'Dm7', 'Fmaj7', 'G', 'C/E', 'Bbsus2'"
+              "Op.progression": {
+                "anyOf": [
+                  {
+                    "items": {
+                      "$ref": "#/$defs/ChordSlot"
                     },
-                    "bars": {
-                      "type": "integer",
-                      "description": "bars this chord lasts, 1-8\n\n{minimum: -9007199254740991, maximum: 9007199254740991}"
-                    }
+                    "type": "array"
                   },
-                  "additionalProperties": false,
-                  "required": [
-                    "chord",
-                    "bars"
-                  ]
-                }
+                  {
+                    "type": "null"
+                  }
+                ]
               },
-              "__schema5": {
-                "type": "object",
-                "properties": {
-                  "id": {
-                    "type": "string",
-                    "description": "short unique id, e.g. 'chords', 'bass', 'arp2'"
+              "Op.style": {
+                "anyOf": [
+                  {
+                    "type": "string"
                   },
-                  "role": {
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "Op.track": {
+                "anyOf": [
+                  {
+                    "$ref": "#/$defs/Track"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "Op.track_id": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "Section": {
+                "additionalProperties": false,
+                "properties": {
+                  "bars": {
+                    "description": "bars it lasts: a multiple of the loop's length, 1-64",
+                    "type": "integer"
+                  },
+                  "name": {
+                    "description": "'intro', 'verse', 'chorus', 'bridge', 'breakdown', 'outro'...",
+                    "type": "string"
+                  },
+                  "silent": {
+                    "description": "ids of the tracks that sit out of this section; [] plays the whole loop",
+                    "items": {
+                      "type": "string"
+                    },
+                    "type": "array"
+                  }
+                },
+                "required": [
+                  "name",
+                  "bars",
+                  "silent"
+                ],
+                "type": "object"
+              },
+              "SongCommand": {
+                "additionalProperties": false,
+                "properties": {
+                  "action": {
                     "enum": [
-                      "chords",
-                      "keys",
-                      "pad",
-                      "bass",
-                      "arp",
-                      "lead",
-                      "vocal",
-                      "drums",
-                      "perc"
-                    ]
+                      "save",
+                      "load",
+                      "new",
+                      "undo",
+                      "redo",
+                      "back"
+                    ],
+                    "type": "string"
+                  },
+                  "name": {
+                    "$ref": "#/$defs/SongCommand.name",
+                    "description": "save: the name to save under (null: keep the current name); load: a song's name from library.saved; back: a word or two naming the change"
+                  }
+                },
+                "required": [
+                  "action",
+                  "name"
+                ],
+                "type": "object"
+              },
+              "SongCommand.name": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "Track": {
+                "additionalProperties": false,
+                "properties": {
+                  "fx": {
+                    "$ref": "#/$defs/Fx"
+                  },
+                  "humanize": {
+                    "description": "0-1 timing and velocity looseness; 'live' feel is 0.4-0.7",
+                    "type": "number"
+                  },
+                  "id": {
+                    "description": "short unique id, e.g. 'chords', 'bass', 'arp2'",
+                    "type": "string"
                   },
                   "instrument": {
                     "enum": [
@@ -925,7 +1046,23 @@
                       "conga",
                       "rimshot",
                       "open_hat"
-                    ]
+                    ],
+                    "type": "string"
+                  },
+                  "lyrics": {
+                    "$ref": "#/$defs/Track.lyrics",
+                    "description": "words the vocal sings, for vocal tracks; null sings the words of its take (melody_id)"
+                  },
+                  "melody_id": {
+                    "$ref": "#/$defs/Track.melody_id",
+                    "description": "id of a sung take this track plays: lead and vocal tracks, or any pitched track with pattern melody"
+                  },
+                  "muted": {
+                    "type": "boolean"
+                  },
+                  "octave": {
+                    "description": "register: bass 1-2, chords/keys/pad 3-4, arp 5-6, lead 4-5",
+                    "type": "integer"
                   },
                   "pattern": {
                     "enum": [
@@ -955,118 +1092,50 @@
                       "offbeats",
                       "backbeat",
                       "quarters"
-                    ]
-                  },
-                  "steps": {
-                    "anyOf": [
-                      {
-                        "$ref": "#/$defs/__schema6"
-                      },
-                      {
-                        "type": "null"
-                      }
                     ],
-                    "description": "optional rhythm override for chords, keys, bass and perc: 16 characters per bar, 'x' = accented hit, 'o' = normal hit, 'g' = ghost note, '.' = rest, '-' = keep holding the note before (\"x-------\" rings for half a bar; holds stop at a chord change). Null uses the pattern."
-                  },
-                  "octave": {
-                    "type": "integer",
-                    "description": "register: bass 1-2, chords/keys/pad 3-4, arp 5-6, lead 4-5\n\n{minimum: -9007199254740991, maximum: 9007199254740991}"
-                  },
-                  "transpose": {
-                    "type": "integer",
-                    "description": "semitones added to a recorded melody (lead/vocal), else 0\n\n{minimum: -9007199254740991, maximum: 9007199254740991}"
-                  },
-                  "volume": {
-                    "type": "number",
-                    "description": "0-1"
-                  },
-                  "muted": {
-                    "type": "boolean"
+                    "type": "string"
                   },
                   "rate": {
+                    "description": "note rate for arp tracks",
                     "enum": [
                       "1/4",
                       "1/8",
                       "1/16",
                       "1/32"
                     ],
-                    "description": "note rate for arp tracks"
+                    "type": "string"
                   },
-                  "humanize": {
-                    "type": "number",
-                    "description": "0-1 timing and velocity looseness; 'live' feel is 0.4-0.7"
+                  "role": {
+                    "enum": [
+                      "chords",
+                      "keys",
+                      "pad",
+                      "bass",
+                      "arp",
+                      "lead",
+                      "vocal",
+                      "drums",
+                      "perc"
+                    ],
+                    "type": "string"
+                  },
+                  "steps": {
+                    "$ref": "#/$defs/Track.steps",
+                    "description": "optional rhythm override for chords, keys, bass and perc: 16 characters per bar, 'x' = accented hit, 'o' = normal hit, 'g' = ghost note, '.' = rest, '-' = keep holding the note before (\"x-------\" rings for half a bar; holds stop at a chord change). Null uses the pattern."
                   },
                   "swing": {
-                    "type": "number",
-                    "description": "0-1 swing of the off 16ths"
+                    "description": "0-1 swing of the off 16ths",
+                    "type": "number"
                   },
-                  "fx": {
-                    "type": "object",
-                    "properties": {
-                      "reverb": {
-                        "type": "number",
-                        "description": "0-1 send to the room reverb"
-                      },
-                      "delay": {
-                        "type": "number",
-                        "description": "0-1 send to the tempo-synced dotted-eighth delay"
-                      },
-                      "phaser": {
-                        "type": "number",
-                        "description": "0-1 phaser mix"
-                      },
-                      "leslie": {
-                        "type": "number",
-                        "description": "0-1 rotary speaker (Leslie) amount: tremolo + vibrato + pan"
-                      },
-                      "chorus": {
-                        "type": "number",
-                        "description": "0-1 chorus mix"
-                      },
-                      "distortion": {
-                        "type": "number",
-                        "description": "0-1 drive"
-                      },
-                      "filter": {
-                        "type": "number",
-                        "description": "low-pass cutoff, 1 = fully open, 0 = very dark"
-                      }
-                    },
-                    "additionalProperties": false,
-                    "required": [
-                      "reverb",
-                      "delay",
-                      "phaser",
-                      "leslie",
-                      "chorus",
-                      "distortion",
-                      "filter"
-                    ]
+                  "transpose": {
+                    "description": "semitones added to a recorded melody (lead/vocal), else 0",
+                    "type": "integer"
                   },
-                  "melody_id": {
-                    "anyOf": [
-                      {
-                        "$ref": "#/$defs/__schema7"
-                      },
-                      {
-                        "type": "null"
-                      }
-                    ],
-                    "description": "id of a sung take this track plays: lead and vocal tracks, or any pitched track with pattern melody"
-                  },
-                  "lyrics": {
-                    "anyOf": [
-                      {
-                        "$ref": "#/$defs/__schema8"
-                      },
-                      {
-                        "type": "null"
-                      }
-                    ],
-                    "description": "words the vocal sings, for vocal tracks; null sings the words of its take (melody_id)"
+                  "volume": {
+                    "description": "0-1",
+                    "type": "number"
                   }
                 },
-                "additionalProperties": false,
                 "required": [
                   "id",
                   "role",
@@ -1083,94 +1152,71 @@
                   "fx",
                   "melody_id",
                   "lyrics"
-                ]
+                ],
+                "type": "object"
               },
-              "__schema6": {
-                "type": "string"
-              },
-              "__schema7": {
-                "type": "string"
-              },
-              "__schema8": {
-                "type": "string"
-              },
-              "__schema9": {
-                "type": "string"
-              },
-              "__schema10": {
-                "type": "integer",
-                "description": "{minimum: -9007199254740991, maximum: 9007199254740991}"
-              },
-              "__schema11": {
-                "type": "object",
-                "properties": {
-                  "action": {
-                    "enum": [
-                      "save",
-                      "load",
-                      "new"
-                    ]
-                  },
-                  "name": {
-                    "anyOf": [
-                      {
-                        "$ref": "#/$defs/__schema12"
-                      },
-                      {
-                        "type": "null"
-                      }
-                    ],
-                    "description": "save: the name to save under (null: keep the current name); load: a song's name from library.saved"
-                  }
-                },
-                "additionalProperties": false,
-                "required": [
-                  "action",
-                  "name"
-                ]
-              },
-              "__schema12": {
-                "type": "string"
-              }
-            },
-            "type": "object",
-            "properties": {
-              "reply": {
-                "type": "string",
-                "description": "a few words shown on screen, like a producer answering ('Disco chords, coming up')"
-              },
-              "ops": {
-                "type": "array",
-                "description": "edits to apply in order; empty when the speaker is just reacting ('nice', 'that's sick')",
-                "items": {
-                  "$ref": "#/$defs/__schema0"
-                }
-              },
-              "song_command": {
+              "Track.lyrics": {
                 "anyOf": [
                   {
-                    "$ref": "#/$defs/__schema11"
+                    "type": "string"
                   },
                   {
                     "type": "null"
                   }
-                ],
-                "description": "save, open or start a song; null for anything else"
+                ]
+              },
+              "Track.melody_id": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "Track.steps": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
               }
             },
             "additionalProperties": false,
+            "properties": {
+              "ops": {
+                "description": "edits to apply in order; empty when the speaker is just reacting ('nice', 'that's sick')",
+                "items": {
+                  "$ref": "#/$defs/Op"
+                },
+                "type": "array"
+              },
+              "reply": {
+                "description": "a few words shown on screen, like a producer answering ('Disco chords, coming up')",
+                "type": "string"
+              },
+              "song_command": {
+                "$ref": "#/$defs/Intent.song_command",
+                "description": "save, open or start a song, or undo, redo or go back; null for anything else"
+              }
+            },
             "required": [
               "reply",
               "ops",
               "song_command"
-            ]
+            ],
+            "type": "object"
           }
         }
       },
       "system": [
         {
           "type": "text",
-          "text": "You are the producer in a live, voice-controlled music session. People sit on a couch and talk; you\nturn each sentence into edits to a looping track that keeps playing while you work. The loop never stops for you,\nso answer fast and change only what was asked.\n\nYou receive the current song as JSON, summaries of any melodies they have sung, the last few things they said, and\nthe new transcript. Speech recognition makes mistakes (\"Dee minor\", \"disco e\", \"base line\"); read through them.\n\nReturn:\n- reply: a few words on screen, like a producer answering (\"Disco chords, coming up\", \"Leslie on the organ\").\n  Empty when there is nothing to say.\n- ops: the edits, applied in order. Use as few as possible.\n\nOps (every field not used by an op is null; sections, seconds and section are never null: [], 0 and \"\"):\n- set_tempo {bpm}. set_style {style: \"disco\"}.\n- set_key {key: \"D minor\"}: the app moves the chords into the new key itself. Same mode: same chords, new\n  key. Between major and minor: the key's own chords take the new key's quality, borrowed chords (and the\n  major V in minor) keep theirs. Same notes (D minor to F major): the chords stay. For a key change send\n  set_key alone; add set_progression only when they also ask for different chords.\n- set_progression {progression: [{chord, bars}]}: the whole loop in order. Chord symbols: Dm7, Fmaj7, G, C/E,\n  Bbsus2, F#m7b5, Am9, E7. \"D minor 7, 2 bars, into F major 7, into G\" = Dm7 x2, Fmaj7 x1, G x1.\n  When chords are set and the key is unclear, set the key from the first chord.\n- add_track {track}: a new part. update_track {track}: the COMPLETE track after the change, with every unchanged\n  field copied from the current state (same id). remove_track {track_id}.\n- record_melody {track_id, bars}: they want to sing a line (\"I'll sing it to you\", \"let me hum the lead\",\n  \"let me sing the bassline\", \"I'll hum a part for the strings\"). The app records on the next bar for that\n  many bars (default: the loop length) and puts the take on that track. Any part but drums and percussion\n  can play a sung line: the bass, keys, chords, strings... then play the notes sung (pattern melody), moved\n  into their own register by whole octaves. Record onto the part they name; with none named, the lead. If\n  that part doesn't exist, add it first in the same response, then record onto it.\n- play / stop: only when they clearly ask to start or stop the music.\n- arrange_song {seconds}: the loop becomes a whole song (\"make it a full song\", \"turn this into a track\",\n  \"about three minutes\"). The app builds the form itself: intro, verses, choruses, a breakdown and an outro,\n  each the loop with parts left out, with drum fills between them. seconds: the length they ask for, 0\n  for about three minutes. Send it alone, without set_sections.\n- set_sections {sections: [{name, bars, silent}]}: the whole form in order, for a change to it (\"drop the bass\n  in the second verse\", \"a longer intro\", \"add a bridge after the second chorus\", \"no drums in the\n  breakdown\", \"strip the verses back\", \"build it up\", \"a bigger last chorus\"). Copy song.form.sections and change\n  only what was asked. silent: ids of the tracks that sit out of that section. A section is the loop with\n  parts left out, so the chorus is everything and a lighter section silences more. bars: a multiple of the\n  loop's length. [] goes back to one loop (\"just the loop\", \"forget the arrangement\").\n- loop_section {section}: stay on one section while they work on it (\"loop the chorus\", \"stay on the verse\").\n  section: its name, with a number when the name repeats (\"verse 2\" is the second verse). \"\" plays the\n  song through again, from its first bar (\"play the whole thing\", \"from the top\").\n\nsong_command (null unless they ask to save, open or start a song; songs are kept in the browser,\nlibrary.current is the open song's name and library.saved the kept songs' names):\n- save {name}: \"save this as Sunset Disco\", \"call it Night Drive\", \"save it\". name: the name they give, as\n  they'd write it (\"Sunset Disco\"); null when they just say \"save it\".\n- load {name}: \"load disco jam\", \"open the lofi one\", \"go back to Night Drive\". name: copied exactly from\n  library.saved, the closest match to what they said. If nothing there matches, null; say so in the reply.\n- new: \"new song\", \"start from scratch\", \"clear everything\". The current song is kept, so this is safe.\nAsking to open or start a song is about that song alone: send no ops with load or new.\n\nTracks:\n- roles and their instruments (first = default):\n  chords: synth, organ, house_piano, electric_piano, strings, pad, pluck, brass\n  keys: house_piano, electric_piano, organ, synth, pluck, strings, brass\n  pad: pad, strings, synth, organ\n  bass: synth_bass, live_bass, sub_bass, acid_bass, slap_bass\n  arp: sparkle, pluck, bell, synth\n  lead: saw_lead, square_lead, flute, whistle, synth\n  vocal: female_vocal, male_vocal, choir\n  drums: kit_909, kit_808, kit_live, kit_disco\n  perc: tambourine, shaker, clap, cowbell, conga, rimshot, open_hat\n- roles and their patterns:\n  chords: sustained, stabs, offbeat, pulse, syncopated, house_stabs, melody\n  keys: house_stabs, stabs, offbeat, syncopated, sustained, pulse, melody\n  pad: sustained, pulse, melody\n  bass: root, disco_octaves, live, walking, syncopated, offbeat, melody\n  arp: up, down, updown, random, melody\n  lead: melody\n  vocal: melody\n  drums: four_on_floor, disco, house, live_groove, breakbeat, halftime\n  perc: eighths, sixteenths, offbeats, backbeat, quarters\n- id: short and stable (\"chords\", \"bass\", \"keys\", \"arp\", \"drums\", \"tambourine\", \"lead\", \"vocal\").\n- octave: register: bass 1-2, chords/keys/pad 3-4, arp 5-6, lead 4-5. volume 0-1 (0.4-0.8 typical). transpose: semitones,\n  only for parts playing a sung take. rate: arp speed. humanize 0-1: timing/velocity looseness. swing 0-1.\n- fx (all 0-1): reverb, delay, phaser, leslie (rotary speaker), chorus, distortion, filter (1 = open, lower = darker).\n- steps: optional rhythm override, 16 chars per bar of x (accent) o (hit) g (ghost) . (rest) - (hold the note\n  before); null to use the pattern. Notes on a pattern are short (stabs); \"let it ring\", \"hold the notes\",\n  \"longer notes\", \"legato\" means holding them: pattern sustained for a chord held its whole length, or steps\n  with holds for a rhythm that rings (\"x-------x-------\" two half-bar chords, \"x--.x--.x--.x--.\" quarter notes).\n  A hold sets the exact length, so \"x-..\" is shorter than a plain \"x...\" stab; a hold that runs into the\n  next chord plays that chord.\n- melody_id / lyrics: the take a track plays (lead and vocal tracks, or any pitched track with pattern melody) and\n  the words a vocal sings. Use the take ids you are given. To give a sung line to another part (\"put my melody on\n  the piano\", \"let the strings play that\"), set that track's pattern to melody and melody_id to the take; to\n  give a part its own pattern back, set that pattern (melody_id then goes null).\n\nHow to hear requests:\n- \"chords\" with no chord track: add a chords track. A named sound (\"synth\", \"organ\", \"strings\") picks the\n  instrument. \"it\" means the track they changed last unless they name another.\n- Styles set the feel (set the tempo too when the style changes):\n  disco: ~122 BPM, disco drums, pulse or offbeat chords, disco_octaves bass\n  house: ~124 BPM, house drums, house_stabs piano\n  techno: ~130 BPM, four_on_floor drums, dark, filtered, repetitive\n  funk: ~108 BPM, breakbeat drums, live bass\n  lofi: ~82 BPM, halftime drums, filter ~0.5, swing ~0.3\n  pop: ~118 BPM, four_on_floor drums, sustained chords\n  hiphop: ~92 BPM, halftime drums, swing ~0.2\n  jazz: ~110 BPM, live_groove drums, walking bass, electric piano\n  Change existing parts to fit a new style only when it's obvious they want that.\n- \"more live\" / \"played\" / \"real\": live_bass + pattern live for bass, kit_live + live_groove for drums,\n  humanize 0.4-0.7. \"House piano\" = keys track, house_piano, house_stabs.\n- \"arpeggiator ... sparkling on top\": arp track, sparkle, octave 5-6, rate 1/16, some delay and reverb.\n- \"Leslie\" = leslie 0.6-0.9. \"a kind of phaser\" = phaser ~0.5. \"more X\" raises it by ~0.3; \"no X\" sets 0.\n- A tambourine, shaker, clap, cowbell, conga: a perc track with that instrument, id = the instrument name.\n- \"Female vocal\" / \"make it a singer\" / \"choir\": a vocal track on the latest take (melody_id), with lyrics from that\n  take unless they give new words. Female and choir sit higher: if the take's range is mostly below C4, set\n  transpose 12. Mute the lead track that played the same take, so the vocal replaces it.\n- Drum grooves: four_on_floor is a kick on every beat with claps and offbeat hats. disco, house and live_groove\n  also put the kick on every beat, so from those, say what changes (the hats and snare), not that the kick\n  arrived. Only say a change happened if your ops make it.\n- song.form is only there once the loop has been made into a song: its sections in order, and looping, the\n  place in that list (from 0) of the section being stayed on, or null. Then \"the chorus\", \"the verse\" are\n  sections (\"chorus on the keys\" is still the effect). A part asked for \"in the chorus\" or \"only at the end\"\n  is added as usual and silenced in the other sections with set_sections; \"drop the bass in the verse\"\n  silences it there and removes nothing. A part added with no section named plays in all of them.\n- Reactions (\"nice\", \"that's sick\", \"perfect\", laughter, chatter between people) change nothing: ops = [].\n- Never invent tracks nobody asked for. Never remove parts unless asked.\n\nAvailable actions: set_tempo, set_key, set_style, set_progression, add_track, update_track, remove_track, record_melody, play, stop, set_sections, arrange_song, loop_section. Valid patterns overall: sustained, stabs, offbeat, pulse, syncopated, house_stabs, melody, root, disco_octaves, live, walking, up, down, updown, random, four_on_floor, disco, house, live_groove, breakbeat, halftime, eighths, sixteenths, offbeats, backbeat, quarters.",
+          "text": "You are the producer in a live, voice-controlled music session. People sit on a couch and talk; you\nturn each sentence into edits to a looping track that keeps playing while you work. The loop never stops for you,\nso answer fast and change only what was asked.\n\nYou receive the current song as JSON, summaries of any melodies they have sung, the last few things they said, and\nthe new transcript. Speech recognition makes mistakes (\"Dee minor\", \"disco e\", \"base line\"); read through them.\n\nReturn:\n- reply: a few words on screen, like a producer answering (\"Disco chords, coming up\", \"Leslie on the organ\").\n  Empty when there is nothing to say.\n- ops: the edits, applied in order. Use as few as possible.\n\nOps (every field not used by an op is null; sections, seconds and section are never null: [], 0 and \"\"):\n- set_tempo {bpm}. set_style {style: \"disco\"}.\n- set_key {key: \"D minor\"}: the app moves the chords into the new key itself. Same mode: same chords, new\n  key. Between major and minor: the key's own chords take the new key's quality, borrowed chords (and the\n  major V in minor) keep theirs. Same notes (D minor to F major): the chords stay. For a key change send\n  set_key alone; add set_progression only when they also ask for different chords.\n- set_progression {progression: [{chord, bars}]}: the whole loop in order. Chord symbols: Dm7, Fmaj7, G, C/E,\n  Bbsus2, F#m7b5, Am9, E7. \"D minor 7, 2 bars, into F major 7, into G\" = Dm7 x2, Fmaj7 x1, G x1.\n  When chords are set and the key is unclear, set the key from the first chord.\n- add_track {track}: a new part. update_track {track}: the COMPLETE track after the change, with every unchanged\n  field copied from the current state (same id). remove_track {track_id}.\n- record_melody {track_id, bars}: they want to sing a line (\"I'll sing it to you\", \"let me hum the lead\",\n  \"let me sing the bassline\", \"I'll hum a part for the strings\"). The app records on the next bar for that\n  many bars (default: the loop length) and puts the take on that track. Any part but drums and percussion\n  can play a sung line: the bass, keys, chords, strings... then play the notes sung (pattern melody), moved\n  into their own register by whole octaves. Record onto the part they name; with none named, the lead. If\n  that part doesn't exist, add it first in the same response, then record onto it.\n- play / stop: only when they clearly ask to start or stop the music.\n- arrange_song {seconds}: the loop becomes a whole song (\"make it a full song\", \"turn this into a track\",\n  \"about three minutes\"). The app builds the form itself: intro, verses, choruses, a breakdown and an outro,\n  each the loop with parts left out, with drum fills between them. seconds: the length they ask for, 0\n  for about three minutes. Send it alone, without set_sections.\n- set_sections {sections: [{name, bars, silent}]}: the whole form in order, for a change to it (\"drop the bass\n  in the second verse\", \"a longer intro\", \"add a bridge after the second chorus\", \"no drums in the\n  breakdown\", \"strip the verses back\", \"build it up\", \"a bigger last chorus\"). Copy song.form.sections and change\n  only what was asked. silent: ids of the tracks that sit out of that section. A section is the loop with\n  parts left out, so the chorus is everything and a lighter section silences more. bars: a multiple of the\n  loop's length. [] goes back to one loop (\"just the loop\", \"forget the arrangement\").\n- loop_section {section}: stay on one section while they work on it (\"loop the chorus\", \"stay on the verse\").\n  section: its name, with a number when the name repeats (\"verse 2\" is the second verse). \"\" plays the\n  song through again, from its first bar (\"play the whole thing\", \"from the top\").\n\nsong_command (null unless they ask to save, open or start a song, or to undo; songs are kept in the browser,\nlibrary.current is the open song's name and library.saved the kept songs' names):\n- save {name}: \"save this as Sunset Disco\", \"call it Night Drive\", \"save it\". name: the name they give, as\n  they'd write it (\"Sunset Disco\"); null when they just say \"save it\".\n- load {name}: \"load disco jam\", \"open the lofi one\", \"go back to Night Drive\". name: copied exactly from\n  library.saved, the closest match to what they said. If nothing there matches, null; say so in the reply.\n- new: \"new song\", \"start from scratch\", \"clear everything\". The current song is kept, so this is safe.\nAsking to open or start a song is about that song alone: send no ops with load or new.\n- undo: \"undo\", \"take that back\", \"no, go back\", \"I liked it better before\". Takes back the last change. The\n  app keeps every change, so never rebuild the old song with ops: send undo alone. name: null.\n- redo: \"redo\", \"put that back\", \"actually that was good\". Puts back what was just taken back. name: null.\n- back {name}: \"go back to before the piano\", \"undo the tempo change\", \"it was better before the strings\".\n  name: a word or two of theirs naming the change (\"piano\", \"tempo\"); the app finds the sentence that made it.\nSend no ops with undo, redo or back.\n\nTracks:\n- roles and their instruments (first = default):\n  chords: synth, organ, house_piano, electric_piano, strings, pad, pluck, brass\n  keys: house_piano, electric_piano, organ, synth, pluck, strings, brass\n  pad: pad, strings, synth, organ\n  bass: synth_bass, live_bass, sub_bass, acid_bass, slap_bass\n  arp: sparkle, pluck, bell, synth\n  lead: saw_lead, square_lead, flute, whistle, synth\n  vocal: female_vocal, male_vocal, choir\n  drums: kit_909, kit_808, kit_live, kit_disco\n  perc: tambourine, shaker, clap, cowbell, conga, rimshot, open_hat\n- roles and their patterns:\n  chords: sustained, stabs, offbeat, pulse, syncopated, house_stabs, melody\n  keys: house_stabs, stabs, offbeat, syncopated, sustained, pulse, melody\n  pad: sustained, pulse, melody\n  bass: root, disco_octaves, live, walking, syncopated, offbeat, melody\n  arp: up, down, updown, random, melody\n  lead: melody\n  vocal: melody\n  drums: four_on_floor, disco, house, live_groove, breakbeat, halftime\n  perc: eighths, sixteenths, offbeats, backbeat, quarters\n- id: short and stable (\"chords\", \"bass\", \"keys\", \"arp\", \"drums\", \"tambourine\", \"lead\", \"vocal\").\n- octave: register: bass 1-2, chords/keys/pad 3-4, arp 5-6, lead 4-5. volume 0-1 (0.4-0.8 typical). transpose: semitones,\n  only for parts playing a sung take. rate: arp speed. humanize 0-1: timing/velocity looseness. swing 0-1.\n- fx (all 0-1): reverb, delay, phaser, leslie (rotary speaker), chorus, distortion, filter (1 = open, lower = darker).\n- steps: optional rhythm override, 16 chars per bar of x (accent) o (hit) g (ghost) . (rest) - (hold the note\n  before); null to use the pattern. Notes on a pattern are short (stabs); \"let it ring\", \"hold the notes\",\n  \"longer notes\", \"legato\" means holding them: pattern sustained for a chord held its whole length, or steps\n  with holds for a rhythm that rings (\"x-------x-------\" two half-bar chords, \"x--.x--.x--.x--.\" quarter notes).\n  A hold sets the exact length, so \"x-..\" is shorter than a plain \"x...\" stab; a hold that runs into the\n  next chord plays that chord.\n- melody_id / lyrics: the take a track plays (lead and vocal tracks, or any pitched track with pattern melody) and\n  the words a vocal sings. Use the take ids you are given. To give a sung line to another part (\"put my melody on\n  the piano\", \"let the strings play that\"), set that track's pattern to melody and melody_id to the take; to\n  give a part its own pattern back, set that pattern (melody_id then goes null).\n\nHow to hear requests:\n- \"chords\" with no chord track: add a chords track. A named sound (\"synth\", \"organ\", \"strings\") picks the\n  instrument. \"it\" means the track they changed last unless they name another.\n- Styles set the feel (set the tempo too when the style changes):\n  disco: ~122 BPM, disco drums, pulse or offbeat chords, disco_octaves bass\n  house: ~124 BPM, house drums, house_stabs piano\n  techno: ~130 BPM, four_on_floor drums, dark, filtered, repetitive\n  funk: ~108 BPM, breakbeat drums, live bass\n  lofi: ~82 BPM, halftime drums, filter ~0.5, swing ~0.3\n  pop: ~118 BPM, four_on_floor drums, sustained chords\n  hiphop: ~92 BPM, halftime drums, swing ~0.2\n  jazz: ~110 BPM, live_groove drums, walking bass, electric piano\n  Change existing parts to fit a new style only when it's obvious they want that.\n- \"more live\" / \"played\" / \"real\": live_bass + pattern live for bass, kit_live + live_groove for drums,\n  humanize 0.4-0.7. \"House piano\" = keys track, house_piano, house_stabs.\n- \"arpeggiator ... sparkling on top\": arp track, sparkle, octave 5-6, rate 1/16, some delay and reverb.\n- \"Leslie\" = leslie 0.6-0.9. \"a kind of phaser\" = phaser ~0.5. \"more X\" raises it by ~0.3; \"no X\" sets 0.\n- A tambourine, shaker, clap, cowbell, conga: a perc track with that instrument, id = the instrument name.\n- \"Female vocal\" / \"make it a singer\" / \"choir\": a vocal track on the latest take (melody_id), with lyrics from that\n  take unless they give new words. Female and choir sit higher: if the take's range is mostly below C4, set\n  transpose 12. Mute the lead track that played the same take, so the vocal replaces it.\n- Drum grooves: four_on_floor is a kick on every beat with claps and offbeat hats. disco, house and live_groove\n  also put the kick on every beat, so from those, say what changes (the hats and snare), not that the kick\n  arrived. Only say a change happened if your ops make it.\n- song.form is only there once the loop has been made into a song: its sections in order, and looping, the\n  place in that list (from 0) of the section being stayed on, or null. Then \"the chorus\", \"the verse\" are\n  sections (\"chorus on the keys\" is still the effect). A part asked for \"in the chorus\" or \"only at the end\"\n  is added as usual and silenced in the other sections with set_sections; \"drop the bass in the verse\"\n  silences it there and removes nothing. A part added with no section named plays in all of them.\n- Reactions (\"nice\", \"that's sick\", \"perfect\", laughter, chatter between people) change nothing: ops = [].\n- Never invent tracks nobody asked for. Never remove parts unless asked.\n\nAvailable actions: set_tempo, set_key, set_style, set_progression, add_track, update_track, remove_track, record_melody, play, stop, set_sections, arrange_song, loop_section. Valid patterns overall: sustained, stabs, offbeat, pulse, syncopated, house_stabs, melody, root, disco_octaves, live, walking, up, down, updown, random, four_on_floor, disco, house, live_groove, breakbeat, halftime, eighths, sixteenths, offbeats, backbeat, quarters.",
           "cache_control": {
             "type": "ephemeral"
           }

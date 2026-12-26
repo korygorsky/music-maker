@@ -303,11 +303,21 @@ public struct Op: Codable, Equatable, Sendable {
     }
 }
 
-/// Saving, opening and starting songs: not edits to the song, so not ops.
+/// Saving, opening and starting songs, and stepping back and forth through what was done to this one: not
+/// edits to the song, so not ops.
 public struct SongCommand: Codable, Equatable, Sendable {
-    public enum Kind: String, Codable, Sendable { case save, load, new }
+    public enum Kind: String, Codable, Sendable, CaseIterable {
+        case save, load, new
+        /// Takes back the last change; puts back the last one taken back; goes back to before a change that's named.
+        case undo, redo, back
+
+        /// About this song's own history, not the songs kept on disk.
+        public var isHistory: Bool { self == .undo || self == .redo || self == .back }
+    }
+
     public var action: Kind
-    /// save: the name to save under (nil keeps the current name); load: a kept song's name.
+    /// save: the name to save under (nil keeps the current name); load: a kept song's name; back: words
+    /// from the change to go back to before ("the piano").
     @Nullable public var name: String?
 
     public init(_ action: Kind, name: String? = nil) {

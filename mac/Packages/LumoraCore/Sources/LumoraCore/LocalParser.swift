@@ -586,6 +586,9 @@ private func songReply(_ command: SongCommand) -> String {
     case .new: "New song"
     case .load: "Opening “\(command.name ?? "null")”"
     case .save: command.name.map { "Saved as “\($0)”" } ?? "Saved"
+    case .undo: "Taking that back"
+    case .redo: "Putting that back"
+    case .back: "Going back to before \(command.name ?? "that")"
     }
 }
 
@@ -602,9 +605,26 @@ private let quotes = JSRegex("^[\"“']|[\"”']$")
 private let calledOrNamed = JSRegex("^(called|named) ", "i")
 private let nameSeparators = JSRegex("[^a-z0-9]+")
 
-/// "save this as Sunset Disco", "save it", "load disco jam", "open the lofi one", "new song", "start over".
+// Whole requests only, as above: "take the bass back in" or "undo" inside a longer sentence isn't one of these.
+private let opener = "^(?:(?:ok(?:ay)?|no|oops|wait|actually|please|sorry),? )*"
+private let goBackBefore = JSRegex(opener + "(?:(?:let's |can we |can you )?(?:go|take (?:it|me|us)|get|put it) back to|back to|(?:it was|i liked it) better) (?:before|how it was before|the way it was before) (?:i |we |you )?(?:added |put in |changed |made |did )?(.+?)(?: please)?$", "i")
+private let undoNamed = JSRegex(opener + "undo (?!that$|it$|this$)(?:the |that |my )?(.+?)(?: please)?$", "i")
+private let undoLast = JSRegex(opener + "(?:undo(?: that| it| this)?|take (?:that|it) back|go back(?: one| a step)?|put it back(?: (?:the way|how) it was)?|scrap that|never ?mind|(?:it was|i liked it) better before)(?: please)?$", "i")
+private let redoLast = JSRegex(opener + "(?:redo(?: that| it)?|undo the undo|bring that back|put that back)(?: please)?$", "i")
+
+/// "undo", "take that back", "redo", "go back to before the piano", "undo the piano".
+func parseHistoryCommand(_ text: String) -> SongCommand? {
+    if undoLast.test(text) { return SongCommand(.undo) }
+    if redoLast.test(text) { return SongCommand(.redo) }
+    if let named = goBackBefore.exec(text)?[1] ?? undoNamed.exec(text)?[1] { return SongCommand(.back, name: named) }
+    return nil
+}
+
+/// "save this as Sunset Disco", "save it", "load disco jam", "open the lofi one", "new song", "start over",
+/// and the history commands above.
 public func parseSongCommand(_ transcript: String, library: LibraryView) -> SongCommand? {
     let text = trailingPunctuation.replace(apostrophes.replace(JS.trim(transcript), with: "'", all: true), with: "", all: false)
+    if let history = parseHistoryCommand(text) { return history }
     if newSong.test(text) { return SongCommand(.new) }
     if let m = save.exec(text) {
         let name = cleanName(m[1] ?? "")

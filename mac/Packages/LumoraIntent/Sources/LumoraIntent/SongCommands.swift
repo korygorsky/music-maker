@@ -70,6 +70,7 @@ public struct SongCommands {
         case .save: save(as: command.name)
         case .load: open(named: command.name)
         case .new: startNew()
+        case .undo, .redo, .back: .failed("That's about this song, not the kept ones")
         }
     }
 }
