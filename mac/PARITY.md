@@ -83,6 +83,7 @@ it, talked to it or used it by hand yet.
 | | State | Checked |
 |---|---|---|
 | Saved as you go, and on quitting or leaving the app | done | test, run (relaunched, same song) |
+| A save that fails is tried again. Until it works the song stays open, and quitting asks first (the web app: only the next edit saves it) | done | test, run (quitting with the songs folder locked) |
 | Songs that can't be read are never written over: a damaged list is moved aside, and the start screen says where | done (web: the next save replaces them) | test, run |
 | Bringing over songs made in the web app | **missing**: LumoraCore can read them (`importWebSongs`), but the app has no way to ask for it yet | |
 

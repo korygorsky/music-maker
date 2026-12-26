@@ -105,17 +105,30 @@ final class FakeRecognizer: Recognizer {
     func hear(_ text: String, isFinal: Bool = true) { session?.report(.result(text: text, isFinal: isFinal)) }
 }
 
+/// A disk that can fill up and be cleared again.
+final class Disk: KeyValueStore {
+    let kept = MemoryStore()
+    var isFull = false
+
+    func value(forKey key: String) throws -> String? { try kept.value(forKey: key) }
+    func setValue(_ value: String, forKey key: String) throws {
+        if isFull { throw StorageError.full }
+        try kept.setValue(value, forKey: key)
+    }
+    func setAside(_ key: String) throws -> String { try kept.setAside(key) }
+}
+
 /// A whole studio on fakes, with the sound rendered into memory.
 @MainActor
 struct Rig {
-    let store: MemoryStore
+    let store: KeyValueStore
     let engine: AudioEngine
     let mic = FakeMicDriver()
     let recognizer = FakeRecognizer()
     let scheduler = ManualScheduler()
     let studio: Studio
 
-    init(store: MemoryStore = MemoryStore(), claude: FakeClaude = FakeClaude()) throws {
+    init(store: KeyValueStore = MemoryStore(), claude: FakeClaude = FakeClaude()) throws {
         self.store = store
         engine = try AudioEngine(mode: .offline, library: nil)
         let (recognizer, scheduler) = (recognizer, scheduler)

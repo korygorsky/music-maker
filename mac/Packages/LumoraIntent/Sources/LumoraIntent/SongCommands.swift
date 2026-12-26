@@ -58,8 +58,10 @@ public struct SongCommands {
     }
 
     public func startNew() -> SongOutcome {
-        document.startNew()
-        return .done(.started(name: document.name))
+        switch document.startNew() {
+        case .ok(let name): .done(.started(name: name))
+        case .failed(let error): .failed(error)
+        }
     }
 
     /// Carries out "save this as …", "load …", "new song".

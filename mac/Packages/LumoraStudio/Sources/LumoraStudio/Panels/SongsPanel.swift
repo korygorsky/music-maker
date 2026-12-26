@@ -20,7 +20,7 @@ public final class SongsPanel {
     struct Actions {
         var save: (String) -> SongOutcome
         var open: (String) -> SongOutcome
-        var startNew: () -> Void
+        var startNew: () -> SongOutcome
     }
 
     public private(set) var isOpen = false
@@ -77,8 +77,10 @@ public final class SongsPanel {
     }
 
     public func startNew() {
-        actions.startNew()
-        close()
+        switch actions.startNew() {
+        case .done: close()
+        case .failed(let error): note = error
+        }
     }
 
     private func refresh() {

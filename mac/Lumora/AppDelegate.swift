@@ -59,6 +59,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         studio?.holdToTalk(false) // Space may be let go while another app has the keyboard
     }
 
+    /// Quitting saves the song; if that fails, its latest changes would be gone, so the person decides.
+    func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        guard let problem = studio?.saveNow() else { return .terminateNow }
+        let alert = NSAlert()
+        alert.alertStyle = .warning
+        alert.messageText = "Quit without saving?"
+        alert.informativeText = "\(problem). If you quit now, its latest changes are lost."
+        alert.addButton(withTitle: "Keep Lumora Open")
+        alert.addButton(withTitle: "Quit Anyway").hasDestructiveAction = true
+        guard alert.runModal() == .alertFirstButtonReturn else { return .terminateNow }
+        window?.makeKeyAndOrderFront(nil) // closing the window may be what asked to quit
+        return .terminateCancel
+    }
+
     func applicationWillTerminate(_ notification: Notification) { studio?.saveNow() }
 
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { true }
