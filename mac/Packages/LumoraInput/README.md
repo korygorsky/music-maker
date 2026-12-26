@@ -75,8 +75,33 @@ The signals are saved, not regenerated, so Swift reads exactly the samples the T
 - **Whether a frame has a pitch, how many notes, the quantized steps, lengths and MIDI notes: exactly.**
   The quantizer rounds like JavaScript's `Math.round` (halves up, so a note half a step early lands on step 0).
 
-The goldens are frozen: nothing writes them now that the TypeScript is gone. There is no way yet to re-record
-them from Swift: until there is, a deliberate change to the pitch tracking means deleting the cases it breaks.
+### Re-recording the goldens
+
+The TypeScript that first wrote the expected values is gone, and the Swift tests can now rewrite them. After
+changing the pitch tracking on purpose:
+
+```bash
+cd mac/Packages/LumoraInput
+swift test                    # the golden cases the change breaks fail
+LUMORA_RECORD=1 swift test    # writes what Swift computes now over the values that don't match
+git diff --stat               # read what moved before committing it
+swift test                    # passes against the new goldens
+```
+
+- **Only `Golden/pitch.json` is rewritten.** The signals (`Golden/frames.f32`, `Audio/*.wav`) and the inputs
+  in `pitch.json` (each segmenter case's frames, each quantizer case's notes, each take's start and tempo) stay
+  as they are.
+- **Only what doesn't match is rewritten.** A value that passes its check is left alone and the rest of the
+  file is kept byte for byte, so a record run with no change in behaviour changes nothing. A check covers one
+  note, one frame or one quantized take, and what fails is rewritten whole: when one number in a note moves,
+  the note's other numbers are written as Swift has them too, last bit included. A list (a phrase's frames, a
+  segmenter's notes) is rewritten item by item, or whole when its length changed.
+- It prints what it did (`[record] pitch.json: 58 values recorded`). Recording makes the tests pass whatever
+  the code does, so read the diff.
+- To add a case, add a line to `pitch.json` by hand with its inputs and an empty value of the right kind for
+  each expected one (`0`, `null`, `[]`), then record.
+
+The recorder is LumoraCore's `GoldenRecorder` target, which is test support only (see LumoraCore's README).
 
 The spoken commands in `Tests/LumoraInputTests/Audio/speech-*.m4a` are the Mac's own text to speech, made by
 `Scripts/make-speech-fixtures.sh` (it writes files and plays nothing).

@@ -1,29 +1,32 @@
 import ClaudeForFoundationModels
 import Foundation
+import GoldenRecorder
 import LumoraCore
 import Testing
 @testable import LumoraIntent
 
-/// The request matches what the web app's server/intent.ts sends (Golden/requests.json).
-@Suite struct RequestTests {
-    @Test func `the system prompt is the web app's, character for character`() throws {
+/// The request matches Golden/requests.json, which began as what the web app's server/intent.ts sent.
+/// `LUMORA_RECORD=1 swift test` rewrites the parts of it that no longer match (see GoldenRequest).
+@Suite(.saves(GoldenRequest.file)) struct RequestTests {
+    @Test func `the system prompt is the golden one, character for character`() throws {
         for golden in try GoldenRequest.all() {
-            #expect(IntentPrompt.system == golden.systemText)
+            golden.expect(IntentPrompt.system == golden.systemText, sent: "system", 0, "text", is: .string(IntentPrompt.system))
         }
     }
 
-    @Test func `the message for a sentence is the web app's, character for character`() throws {
+    @Test func `the message for a sentence is the golden one, character for character`() throws {
         for golden in try GoldenRequest.all() {
-            #expect(try IntentPrompt.userMessage(golden.request()) == golden.userMessage, "\(golden.transcript)")
+            let message = try IntentPrompt.userMessage(golden.request())
+            golden.expect(message == golden.userMessage, sent: "messages", 0, "content", is: .string(message), "\(golden.transcript)")
         }
     }
 
-    @Test func `the interpreter builds the web client's request from what the app holds`() async throws {
+    @Test func `the interpreter builds the golden request from what the app holds`() async throws {
         for golden in try GoldenRequest.all() {
             let transport = ReplayTransport(otherwise: .answer(.reply("ok")))
             _ = await IntentInterpreter(transport: transport).interpret(golden.transcript, context: try golden.context())
-            let sent = try #require(transport.requests.first)
-            #expect(try IntentPrompt.userMessage(sent) == golden.userMessage, "\(golden.transcript)")
+            let message = try IntentPrompt.userMessage(try #require(transport.requests.first))
+            golden.expect(message == golden.userMessage, sent: "messages", 0, "content", is: .string(message), "\(golden.transcript)")
         }
     }
 
@@ -35,31 +38,40 @@ import Testing
         #expect(transport.requests.first?.recent.map(\.said) == (4...9).map { "sentence \($0)" })
     }
 
-    @Test func `the schema is the web app's, said the way Foundation Models can`() async throws {
-        let golden = try #require(try GoldenRequest.all().first)
-        let sent = try await wireRequest(answer: #"{"reply":"","ops":[],"song_command":null}"#)
-        let format = try #require((sent["output_config"] as? [String: Any])?["format"] as? [String: Any])
-        #expect(format["type"] as? String == "json_schema")
-        let ours = resolvingRefs(try #require(format["schema"]))
-        let web = asFoundationModelsSaysIt(resolvingRefs(golden.outputSchema))
-        let diff = differences(web, ours)
-        #expect(diff.isEmpty, "\(diff.joined(separator: "\n"))")
+    /// The golden schema is written the web app's way (`$ref`s, enums without a type, the TypeScript SDK's
+    /// integer-range notes), so it is compared as Foundation Models says it. A record run writes the schema
+    /// Swift sent, which reads the same either way.
+    @Test func `the schema is the golden one, said the way Foundation Models can`() async throws {
+        for golden in try GoldenRequest.all() {
+            let wire = try await wireRequest(answer: #"{"reply":"","ops":[],"song_command":null}"#, request: golden.request())
+            let format = try #require((wire.body["output_config"] as? [String: Any])?["format"] as? [String: Any])
+            #expect(format["type"] as? String == "json_schema")
+            let ours = resolvingRefs(try #require(format["schema"]))
+            let theirs = asFoundationModelsSaysIt(resolvingRefs(golden.outputSchema))
+            let diff = differences(theirs, ours)
+            let sent = wire.ordered["output_config"]?["format"]?["schema"] ?? .null
+            golden.expect(diff.isEmpty, sent: "output_config", "format", "schema", is: sent, "\(diff.joined(separator: "\n"))")
+        }
     }
 
-    @Test func `the rest of the request is the web app's: model, effort, fallbacks, limits, prompt`() async throws {
-        let golden = try #require(try GoldenRequest.all().last)
-        let sent = try await wireRequest(answer: #"{"reply":"","ops":[],"song_command":null}"#, request: golden.request())
-        #expect(sent["model"] as? String == golden.sent["model"] as? String)
-        #expect(sent["max_tokens"] as? Int == golden.sent["max_tokens"] as? Int)
-        #expect(sent["fallbacks"] as? String == "default")
-        #expect((sent["output_config"] as? [String: Any])?["effort"] as? String == "low")
-        // The web app marks its system block for caching; the package caches the prompt automatically.
-        #expect(sent["cache_control"] as? [String: String] == ["type": "ephemeral"])
-        #expect(systemText(sent) == golden.systemText)
-        let messages = try #require(sent["messages"] as? [[String: Any]])
-        #expect(messages.count == 1)
-        #expect(messages.first?["role"] as? String == "user")
-        #expect(text(of: messages.first?["content"]) == golden.userMessage)
+    @Test func `the rest of the request is the golden one: model, effort, fallbacks, limits, prompt`() async throws {
+        for golden in try GoldenRequest.all() {
+            let wire = try await wireRequest(answer: #"{"reply":"","ops":[],"song_command":null}"#, request: golden.request())
+            let sent = wire.body
+            golden.expect(sent["model"] as? String == golden.sent["model"] as? String, sent: "model", is: wire.ordered["model"] ?? .null)
+            golden.expect(sent["max_tokens"] as? Int == golden.sent["max_tokens"] as? Int, sent: "max_tokens", is: wire.ordered["max_tokens"] ?? .null)
+            #expect(sent["fallbacks"] as? String == "default")
+            #expect((sent["output_config"] as? [String: Any])?["effort"] as? String == "low")
+            // The golden request marks its system block for caching; the package caches the prompt automatically.
+            #expect(sent["cache_control"] as? [String: String] == ["type": "ephemeral"])
+            let system = try #require(systemText(sent))
+            golden.expect(system == golden.systemText, sent: "system", 0, "text", is: .string(system))
+            let messages = try #require(sent["messages"] as? [[String: Any]])
+            #expect(messages.count == 1)
+            #expect(messages.first?["role"] as? String == "user")
+            let message = try #require(text(of: messages.first?["content"]))
+            golden.expect(message == golden.userMessage, sent: "messages", 0, "content", is: .string(message))
+        }
     }
 
     @Test func `an out-of-bounds request never leaves the Mac`() async throws {
@@ -79,14 +91,15 @@ import Testing
 
     // MARK: -
 
-    /// Sends one request through ClaudeTransport to a stub API and returns the body it received.
-    private func wireRequest(answer: String, request: IntentRequest? = nil) async throws -> [String: Any] {
+    /// Sends one request through ClaudeTransport to a stub API and returns the body it received: as a
+    /// dictionary to compare, and with its keys in the order they were sent, for a record run to write.
+    private func wireRequest(answer: String, request: IntentRequest) async throws -> (body: [String: Any], ordered: JSONValue) {
         let api = try await StubAPI(response: StubAPI.message(text: answer))
         defer { api.stop() }
         let transport = ClaudeTransport(.init(auth: .apiKey("test"), baseURL: api.baseURL))
-        _ = try await transport.interpret(try request ?? GoldenRequest.all()[0].request())
+        _ = try await transport.interpret(request)
         let body = try #require(api.requests.first)
-        return try #require(try JSONSerialization.jsonObject(with: body) as? [String: Any])
+        return (try #require(try JSONSerialization.jsonObject(with: body) as? [String: Any]), try JSONValue(parsing: body))
     }
 
     private func systemText(_ body: [String: Any]) -> String? {

@@ -35,7 +35,7 @@ can be passed to `importWebSongs` as is.
 
 The bar was that LumoraCore computes what the web app's TypeScript computed. Before the web app was removed
 (`03a3162` is the last commit that has it), a script ran its code over a broad set of cases and wrote the
-results as JSON into `Tests/LumoraCoreTests/Golden/`. The golden tests (`GoldenTests.swift`) run the same cases through Swift and compare the JSON exactly. The cases cover:
+results as JSON into `Tests/LumoraCoreTests/Golden/`. The golden tests (`GoldenTests.swift`) run the same cases through Swift and compare the JSON exactly. The script is gone with the web app, and the goldens are now snapshots Swift owns (see "Re-recording the goldens"). The cases cover:
 
 - **theory**: 843 chord symbols, 152 key spellings, key changes between 18 keys for 42 chords, voice
   leading at 14 registers, names and frequencies
@@ -53,14 +53,48 @@ The web app's tests for the Core modules are ported too: `SongTests`, `LocalPars
 `LibrarySessionTests` (library, session, tap tempo, describe) and `SongDocumentTests`. The tests for
 `microphone.ts`, `pitch.ts` and `speech.ts` belong to the Input layer.
 
-### The goldens are frozen
+### Re-recording the goldens
 
-Nothing writes them any more: the script that did (`scripts/core-golden.ts`) ran the TypeScript, and went with
-it. They now pin LumoraCore to what it computes today. There is no way yet to re-record them from Swift, and the
-files are too big to edit by hand (`patterns.json` is 3.4 MB): until a record mode exists, a deliberate change
-in behaviour means deleting the cases it breaks.
+The script that first wrote them (`scripts/core-golden.ts`) ran the TypeScript, and went with it. The goldens
+now pin LumoraCore to what it computes today, and the Swift tests can rewrite them. After changing behaviour on
+purpose:
 
-They were made on Apple silicon with Node 22, which matters for `Math.sin` (next section).
+```bash
+cd mac/Packages/LumoraCore
+swift test                    # the golden cases the change breaks fail
+LUMORA_RECORD=1 swift test    # writes what Swift computes now over the values that don't match
+git diff --stat               # read what moved before committing it
+swift test                    # passes against the new goldens
+```
+
+How a record run behaves:
+
+- **It rewrites only what doesn't match.** A value that passes its comparison is left alone, and the rest of
+  the file is kept byte for byte. A record run with no change in behaviour changes nothing, and a real change
+  shows in `git diff` as the lines of the cases that moved. Numbers compared within a tolerance (`midiToHz`,
+  `hzToMidi`) are kept while they are within it.
+- **It prints what it did**: `[record] patterns.json: 41 values recorded`. Nothing printed means nothing
+  written.
+- **A recorded value is not a checked value.** Recording makes the tests pass whatever the code does, so the
+  diff is the review: read it.
+- **`--filter` narrows it**: `LUMORA_RECORD=1 swift test --filter PatternsGoldenTests` records only what those
+  tests check.
+- **Inputs are never rewritten**, only expected values. To add a case, add a line to the golden file by hand
+  with its inputs and `null` for each expected value, then record.
+- New values are written the way JavaScript wrote the old ones (`1e-7`, not `1e-07`), with an object's keys in
+  the order the golden already has them, and any new keys after those.
+
+The recorder is the `GoldenRecorder` target of this package (`Sources/GoldenRecorder`). It is test support,
+shared with LumoraInput and LumoraIntent; the app doesn't link it. `GoldenRecorderTests` tests it.
+
+This unblocks two things that were waiting on it, neither done yet:
+
+- fixing the TypeScript bugs listed below that the goldens pin, such as `parseKey("D Minor")`: fix, record,
+  review the diff;
+- dropping `JSMath` and `JSText.swift`'s `JS` helpers where matching JavaScript to the last bit no longer matters. Recording with
+  Darwin's `sin` in place of `JSMath.sin` would show exactly which velocities move.
+
+The first goldens were made on Apple silicon with Node 22, which matters for `Math.sin` (next section).
 
 ### Floating point
 
