@@ -1,4 +1,5 @@
-// Reading the goldens (written by scripts/core-golden.ts) and comparing Swift's output with them as JSON.
+// Reading the goldens (what the web app's TypeScript computed, recorded before it was removed) and comparing
+// Swift's output with them as JSON.
 
 import Foundation
 import Testing
@@ -15,7 +16,7 @@ enum Golden {
 
     private static func load(_ name: String) -> JSONValue {
         guard let url = Bundle.module.url(forResource: name, withExtension: "json", subdirectory: "Golden") else {
-            fatalError("No golden \(name).json: run `node scripts/core-golden.ts` from the repository root")
+            fatalError("No golden \(name).json in Tests/LumoraCoreTests/Golden")
         }
         do {
             return try JSONValue(parsing: Data(contentsOf: url))

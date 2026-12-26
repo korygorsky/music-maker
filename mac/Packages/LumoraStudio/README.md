@@ -1,6 +1,6 @@
 # LumoraStudio
 
-The Mac app without its window: what `src/main.ts` does in the web app. It connects the other five packages and
+The Mac app without its window: what `src/main.ts` did in the web app (removed; `03a3162` is the last commit that has it). It connects the other five packages and
 holds what the screen shows, so all of it is tested with `swift test`. The app target (`mac/Lumora`) draws it and
 passes keys and clicks back.
 
