@@ -160,8 +160,8 @@ final class TrackRenderer: @unchecked Sendable {
         gain.target = target
         // A balance, not a pan law: the far side is turned down and the near side left alone, so a part in the
         // middle is untouched and nothing gets louder.
-        balance.left.target = min(1, 1 - pan)
-        balance.right.target = min(1, 1 + pan)
+        balance.left.target = min(1, max(0, 1 - pan))
+        balance.right.target = min(1, max(0, 1 + pan))
         if let (dsp, generation) = swap, generation != currentGeneration {
             // Let go of the instrument still ringing out before saying so, so the main side frees it, not us.
             let dropped = old != nil ? oldGeneration : nil

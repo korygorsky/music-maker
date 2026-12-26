@@ -23,7 +23,7 @@ struct MappingTests {
         #expect(settings == TrackSettings(
             id: "voice", role: .vocal, instrument: .maleVocal, volume: 0.42, muted: true,
             fx: Fx(reverb: 0.1, delay: 0.2, phaser: 0.3, leslie: 0.4, chorus: 0.5, distortion: 0.6, filter: 0.7),
-            lyrics: "shine on"
+            lyrics: "shine on", trim: Mix.place(of: .vocal).trim, pan: Mix.place(of: .vocal).pan
         ))
     }
 

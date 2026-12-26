@@ -121,16 +121,21 @@ Launch through `open`: started straight from a shell, macOS may not activate the
 
 Nobody sets levels in Lumora. The engine brings every instrument to one loudness, the app places each part by
 its role (drums and bass up front, chords under the tune, pads and arps back, a little spread left and right)
-and brings the whole song to -14 LUFS, the loudness streaming services play at.
+and brings the whole song to about -14 LUFS, the loudness streaming services play at.
+
+The app can't listen ahead, so that last step is an estimate from what's in the song: which parts play, how far
+each was turned, how busy its pattern is and how fast the song goes. It comes in with the notes, on the bar
+line.
 
 ```bash
 mac/mix-check.sh
 ```
 
-renders twelve reference songs silently and prints each one's loudness and peak: within 1 of -14 LUFS and
-under -1 dB is the bar. Give it a folder to keep the audio (`mac/mix-check.sh ~/Desktop/mix`), and `--unmixed`
-after the folder to hear the instruments as they come. A rendered file is exact, because the render listens to
-itself and corrects; the app playing live goes by an estimate from what's in the song, within a few dB.
+renders twelve reference songs silently, each once and as the app plays it, and fails unless every one reads
+within 1 of -14 LUFS with its peak under -1 dB. Give it a folder to keep the audio (`mac/mix-check.sh ~/Desktop/mix`).
 
-After changing a synth patch, a sample set or the master, run `lumora-measure --calibrate` in
-`Packages/LumoraStudio` and paste what it prints into `InstrumentLevel.swift`.
+The levels are measured, not chosen: after changing a synth patch, a sample set, a pattern or the master, run
+`swift run -c release lumora-measure --calibrate` in `Packages/LumoraStudio` and paste what it prints into
+`InstrumentLevel.swift` and `Mix.swift`. It needs every recorded instrument on this Mac and never downloads.
+What is chosen is in `Mix.swift`: each role's level and place, and two numbers fitted to the reference songs
+for what the master takes off.

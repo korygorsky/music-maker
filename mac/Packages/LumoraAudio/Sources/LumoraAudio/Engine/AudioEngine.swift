@@ -37,6 +37,19 @@ public final class AudioEngine {
     private let listeningPost = AVAudioUnitEQ(numberOfBands: 1)
     private let compressor: AVAudioUnitEffect
     private let limiter: AVAudioUnitEffect
+    /// Between the compressor and the limiter: where the mix's make-up is applied.
+    private let master = AVAudioMixerNode()
+
+    /// The most the make-up can add, in dB.
+    public nonisolated static let mostMakeup = 12.0
+
+    /// What the mix adds after the compressor to bring the whole song to its loudness, in dB, from here on:
+    /// the limiter after it catches what that pushes over. A mixer can only turn down, so the limiter is
+    /// driven by the most there is and the mixer takes off the rest; its volume glides, so a change is a
+    /// short ramp, not a step. `show` brings a song's make-up in with its notes.
+    public var makeup = 0.0 {
+        didSet { master.outputVolume = Float(dbToGain(min(makeup, Self.mostMakeup) - Self.mostMakeup)) }
+    }
     private let clock: AVAudioSourceNode
     private let clockTime = ClockTime()
     private let duckPlan: OSAllocatedUnfairLock<DuckPlan>
@@ -44,18 +57,10 @@ public final class AudioEngine {
     /// The master level after the limiter; 0 when the engine was made silent.
     private let outputGain: Double
     private let levelled: Bool
-
-    /// What the mix adds after the compressor to bring the whole song to its loudness, in dB. The limiter
-    /// after it catches what that pushes over.
-    public var makeup = 0.0 {
-        didSet { AudioUnitSetParameter(limiter.audioUnit, kLimiterParam_PreGain, kAudioUnitScope_Global, 0, Float(Self.limiterDrive + makeup), 0) }
-    }
-
-    private static let limiterDrive = 1.0
     private var tracks: [String: TrackHandle] = [:]
     private var order: [String] = []
     /// The parts a change waiting for its bar line will bring, and the number that change goes by in the clock.
-    private var onItsWay: (id: Int, settings: [TrackSettings])?
+    private var onItsWay: (id: Int, settings: [TrackSettings], makeup: Double?)?
     private var landings = 0
     private var listeners: [UUID: @MainActor (PlayedNote, Double) -> Void] = [:]
     /// Offline: what to do once the render passes these times.
@@ -124,7 +129,7 @@ public final class AudioEngine {
     // MARK: The master bus
 
     private func buildMasterBus() throws {
-        for node in [dry, reverbSend, delaySend, delayToReverb, bus, reverb, delay, listeningPost, compressor, limiter] as [AVAudioNode] {
+        for node in [dry, reverbSend, delaySend, delayToReverb, bus, reverb, delay, listeningPost, compressor, master, limiter] as [AVAudioNode] {
             engine.attach(node)
         }
         engine.attach(clock)
@@ -150,7 +155,8 @@ public final class AudioEngine {
         set(compressor, kDynamicsProcessorParam_OverallGain, 0)
         set(limiter, kLimiterParam_AttackTime, 0.003)
         set(limiter, kLimiterParam_DecayTime, 0.05)
-        set(limiter, kLimiterParam_PreGain, Self.limiterDrive)
+        set(limiter, kLimiterParam_PreGain, 1 + Self.mostMakeup)
+        master.outputVolume = Float(dbToGain(-Self.mostMakeup))
 
         try engine.connectNode(reverbSend, to: reverb, format: format)
         try engine.connectNode(delaySend, to: delay, format: format)
@@ -164,7 +170,8 @@ public final class AudioEngine {
         try engine.connectNode(bus, to: listeningPost, format: format)
         try meter.listen(to: listeningPost)
         try engine.connectNode(listeningPost, to: compressor, format: format)
-        try engine.connectNode(compressor, to: limiter, format: format)
+        try engine.connectNode(compressor, to: master, format: format)
+        try engine.connectNode(master, to: limiter, format: format)
         try engine.connectNode(limiter, to: engine.mainMixerNode, format: format)
         try engine.connectNode(clock, to: engine.mainMixerNode, fromBus: 0, toBus: 1, format: format)
         engine.mainMixerNode.outputVolume = Float(outputGain)
@@ -237,13 +244,15 @@ public final class AudioEngine {
 
     /// Plays these parts, these notes and this tempo from here on. On the bar, the parts that stay take their
     /// new levels, effects and mutes at once; everything else waits: a part on its way out plays to the bar
-    /// line, and a new part or a new instrument starts there.
-    public func show(_ settings: [TrackSettings], source: @escaping StepSource, bpm: Double, landing: Landing) {
+    /// line, and a new part or a new instrument starts there, at the place in the mix it was given and with
+    /// the make-up of the song it belongs to (nil leaves the make-up as it is).
+    public func show(_ settings: [TrackSettings], source: @escaping StepSource, bpm: Double, makeup: Double? = nil, landing: Landing) {
         let newTempo = abs(scheduler.settledBpm - bpm) > 0.01 ? bpm : nil
         guard landing == .onBar, scheduler.isPlaying else {
             onItsWay = nil
             scheduler.setSource(source)
             if let newTempo { self.bpm = newTempo }
+            if let makeup { self.makeup = makeup }
             return setTracks(settings)
         }
         let wanted = Dictionary(settings.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
@@ -258,9 +267,7 @@ public final class AudioEngine {
             heardNow.volume = new.volume
             heardNow.muted = new.muted
             heardNow.fx = new.fx
-            heardNow.pan = new.pan
-            // The trim goes with the notes: it places the instrument that's playing, not the one coming.
-            if new.instrument == handle.settings.instrument { heardNow.trim = new.trim }
+            // Not the trim: it is the part's place in the mix that's coming, and lands with it.
             update(handle, heardNow)
         }
         for new in settings where tracks[new.id] == nil {
@@ -270,7 +277,7 @@ public final class AudioEngine {
         }
         scheduler.setTracks(slots(order.compactMap { tracks[$0]?.settings }))
         landings += 1
-        onItsWay = (landings, settings)
+        onItsWay = (landings, settings, makeup)
         scheduler.land(id: landings, source: source, slots: slots(settings), bpm: newTempo, now: clockTime.value.load(ordering: .acquiring))
     }
 
@@ -282,7 +289,7 @@ public final class AudioEngine {
     /// changing (a new instrument on a part that stays, a part going, the echo's time) follows when that bar
     /// line reaches the ear.
     private func didLand(_ landed: Scheduler.Landed) {
-        guard let (id, settings) = onItsWay, id == landed.id else { return }
+        guard let (id, settings, makeup) = onItsWay, id == landed.id else { return }
         onItsWay = nil
         order = settings.map(\.id)
         let time = Double(landed.time) / sampleRate
@@ -290,6 +297,7 @@ public final class AudioEngine {
             // Unless something newer has taken over since.
             guard let self, order == settings.map(\.id) else { return }
             delay.delayTime = 60 / scheduler.steadyBpm * 0.75
+            if let makeup { self.makeup = makeup }
             let staying = Set(order).union(onItsWay?.settings.map(\.id) ?? [])
             for (id, handle) in tracks where !staying.contains(id) {
                 tracks[id] = nil
@@ -468,13 +476,11 @@ public final class AudioEngine {
         handle.node.destination(forMixer: delaySend, bus: handle.delayBus)?.volume = Float(s.fx.delay * 0.6)
     }
 
-    /// Sends the track's level, balance and effects to its renderer. Called again when its recordings arrive,
-    /// since they and the synth that stood in for them aren't equally loud.
+    /// Sends the track's level, balance and effects to its renderer.
     private func level(_ handle: TrackHandle) {
         let s = handle.settings
-        let sampled = (handle.instrument as? SampledInstrument)?.incoming.isLoaded ?? false
-        let dB = s.trim + (levelled ? InstrumentLevel.trim(s.instrument, sampled: sampled) : 0)
-        let gain = s.muted ? 0 : pow(max(0, s.volume), 1.6) * dbToGain(dB)
+        let dB = s.trim + (levelled ? InstrumentLevel.trim(s.instrument) : 0)
+        let gain = s.muted ? 0 : InstrumentLevel.gain(ofVolume: s.volume) * dbToGain(dB)
         handle.renderer.inbox.withLockUnchecked { box in
             box.fx = s.fx
             box.gain = gain
@@ -482,25 +488,20 @@ public final class AudioEngine {
         }
     }
 
-    /// A track's recordings have arrived: level it for them. Whatever it plays by now is what gets levelled.
-    private func relevel(_ id: String) {
-        if let handle = tracks[id] { level(handle) }
-    }
-
     private func swapInstrument(_ handle: TrackHandle, _ s: TrackSettings) {
         generation += 1
         let synth = makeSynth(s.instrument, sampleRate: sampleRate)
         let dsp: InstrumentDSP
         if let library, let part = sampledPart(s.instrument) {
-            let sampled = SampledInstrument(synth: synth, part: part, sampleRate: sampleRate)
+            // The recordings take over at the synth's loudness, in the same block they start in.
+            let sampled = SampledInstrument(synth: synth, part: part, sampleRate: sampleRate,
+                                            matching: levelled ? InstrumentLevel.recordingsToSynth(s.instrument) : 0)
             dsp = sampled
             let slot = sampled.incoming
-            let id = s.id
-            let load = Task.detached(priority: .userInitiated) { [weak self] in
+            let load = Task.detached(priority: .userInitiated) {
                 do {
                     let bank = try await library.bank(part.source)
                     slot.store(bank)
-                    await self?.relevel(id)
                 } catch {
                     Logger.audio.warning("\(s.instrument.rawValue) samples didn't load, using its synth: \(String(describing: error))")
                 }

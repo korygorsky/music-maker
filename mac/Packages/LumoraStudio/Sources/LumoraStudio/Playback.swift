@@ -39,9 +39,7 @@ public final class Playback {
             && abs(engine.settledBpm - song.bpm) <= 0.01
         // With something already waiting, this goes on top of it and takes the same bar line.
         let waits = isGoing && !fromNothing && (engine.comingStep != nil || !sameSong)
-        engine.show(next.tracks, source: next.source, bpm: song.bpm, landing: waits ? .onBar : .now)
-        // The make-up doesn't wait for the bar line with the notes: up to a bar early, and a dB or two.
-        engine.makeup = next.mix.makeup
+        engine.show(next.tracks, source: next.source, bpm: song.bpm, makeup: next.makeup, landing: waits ? .onBar : .now)
         // Not under someone singing: the take is counting bars from where the song was.
         if isGoing, fromNothing, !next.tracks.isEmpty, !isHeld { engine.seek(toStep: 0) }
         sound = next

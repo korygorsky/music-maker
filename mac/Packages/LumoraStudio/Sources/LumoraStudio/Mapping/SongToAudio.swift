@@ -7,27 +7,27 @@ struct SongSound {
     var score: Score
     var tracks: [TrackSettings]
     var source: StepSource
-    var mix: Mix
+    /// What brings these parts together to the mix's loudness, in dB.
+    var makeup: Double
 
-    /// `mix` is the song's own unless one is given (a part heard alone keeps the place it has in the song).
-    init(song: Song, takes: [MelodyTake], mix: Mix? = nil) {
-        let mix = mix ?? Mix(song: song)
-        self.mix = mix
-        let places = mix.places
+    init(song: Song, takes: [MelodyTake]) {
+        makeup = Mix.makeup(for: song)
         // The score works every chord and rhythm out once, here; the scheduler's thread only looks them up.
         let score = Score(song: song, takes: takes)
         self.score = score
-        tracks = score.tracks.map { TrackSettings($0, takes: takes, place: places[$0.id]) }
+        tracks = score.tracks.map { TrackSettings($0, takes: takes) }
         source = { id, step in score.events(for: id, at: step) }
     }
 }
 
 extension TrackSettings {
-    init(_ track: Track, takes: [MelodyTake], place: (trim: Double, pan: Double)? = nil) {
+    /// The part as the mix places it.
+    init(_ track: Track, takes: [MelodyTake]) {
+        let place = Mix.place(of: track.role)
         self.init(
             id: track.id, role: track.role, instrument: track.instrument,
             volume: track.volume, muted: track.muted, fx: track.fx, lyrics: track.sungLyrics(takes: takes),
-            trim: place?.trim ?? 0, pan: place?.pan ?? 0
+            trim: place.trim, pan: place.pan
         )
     }
 }
