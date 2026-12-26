@@ -22,6 +22,8 @@ final class TakeFlow {
     /// Someone is singing against the song as it stands (true), or no longer is (false): from a take being
     /// asked for until its notes are about to be kept, or until it ends without any.
     var onSinging: (Bool) -> Void = { _ in }
+    /// Told the pitch being sung, as a MIDI note with its fraction, and nil when it stops: for the tunnel's trail.
+    var onPitch: (Double?) -> Void = { _ in }
 
     /// One take, from being asked for to its last words.
     private final class Take {
@@ -168,7 +170,10 @@ extension TakeFlow: RecordProgress {
         hud.setPhase("LIVE \(fixed(seconds, 1))s / \(fixed(totalSeconds, 1))s")
     }
 
-    func onLive(_ reading: LiveReading?) { hud.update(reading) }
+    func onLive(_ reading: LiveReading?) {
+        hud.update(reading)
+        onPitch(reading.map { Double($0.midi) + Double($0.cents) / 100 })
+    }
 }
 
 extension Scheduler {

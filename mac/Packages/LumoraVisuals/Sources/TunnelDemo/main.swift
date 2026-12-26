@@ -6,7 +6,9 @@
 //   swift run TunnelDemo --stats --pause-test  minimize the window from 8 s to 14 s; drawing should stop
 //   swift run TunnelDemo --capture DIR [--size 1920x1080] [--stills 2.5,5.25] [--clip 8] [--say "sentence"]...
 //                                              render stills (and an 8 s clip) offscreen into DIR, then exit;
-//                                              with --say, of the song those sentences make, on the highway
+//                                              with --say, of the song those sentences make, on the highway;
+//                                              --then "sentence" [--landing 12] shows that change waiting for
+//                                              a bar line; --sing draws a sung line's trail
 import Foundation
 
 func value(after flag: String) -> String? {
@@ -25,6 +27,9 @@ if let directory = value(after: "--capture") {
         capture.stills = stills.split(separator: ",").compactMap { Double($0) }
     }
     capture.sentences = zip(CommandLine.arguments, CommandLine.arguments.dropFirst()).filter { $0.0 == "--say" }.map(\.1)
+    capture.then = zip(CommandLine.arguments, CommandLine.arguments.dropFirst()).filter { $0.0 == "--then" }.map(\.1)
+    if let landing = value(after: "--landing").flatMap({ Int($0) }) { capture.landing = landing }
+    capture.sings = CommandLine.arguments.contains("--sing")
     if let clip = value(after: "--clip").flatMap(Double.init) {
         capture.clipSeconds = clip
     }

@@ -3,6 +3,7 @@ import LumoraCore
 import LumoraInput
 import Testing
 @testable import LumoraStudio
+@testable import LumoraVisuals
 
 @MainActor
 @Suite("Singing a line")
@@ -89,6 +90,26 @@ struct TakeTests {
         rig.recognizer.hear("bring in a bass line")
         await rig.settle { rig.studio.session.song.tracks.contains { $0.role == .bass } }
         #expect(rig.studio.session.song.tracks.contains { $0.role == .bass })
+    }
+
+    @Test("the pitch being sung reaches the tunnel for its trail, and stops when the take is dropped")
+    func trail() async throws {
+        let rig = try await countingIn()
+        #expect(rig.studio.playback.tunnel.take(dueBy: 0).voice == nil)
+        // An A (220 Hz) from the first bar on, still being sung when the samples end.
+        let rate = 48_000.0
+        let lead = rig.engine.nextBar(minLead: rig.engine.barSeconds() / 4 * 2.5).0 - rig.engine.now + rig.engine.singerLatency
+        let samples = (0..<Int((lead + 1) * rate)).map { i in Float(0.3 * sin(2 * .pi * 220 * Double(i) / rate)) }
+        rig.mic.deliver?(MicSamples(samples: samples, sampleRate: rate, hostTime: hostSeconds()))
+        var sung: Double?
+        await rig.settle {
+            sung = rig.studio.playback.tunnel.take(dueBy: 0).voice
+            return sung != nil
+        }
+        #expect(abs(try #require(sung) - 57) < 0.5)
+        #expect(rig.studio.cancelTake())
+        await rig.settle { rig.studio.playback.tunnel.take(dueBy: 0).voice == nil }
+        #expect(rig.studio.playback.tunnel.take(dueBy: 0).voice == nil)
     }
 
     @Test("Escape drops the take, and puts everything back")

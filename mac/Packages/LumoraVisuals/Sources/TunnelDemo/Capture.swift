@@ -16,6 +16,11 @@ struct Capture {
     var stills: [Double] = [2.5, 5.25, 8.6, 12.0, 16.5]
     var clipSeconds: Double = 0
     var sentences: [String] = []
+    /// Said after those: the change they make waits for the bar line `landing` bars in, so its ghost is drawn.
+    var then: [String] = []
+    var landing = 12
+    /// Draws a sung line's trail: a slow wave around the A below middle C.
+    var sings = false
     static let fps = 60
 
     func run() async throws {
@@ -31,6 +36,11 @@ struct Capture {
             tunnel.input.show(Score(song: song))
             let stepsPerSecond = song.bpm / 60 * 4
             tunnel.input.followPosition { $0 * stepsPerSecond }
+            if !then.isEmpty {
+                let changed = await SpokenSong.make(from: song, saying: then)
+                for warning in changed.warnings { FileHandle.standardError.write(Data("\(warning)\n".utf8)) }
+                tunnel.input.show(Score(song: changed.song), .waiting(step: landing * stepsPerBar))
+            }
         }
         let clip = clipSeconds > 0 ? try ClipWriter(url: directory.appending(path: "tunnel.mp4"), width: width, height: height) : nil
 
@@ -42,6 +52,7 @@ struct Capture {
             let frameTime = Double(frame) * dt
             // Post the loop's notes a little ahead of their time, as the live feeder does.
             if song == nil { player.post(through: frameTime + 0.1, into: tunnel.input) }
+            if sings { tunnel.input.sing(57 + 5 * sin(frameTime * 2.4) + 1.5 * sin(frameTime * 9)) }
             if frame > 0 { tunnel.step(dt: dt) }
 
             if let clip, frameTime <= clipSeconds {

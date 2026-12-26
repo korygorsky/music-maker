@@ -125,6 +125,7 @@ public final class Studio {
         let takes = TakeFlow(recorder: recorder, session: session, hud: hud, status: status, stream: stream,
                              scheduler: parts.scheduler)
         self.takes = takes
+        takes.onPitch = { [tunnel = playback.tunnel] in tunnel.sing($0) }
 
         library = SongLibrary(store: parts.store)
         document = SongDocument(library: library, session: session, events: .init(

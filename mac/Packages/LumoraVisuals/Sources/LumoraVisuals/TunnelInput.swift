@@ -14,6 +14,7 @@ public final class TunnelInput: Sendable {
         var energy: @Sendable () -> Float = { 0 }
         var position: @Sendable (Double) -> Double? = { _ in nil }
         var shown: [(score: Score, arrival: Arrival)] = []
+        var voice: Double?
     }
 
     /// What one frame takes in.
@@ -25,6 +26,8 @@ public final class TunnelInput: Sendable {
         var position: Double? = nil
         /// Scores to draw the road from, in the order they were shown, each with how it takes over.
         var shown: [(score: Score, arrival: Arrival)] = []
+        /// The pitch being sung, as a MIDI note with its fraction; nil when nobody is.
+        var voice: Double? = nil
     }
 
     private let state = Mutex(State())
@@ -65,6 +68,12 @@ public final class TunnelInput: Sendable {
         state.withLock { $0.shown.append((score, arrival)) }
     }
 
+    /// The pitch being sung right now, as a MIDI note with its fraction (60.3 is a little sharp of middle C), or
+    /// nil when the singing stops. It draws a trail at the line while it lasts.
+    public func sing(_ pitch: Double?) {
+        state.withLock { $0.voice = pitch.flatMap { $0.isFinite ? $0 : nil } }
+    }
+
     /// Asks `source` where the song is, in steps and parts of a step, at the moment a frame is seen (host-clock
     /// seconds), once for every frame drawn, on the thread that draws. Nil while the song is stopped. The road
     /// is tied to this: it should be the position as heard, after the output's delay.
@@ -74,11 +83,11 @@ public final class TunnelInput: Sendable {
 
     /// Everything due by `frameTime` (host seconds), minus notes too late to draw.
     func take(dueBy frameTime: Double) -> Frame {
-        let (notes, bpm, energy, position, shown) = state.withLock { state in
+        let (notes, bpm, energy, position, shown, voice) = state.withLock { state in
             defer { state.shown.removeAll() }
-            return (NoteRelease.takeDue(from: &state.pending, by: frameTime), state.bpm, state.energy, state.position, state.shown)
+            return (NoteRelease.takeDue(from: &state.pending, by: frameTime), state.bpm, state.energy, state.position, state.shown, state.voice)
         }
-        return Frame(notes: notes, bpm: bpm, energy: min(max(energy(), 0), 1), position: position(frameTime), shown: shown)
+        return Frame(notes: notes, bpm: bpm, energy: min(max(energy(), 0), 1), position: position(frameTime), shown: shown, voice: voice)
     }
 }
 
