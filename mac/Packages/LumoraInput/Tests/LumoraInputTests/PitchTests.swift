@@ -31,6 +31,15 @@ struct PitchTests {
         #expect(cents(found, hz) < 10)
     }
 
+    /// A voice whose octave overtone is stronger than its fundamental: common on a man's notes around G3. The first
+    /// live melody jumped to G4 and back this way.
+    @Test(arguments: [165, 185, 196, 208, 220])
+    func aStrongOctaveOvertoneDoesNotReadAnOctaveHigh(hz: Double) throws {
+        let voice = tone(hz, harmonics: [0.45, 1, 0.15, 0.2])
+        #expect(cents(try #require(detectPitch(voice, sampleRate: sr)), hz) < 10)
+        #expect(cents(try #require(detectPitch(voice, sampleRate: sr, dipSlack: .infinity)), hz * 2) < 50) // the web app's rule
+    }
+
     @Test func noiseHasNoPitch() {
         var rnd = ParkMiller(seed: 1)
         let noise = (0..<2048).map { _ in Float((rnd.next() - 0.5) * 0.5) }

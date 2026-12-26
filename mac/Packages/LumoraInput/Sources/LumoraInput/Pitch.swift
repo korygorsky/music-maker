@@ -12,19 +12,24 @@ public let minVoiceLevel = 0.004
 /// How low a YIN dip must go to count as a pitch. A clean voice dips far lower; one sung over music bleeding
 /// from the speakers often only gets to 0.2-0.35.
 let dipLimit: Float = 0.4
+/// How much shallower than the deepest dip the chosen one may be. A voice with a strong octave overtone also dips
+/// at half its period, to 0.2-0.4, and reads an octave high there; its real period dips almost to 0.
+public let defaultDipSlack: Float = 0.15
 /// Notes this much quieter than the loudest one in a take are bleed from the speakers, not the singer.
 let bleedRatio = 1.0 / 8 // about -18 dB
 
 /// The sung pitch of one frame (Hz), or nil when it isn't singing: too quiet, or not periodic enough.
-public func voicedPitch(_ buf: [Float], sampleRate: Double, level: Double? = nil) -> Double? {
+public func voicedPitch(_ buf: [Float], sampleRate: Double, level: Double? = nil, dipSlack: Float = defaultDipSlack) -> Double? {
     if (level ?? rms(buf)) < minVoiceLevel { return nil }
-    return detectPitch(buf, sampleRate: sampleRate)
+    return detectPitch(buf, sampleRate: sampleRate, dipSlack: dipSlack)
 }
 
-/// YIN pitch detection (de Cheveigné & Kawahara): the bottom of the first dip under the limit. Always the first
-/// dip, never the deepest: the dip at twice the period is often deeper, and would read an octave low.
-/// Returns the pitch in Hz, or nil for unvoiced or silent frames.
-public func detectPitch(_ buf: [Float], sampleRate: Double, minHz: Double = 70, maxHz: Double = 1100) -> Double? {
+/// YIN pitch detection (de Cheveigné & Kawahara): the bottom of the first dip under the limit that is about as deep
+/// as the deepest one. Not simply the deepest: the dip at twice the period is often a little deeper, and would read
+/// an octave low. The web app took the first dip under the limit however shallow (`dipSlack: .infinity`). Returns
+/// the pitch in Hz, or nil for unvoiced or silent frames.
+public func detectPitch(_ buf: [Float], sampleRate: Double, minHz: Double = 70, maxHz: Double = 1100,
+                        dipSlack: Float = defaultDipSlack) -> Double? {
     let maxTau = min(Int((sampleRate / minHz).rounded(.down)), buf.count / 2)
     let minTau = max(2, Int((sampleRate / maxHz).rounded(.down)))
     if maxTau <= minTau { return nil }
@@ -49,7 +54,7 @@ public func detectPitch(_ buf: [Float], sampleRate: Double, minHz: Double = 70, 
         running += Double(diff[tau])
         cmnd[tau] = running == 0 ? 1 : Float(Double(diff[tau]) * Double(tau) / running)
     }
-    guard let tau = firstDip(cmnd, minTau: minTau, maxTau: maxTau) else { return nil }
+    guard let tau = firstDip(cmnd, minTau: minTau, maxTau: maxTau, slack: dipSlack) else { return nil }
     // Parabolic interpolation for sub-sample accuracy.
     let a = Double(cmnd[tau - 1])
     let b = Double(cmnd[tau])
@@ -59,11 +64,12 @@ public func detectPitch(_ buf: [Float], sampleRate: Double, minHz: Double = 70, 
     return sampleRate / refined
 }
 
-/// The bottom of the first dip under the limit, or nil if there is none.
-private func firstDip(_ cmnd: [Float], minTau: Int, maxTau: Int) -> Int? {
+/// The bottom of the first dip under the limit and within `slack` of the deepest, or nil if there is none.
+private func firstDip(_ cmnd: [Float], minTau: Int, maxTau: Int, slack: Float) -> Int? {
+    let limit = min(dipLimit, cmnd[minTau...maxTau].min()! + slack)
     var t = minTau
     while t <= maxTau {
-        if cmnd[t] < dipLimit {
+        if cmnd[t] < limit {
             while t + 1 <= maxTau, cmnd[t + 1] < cmnd[t] { t += 1 }
             return t
         }

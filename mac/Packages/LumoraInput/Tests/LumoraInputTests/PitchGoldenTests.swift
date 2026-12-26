@@ -7,7 +7,8 @@
 // - Segmenter notes: 1e-12 on times, MIDI and levels; the same notes, in the same order, exactly.
 // - The quantizer (steps, lengths, MIDI): exactly. Velocity: 1e-12.
 // The web app's segmenter ended a note at the first frame with no pitch; ours rides over short gaps. So the goldens
-// run with `maxLostFrames: 0`, which is the web app's rule; HeldNoteTests covers the gaps.
+// run with `maxLostFrames: 0`, which is the web app's rule; HeldNoteTests covers the gaps. In the same way the frame
+// goldens run with `dipSlack: .infinity`, since ours passes over shallow dips; the phrases read the same either way.
 import Foundation
 import LumoraCore
 import Testing
@@ -134,12 +135,12 @@ struct PitchGoldenTests {
         let buf = Array(PitchGolden.samples[c.offset..<(c.offset + c.length)])
         let level = rms(buf)
         #expect(close(level, c.rms), "rms \(level) vs \(c.rms)")
-        #expect(close(detectPitch(buf, sampleRate: c.sampleRate), c.detect), "detectPitch")
-        #expect(close(voicedPitch(buf, sampleRate: c.sampleRate, level: level), c.voiced), "voicedPitch")
-        #expect(close(voicedPitch(buf, sampleRate: c.sampleRate), c.voiced), "voicedPitch, measuring the level itself")
+        #expect(close(detectPitch(buf, sampleRate: c.sampleRate, dipSlack: .infinity), c.detect), "detectPitch")
+        #expect(close(voicedPitch(buf, sampleRate: c.sampleRate, level: level, dipSlack: .infinity), c.voiced), "voicedPitch")
+        #expect(close(voicedPitch(buf, sampleRate: c.sampleRate, dipSlack: .infinity), c.voiced), "voicedPitch, measuring the level itself")
         #expect(close(levelMeter(level), c.meter), "levelMeter")
         for r in c.ranges {
-            #expect(close(detectPitch(buf, sampleRate: c.sampleRate, minHz: r.minHz, maxHz: r.maxHz), r.hz), "\(r.minHz)-\(r.maxHz) Hz")
+            #expect(close(detectPitch(buf, sampleRate: c.sampleRate, minHz: r.minHz, maxHz: r.maxHz, dipSlack: .infinity), r.hz), "\(r.minHz)-\(r.maxHz) Hz")
         }
     }
 
