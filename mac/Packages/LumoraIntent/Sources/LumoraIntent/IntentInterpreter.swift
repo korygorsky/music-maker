@@ -12,13 +12,16 @@ public struct SpeechContext: Sendable {
     /// What "it" means.
     public var lastTrackId: String?
     public var library: LibraryView
+    /// A few versions of something are playing in turn, so "the second one" is a choice between them.
+    public var isTrying: Bool
 
-    public init(song: Song, takes: [MelodyTake], recent: [Exchange], lastTrackId: String?, library: LibraryView) {
+    public init(song: Song, takes: [MelodyTake], recent: [Exchange], lastTrackId: String?, library: LibraryView, isTrying: Bool = false) {
         self.song = song
         self.takes = takes
         self.recent = recent
         self.lastTrackId = lastTrackId
         self.library = library
+        self.isTrying = isTrying
     }
 
     /// A new, empty song with nothing said yet.
@@ -49,6 +52,8 @@ public struct Interpretation: Equatable, Sendable {
     }
 
     public var intent: Intent
+    /// "Try a few", or a choice between the ones playing: the app's to carry out. The intent is then empty.
+    public var audition: AuditionRequest? = nil
     public var source: Source
     /// From the sentence to the answer, rules included.
     public var duration: Duration
@@ -105,6 +110,10 @@ public struct IntentInterpreter: Sendable {
             )
         }
 
+        // Trying a few, and choosing between them, is the app's own to do: Claude isn't asked, whatever the order.
+        if let request = parseAudition(transcript, song: context.song, lastTrackId: context.lastTrackId, isTrying: context.isTrying) {
+            return Interpretation(intent: Intent(reply: "", ops: []), audition: request, source: .rules(problem: nil), duration: clock.now - started)
+        }
         if order == .rulesFirst {
             let first = rules(problem: nil)
             if !first.intent.ops.isEmpty || first.intent.songCommand != nil { return first }

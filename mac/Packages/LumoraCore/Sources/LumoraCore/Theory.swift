@@ -257,6 +257,12 @@ private func diatonicSuffix(_ key: Key, degree: Int, seventh: Bool) -> String? {
     return seventh ? sevenths["\(triad),\(step(6))"] : triads[triad]
 }
 
+/// The key's own chord on a degree of its scale (0 is the tonic's): "Dm", "Bb", "Edim".
+public func diatonicChord(_ key: Key, degree: Int) -> String {
+    let at = mod(degree, 7)
+    return "\(spellPitchClass(key.tonic + key.scale[at], in: key))\(diatonicSuffix(key, degree: at, seventh: false) ?? "")"
+}
+
 private let plainer: [String: String] = [
     "maj13": "maj7", "maj11": "maj7", "maj9": "maj7", "maj7": "", "M7": "", "m13": "m7", "m11": "m7", "m9": "m7", "m7": "m",
     "13": "7", "11": "7", "9": "7", "7": "", "m7b5": "dim", "dim7": "dim", "madd9": "m", "add9": "", "6": "", "m6": "m",

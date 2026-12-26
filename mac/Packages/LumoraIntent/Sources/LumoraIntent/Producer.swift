@@ -54,7 +54,8 @@ public final class Producer {
             takes: session.takes,
             recent: session.recent,
             lastTrackId: session.lastTrackId,
-            library: library.view(current: document.name)
+            library: library.view(current: document.name),
+            isTrying: session.trying != nil
         )
         let interpretation = await interpreter.interpret(text, context: context)
 
@@ -73,7 +74,11 @@ public final class Producer {
         var songEvent: SongEvent?
         let applied: (result: ApplyResult, before: Song)
         var record: RecordRequest?
-        switch intent.songCommand?.meaning {
+        if let request = interpretation.audition {
+            // Like taking a change back, trying a few is the whole request.
+            answer = audition(request)
+            applied = session.apply(said: text, intent: Intent(reply: answer, ops: []))
+        } else { switch intent.songCommand?.meaning {
         case .history(let step):
             // Taking a change back is the whole request: edits sent along with it would be taken back at once, or
             // be the change that's found. The conversation remembers what was really taken back.
@@ -91,7 +96,7 @@ public final class Producer {
         case nil:
             applied = session.apply(said: text, intent: intent)
             record = applied.result.record
-        }
+        } }
         return Turn(
             said: text,
             interpretation: interpretation,
@@ -101,6 +106,25 @@ public final class Producer {
             notice: notice,
             record: record
         )
+    }
+
+    /// Carries out "try a few …" and the choice that follows, and says what is playing or what was kept.
+    private func audition(_ request: AuditionRequest) -> String {
+        func trying(_ audition: Audition?) -> String {
+            guard let audition else { return "There's nothing else to try there" }
+            let names = audition.options.map(\.name).joined(separator: audition.subject == .chords ? "; " : ", ")
+            return "Trying \(audition.options.count) \(audition.title): \(names). Say “the second one”, or “none of them”"
+        }
+        switch request {
+        case .start(let subject): return trying(session.tryAFew(subject))
+        case .more:
+            guard let before = session.trying?.audition.options.map(\.name) else { return "Nothing is being tried" }
+            let more = session.tryMore()
+            return more?.options.map(\.name) == before ? "Those are all there are. Say “the second one”, or “none of them”" : trying(more)
+        case .keep(let place): return session.keep(place).map { "Kept: \($0)" } ?? "There are only \(session.trying?.audition.options.count ?? 0) to choose from"
+        case .keepPlaying: return session.keep().map { "Kept: \($0)" } ?? "Nothing is being tried"
+        case .keepNone: return session.keepNone() ? "Back to how it was" : "Nothing is being tried"
+        }
     }
 
     /// Carries out "undo", "redo" and "go back to before …", and says what it did in the words that made the change.

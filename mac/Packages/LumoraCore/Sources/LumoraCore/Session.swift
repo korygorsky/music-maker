@@ -135,6 +135,7 @@ public final class Session {
         var loaded = song
         loaded.playing = true
         self.song = loaded
+        trying = nil
         entries = takes.map { ($0, serial()) }
         live = takes.map(\.id)
         recent = []
@@ -156,6 +157,9 @@ public final class Session {
         let before = state
         make()
         guard history.record(change, from: before, to: state) else { return }
+        // The versions were versions of the song as it was: a change to it ends a try, with none kept unless
+        // this is the keeping.
+        trying = nil
         // Nothing can be put back any more, so takes only a put-back would have needed can go.
         let kept = history.takeIDs.union(live)
         entries.removeAll { !kept.contains($0.take.id) }
@@ -163,6 +167,7 @@ public final class Session {
 
     /// Goes to a remembered state and tells whoever listens. Whether the song is playing stays as it is.
     private func go(to step: (name: String, state: History.State)?) -> String? {
+        trying = nil
         guard let step else { return nil }
         let playing = song.playing
         song = step.state.song
@@ -175,19 +180,103 @@ public final class Session {
 
     /// Takes back the last change. Returns the sentence that made it, nil when there's nothing to take back.
     @discardableResult
-    public func undo() -> String? { go(to: history.undo(from: state)) }
+    public func undo() -> String? {
+        // Taking back a try that's under way is keeping none of them.
+        if let trying, keepNone() { return "try a few \(trying.audition.title)" }
+        return go(to: history.undo(from: state))
+    }
 
     /// Puts back the last change taken back. Returns the sentence that made it.
     @discardableResult
-    public func redo() -> String? { go(to: history.redo(from: state)) }
+    public func redo() -> String? {
+        return go(to: history.redo(from: state))
+    }
 
     /// Goes back to before a change that's named by what it did or what was said ("the piano" finds "add some
     /// keys"). Returns that change's sentence; nil when none matches.
     @discardableResult
-    public func goBack(before words: String) -> String? { go(to: history.back(before: words, from: state)) }
+    public func goBack(before words: String) -> String? {
+        return go(to: history.back(before: words, from: state))
+    }
+
+    // MARK: Trying a few
+
+    /// A try that's under way: the versions and which one is playing. The song itself isn't touched until one
+    /// is kept, so what's saved, remembered and sent to Claude is never a version nobody chose.
+    public struct Trying {
+        public var audition: Audition
+        public var playing: Int
+        /// Goes up each time a version comes in, so its pass can be timed once.
+        public var turn: Int
+        /// How many times three more were asked for.
+        var round: Int
+    }
+
+    public private(set) var trying: Trying?
+
+    /// What plays and shows: the song, with the version being tried laid over it.
+    public var heard: Song {
+        guard let trying else { return song }
+        return applyOps(song, trying.audition.options[trying.playing].ops, takes: takes).song
+    }
+
+    /// Starts trying a few of something, and the song plays. Nil when there's nothing to try.
+    @discardableResult
+    public func tryAFew(_ subject: AuditionSubject) -> Audition? { startTrying(subject, round: 0) }
+
+    /// Three more of what's being tried.
+    @discardableResult
+    public func tryMore() -> Audition? {
+        guard let trying else { return nil }
+        return startTrying(trying.audition.subject, round: trying.round + 1)
+    }
+
+    private func startTrying(_ subject: AuditionSubject, round: Int) -> Audition? {
+        guard let audition = audition(subject, in: song, round: round), !audition.options.isEmpty else { return nil }
+        trying = Trying(audition: audition, playing: 0, turn: serial(), round: round)
+        song.playing = true
+        changed()
+        return audition
+    }
+
+    /// The next version comes in. Past the last comes the first again.
+    public func hearNext() {
+        guard var trying else { return }
+        trying.playing = mod(trying.playing + 1, trying.audition.options.count)
+        trying.turn = serial()
+        self.trying = trying
+        changed()
+    }
+
+    /// Keeps one of the versions (nil: the one playing; -1: the last), as one change that can be taken back.
+    /// Returns its name; nil when nothing is being tried or there's no such one.
+    @discardableResult
+    public func keep(_ option: Int? = nil) -> String? {
+        guard let trying else { return nil }
+        let options = trying.audition.options
+        let index = option.map { $0 < 0 ? options.count + $0 : $0 } ?? trying.playing
+        guard options.indices.contains(index) else { return nil }
+        remember("try a few \(trying.audition.title): \(options[index].name)") {
+            song = applyOps(song, options[index].ops, takes: takes).song
+            lastTrackId = options[index].ops.compactMap { $0.track?.id }.last ?? lastTrackId
+        }
+        self.trying = nil
+        changed()
+        return options[index].name
+    }
+
+    /// Ends a try with none kept. False when nothing was being tried.
+    @discardableResult
+    public func keepNone() -> Bool {
+        guard trying != nil else { return false }
+        trying = nil
+        changed()
+        return true
+    }
 
     /// For development: put a song in place without going through a sentence.
     public func replaceSong(_ song: Song) {
+        trying = nil
         self.song = song
         changed()
     }
