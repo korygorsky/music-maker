@@ -1,3 +1,4 @@
+import AVFoundation
 import LumoraAudio
 import LumoraCore
 import Testing
@@ -18,8 +19,8 @@ struct LandingTests {
         var played: [PlayedNote] = []
         private var token: NoteSubscription?
 
-        init() throws {
-            engine = try AudioEngine(mode: .offline, library: nil, silent: true)
+        init(silent: Bool = true) throws {
+            engine = try AudioEngine(mode: .offline, library: nil, silent: silent)
             playback = Playback(engine: engine)
             token = engine.onSchedule { [weak self] note, _ in self?.played.append(note) }
         }
@@ -62,6 +63,22 @@ struct LandingTests {
         #expect(Score(song: before).notes(in: lands..<end) != Score(song: after).notes(in: lands..<end))
     }
 
+    /// How loud one part is over a stretch of the song, soloed by rendering the same edits with the others silent.
+    static func level(of role: Role, from: Double, to: Double, edits: (Rig) throws -> Void) throws -> Double {
+        let rig = try Rig(silent: false)
+        var only = Self.loop
+        only.tracks = only.tracks.map { $0.role == role ? $0 : $0.with { $0.volume = 0 } }
+        rig.playback.update(only, takes: [])
+        let before = try rig.engine.render(seconds: 0.7)
+        try edits(rig)
+        let after = try rig.engine.render(seconds: to - 0.7)
+        let rate = after.format.sampleRate
+        _ = before
+        let samples = UnsafeBufferPointer(start: after.floatChannelData![0], count: Int(after.frameLength))
+        let part = samples[Int((from - 0.7) * rate)..<Int((to - 0.7) * rate)]
+        return 10 * log10(Double(part.reduce(0) { $0 + $1 * $1 }) / Double(part.count) + 1e-12)
+    }
+
     @Test func `a part taken out plays to the bar line, then goes`() throws {
         let rig = try Rig()
         var after = Self.loop
@@ -74,6 +91,78 @@ struct LandingTests {
         let bass = rig.played.filter { $0.role == .bass }.map(\.absStep)
         #expect(bass.contains { $0 > 6 && $0 < lands })
         #expect(!bass.contains { $0 >= lands })
+    }
+
+    @Test func `a part on its way out is still heard right up to the bar line, even when another edit follows`() throws {
+        // The bar after the edit starts at 60 / bpm * 4 seconds (plus the 50 ms lead).
+        let bar = 240 / Self.loop.bpm + 0.05
+        let level = try Self.level(of: .bass, from: bar - 0.4, to: bar - 0.05) { rig in
+            var only = Self.loop
+            only.tracks = only.tracks.filter { $0.role != .bass }.map { $0.with { $0.volume = 0 } }
+            rig.playback.update(only, takes: [])
+            // A second edit before the bar line, to a level only.
+            only.tracks = only.tracks.map { $0.with { $0.fx.reverb = 0.9 } }
+            rig.playback.update(only, takes: [])
+        }
+        let gone = try Self.level(of: .bass, from: bar * 2 - 0.4, to: bar * 2 - 0.05) { rig in
+            var only = Self.loop
+            only.tracks = only.tracks.filter { $0.role != .bass }.map { $0.with { $0.volume = 0 } }
+            rig.playback.update(only, takes: [])
+        }
+        #expect(level > -50)
+        #expect(gone < level - 30)
+    }
+
+    @Test func `a second edit before the first lands keeps the bar line, and both are heard from it`() throws {
+        let rig = try Rig()
+        rig.playback.update(Self.loop, takes: [])
+        _ = try rig.engine.render(seconds: 0.5)
+        var one = Self.loop
+        one.tracks = one.tracks.map { $0.role == .bass ? $0.with { $0.pattern = .walking } : $0 }
+        rig.playback.update(one, takes: [])
+        let lands = try #require(rig.engine.comingStep)
+        _ = try rig.engine.render(seconds: 0.3)
+        var two = one
+        two.tracks.removeAll { $0.role == .drums }
+        two.bpm += 15
+        rig.playback.update(two, takes: [])
+        #expect(rig.engine.comingStep == lands)
+        _ = try rig.engine.render(seconds: 6)
+        let end = try #require(rig.played.map(\.absStep).max())
+        #expect(rig.notes(0..<lands) == Score(song: Self.loop).notes(in: 0..<lands))
+        #expect(rig.notes(lands..<end) == Score(song: two).notes(in: lands..<end))
+        #expect(rig.engine.bpm == two.bpm)
+    }
+
+    @Test func `muting everything and bringing a part back carries on in place`() throws {
+        let rig = try Rig()
+        rig.playback.update(Self.loop, takes: [])
+        _ = try rig.engine.render(seconds: 3)
+        var muted = Self.loop
+        muted.tracks = muted.tracks.map { $0.with { $0.muted = true } }
+        rig.playback.update(muted, takes: [])
+        _ = try rig.engine.render(seconds: 1)
+        let step = rig.engine.currentStep
+        rig.playback.update(Self.loop, takes: [])
+        _ = try rig.engine.render(seconds: 0.5)
+        #expect(rig.engine.currentStep > step)
+    }
+
+    @Test func `an empty song's first notes start at once from the top of a bar, but not under a take`() throws {
+        var empty = Self.loop
+        empty.tracks = []
+        for held in [false, true] {
+            let rig = try Rig()
+            rig.playback.update(empty, takes: [])
+            _ = try rig.engine.render(seconds: 1.3)
+            rig.playback.hold(held)
+            rig.playback.update(Self.loop, takes: [])
+            #expect(rig.engine.comingStep == nil)
+            let before = rig.played.count
+            _ = try rig.engine.render(seconds: 0.5)
+            let first = try #require(rig.played.dropFirst(before).first?.absStep)
+            #expect(held ? first > 8 : first == 0)
+        }
     }
 
     @Test func `a level, an effect or a mute is heard at once; a tempo eases in from the bar line`() throws {
