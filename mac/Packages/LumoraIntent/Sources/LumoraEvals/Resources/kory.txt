@@ -1,0 +1,4 @@
+# Sentences from Kory. One a line; add one whenever something you said went wrong, or you wonder what it
+# would do. Each is said to the four-part disco loop unless it starts with another song's name and a bar:
+#   full | make the whole thing shimmer
+# They aren't scored: `swift run lumora-eval --kory --models opus5_5` prints what each one did, to read.

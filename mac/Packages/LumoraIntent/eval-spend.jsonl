@@ -1,0 +1,4 @@
+{"day":"2026-12-26","why":"trial: one case","outputTokens":97,"calls":1,"usd":0.04628,"model":"claude-opus-5-5","inputTokens":8868}
+{"calls":180,"outputTokens":41755,"model":"claude-opus-5-5","why":"baseline, version 0: opus 5.5, three rounds","usd":3.696282199999999,"inputTokens":1611903,"day":"2026-12-26"}
+{"usd":0.9598825000000001,"model":"claude-sonnet-5-5","day":"2026-12-26","why":"baseline, version 0: sonnet and haiku 5.5, one round","outputTokens":11473,"calls":38,"inputTokens":338061}
+{"day":"2026-12-26","usd":0.07422762499999999,"calls":60,"why":"baseline, version 0: sonnet and haiku 5.5, one round","model":"claude-haiku-5-5","inputTokens":537301,"outputTokens":14130}

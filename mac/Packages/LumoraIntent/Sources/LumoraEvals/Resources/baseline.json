@@ -1,0 +1,40 @@
+{
+  "passed" : {
+    "claude-haiku-5-5" : {
+      "chatter" : 4,
+      "complaints" : 4,
+      "feelings" : 8,
+      "it" : 2,
+      "misheard" : 4,
+      "sections" : 6,
+      "songs" : 2,
+      "sound" : 6,
+      "video" : 10,
+      "words" : 8
+    },
+    "claude-opus-5-5" : {
+      "chatter" : 4,
+      "complaints" : 3,
+      "feelings" : 9,
+      "it" : 4,
+      "misheard" : 4,
+      "sections" : 5,
+      "songs" : 2,
+      "sound" : 6,
+      "video" : 10,
+      "words" : 8
+    },
+    "rules" : {
+      "chatter" : 4,
+      "complaints" : 0,
+      "feelings" : 1,
+      "it" : 3,
+      "misheard" : 0,
+      "sections" : 5,
+      "songs" : 2,
+      "sound" : 1,
+      "video" : 9,
+      "words" : 5
+    }
+  }
+}
