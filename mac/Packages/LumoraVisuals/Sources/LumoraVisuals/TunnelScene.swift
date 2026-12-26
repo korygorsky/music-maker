@@ -6,7 +6,7 @@ struct SceneInstances {
     static let maxRings = Layout.ringCount + 1 + Layout.drifterCount * 2 // rings, the halo, a dot and ring per drifter
     /// Blocks, four steps per staircase, and the road: its lines, and as many notes as fit (a full song of
     /// sixteenths in every lane is about two thousand).
-    static let maxSolids = Layout.blockCapacity + Layout.drifterCount * 4 + roadSolids
+    static let maxSolids = Layout.blockCapacity + Layout.drifterCount * 4 + roadSolids + VoiceTrail.capacity
     static let roadSolids = 2600
     /// Room for the most the road writes, about 50: a chord name and a gate at every bar ahead (8 each), the
     /// chord on the glass, the count's three words and its pips (`Highway.mostPips`).
@@ -102,12 +102,14 @@ extension TunnelSimulation {
         if !highway.isEmpty {
             let roadEnd = scene.solids.count + SceneInstances.roadSolids
             highway.lines(at: position, kick: kick, into: &scene.solids)
+            highway.landingLine(at: position, into: &scene.solids)
             highway.signs(at: position, aspect: aspect, labels: &scene.labels, solids: &scene.solids)
             // Past what there's room for, the furthest notes go undrawn: marks come nearest bar first.
             for mark in highway.marks where scene.solids.count <= roadEnd - Highway.solidsPerMark {
                 highway.solids(for: mark, at: position, into: &scene.solids)
             }
         }
+        trail.solids(into: &scene.solids)
         for case let spark? in sparks {
             scene.sparks.append(SparkInstance(position: spark.position, size: 0.05))
         }

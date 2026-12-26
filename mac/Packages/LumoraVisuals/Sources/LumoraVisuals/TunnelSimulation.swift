@@ -46,6 +46,8 @@ struct TunnelSimulation {
     static let mostStepsAFrame = 4.0
     static let wobble = 0.5
     private var isStopped = true
+    /// The sung pitch of the last moments.
+    private(set) var trail = VoiceTrail()
     /// What the background's colours are multiplied by; it eases toward the colour of the section the line is in.
     private(set) var tint: SIMD3<Float> = .one
     /// The marks that reached the line in the last frame.
@@ -84,6 +86,7 @@ struct TunnelSimulation {
         for note in frame.notes { apply(note) }
         for shown in frame.shown { highway.show(shown.score, shown.arrival) }
         follow(frame.position)
+        trail.advance(singing: frame.voice, dt: dt)
         step(dt: dt)
     }
 

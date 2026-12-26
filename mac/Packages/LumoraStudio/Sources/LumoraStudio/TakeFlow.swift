@@ -12,6 +12,8 @@ final class TakeFlow {
     private let recorder: MelodyRecorder
     private let session: Session
     private let hud: NoteHud
+    /// Told the pitch being sung, as a MIDI note with its fraction, and nil when it stops: for the tunnel's trail.
+    var onPitch: (Double?) -> Void = { _ in }
     private let status: StatusLine
     private let stream: StreamLog
     private let scheduler: Scheduler
@@ -168,7 +170,10 @@ extension TakeFlow: RecordProgress {
         hud.setPhase("LIVE \(fixed(seconds, 1))s / \(fixed(totalSeconds, 1))s")
     }
 
-    func onLive(_ reading: LiveReading?) { hud.update(reading) }
+    func onLive(_ reading: LiveReading?) {
+        hud.update(reading)
+        onPitch(reading.map { Double($0.midi) + Double($0.cents) / 100 })
+    }
 }
 
 extension Scheduler {

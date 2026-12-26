@@ -20,6 +20,8 @@ struct Highway {
         /// Where it sits across its lane, from -0.5 (the left edge) to 0.5, and how much of the lane it covers.
         var across: Float
         var span: Float
+        /// Part of a change that hasn't landed yet, and not what plays now: drawn as a ghost until it lands.
+        var isComing = false
     }
 
     /// The line notes land on as they sound: near the bottom of the picture, the road ahead above it.
@@ -157,6 +159,19 @@ struct Highway {
         return scoreWritten(at: step)?.chord(at: step)?.chord.symbol
     }
 
+    /// Whether two notes on a step are the same part playing the same thing, however hard or exactly on time.
+    private static func isSameSound(_ a: Score.Note, _ b: Score.Note) -> Bool {
+        guard a.trackID == b.trackID else { return false }
+        switch (a.event, b.event) {
+        case (.hit(let a), .hit(let b)): return a.hit == b.hit
+        case (.note(let a), .note(let b)): return a.midis == b.midis
+        default: return false
+        }
+    }
+
+    /// The step a waiting change lands on, when it's known.
+    var landingStep: Int? { coming?.step }
+
     /// The marks that sound after `from` and by `to`, in steps: what crossed the line in a frame.
     static func crossed(_ marks: [Mark], from: Double, to: Double) -> [Mark] {
         marks.filter { $0.start > from && $0.start <= to }
@@ -175,12 +190,18 @@ struct Highway {
     private func notes(inBar bar: Int) -> [Mark] {
         var marks: [Mark] = []
         for step in (bar * stepsPerBar)..<((bar + 1) * stepsPerBar) {
+            // From the step a waiting change lands on, the road is the change's. What it plays there that the
+            // song as it is wouldn't is what's coming.
+            let landed = playing.last { $0.from <= step }?.score
+            let isWaiting = coming.map { step >= $0.step ?? .max } ?? false
+            let plays = isWaiting ? landed?.notes(in: step..<(step + 1)) ?? [] : []
             for note in score(at: step)?.notes(in: step..<(step + 1)) ?? [] {
                 let start = Double(step) + note.event.offset
                 let velocity = Float(note.event.velocity)
+                let isComing = isWaiting && !plays.contains { Self.isSameSound($0, note) }
                 func mark(_ hit: DrumHit?, length: Double, across: Float, span: Float) -> Mark {
                     Mark(trackID: note.trackID, role: note.role, hit: hit, start: start, length: length, velocity: velocity,
-                         across: across, span: span)
+                         across: across, span: span, isComing: isComing)
                 }
                 switch note.event {
                 case .hit(let hit) where hit.hit == .kick:
@@ -216,6 +237,21 @@ extension Highway {
     static let flareSteps = 1.5
     /// The most boxes one mark makes: the note, and its flare at the line.
     static let solidsPerMark = 2
+    /// A ghost's brightness against a note's, and how much of what's behind it it hides.
+    static let ghostLight: Float = 0.8
+    static let ghostCover: Float = 0.45
+
+    /// Where a waiting change lands: a bright line across the road, with the ghosts beyond it.
+    func landingLine(at position: Double, into solids: inout [SolidInstance]) {
+        guard let step = landingStep else { return }
+        let ahead = Double(step) - position
+        guard ahead > 0, ahead < Double(Self.barsAhead * stepsPerBar) else { return }
+        let seen = Self.fade(stepsAhead: ahead)
+        solids.append(SolidInstance(
+            model: .translation([0, Self.roadY + 0.03, Self.z(stepsAhead: ahead)]) * .scale([Layout.laneWidth * 1.04, 0.04, 0.22]),
+            color: SIMD4(SIMD3(repeating: 1.2 * seen), seen)
+        ))
+    }
 
     /// Where a distance along the road is drawn: `steps` ahead of the line (negative: past it).
     static func z(stepsAhead steps: Double) -> Float { strikeZ - Float(steps) * unitsPerStep }
@@ -270,9 +306,11 @@ extension Highway {
         let seen = Self.fade(stepsAhead: max(0, ahead))
         let color = linearRGB(hex: NoteMapping.hex(for: mark.role)) * (0.5 + mark.velocity * 0.4)
         let length = Float(left) * Self.unitsPerStep * 0.92
+        // What's coming is a ghost: faint, see-through and flat on the road, solid once it lands.
+        let (light, cover, height): (Float, Float, Float) = mark.isComing ? (Self.ghostLight, Self.ghostCover, 0.07) : (1, 1, 0.07)
         solids.append(SolidInstance(
-            model: .translation([x, Self.roadY + 0.05, Self.z(stepsAhead: max(0, ahead)) - length / 2]) * .scale([width, 0.07, length]),
-            color: SIMD4(color * seen, seen)
+            model: .translation([x, Self.roadY + 0.05, Self.z(stepsAhead: max(0, ahead)) - length / 2]) * .scale([width, height, length]),
+            color: SIMD4(color * seen * light, seen * cover)
         ))
         guard ahead <= 0 else { return }
         let flare = 0.6 + 1.6 * Float(exp(ahead / Self.flareSteps)) * mark.velocity
