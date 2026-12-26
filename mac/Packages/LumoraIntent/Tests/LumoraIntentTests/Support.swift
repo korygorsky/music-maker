@@ -1,14 +1,28 @@
 import Foundation
+import GoldenRecorder
 import LumoraCore
+import Testing
 @testable import LumoraIntent
 
 // MARK: - goldens
 
-/// One case from Golden/requests.json: what the web app was asked, and the request body it sent to Claude
-/// (recorded before the web app was removed).
+/// One case from Golden/requests.json: what the app is asked (`input`), and the request body that goes to Claude
+/// for it (`sent`). `sent` began as what the web app's server sent, recorded before the web app was removed, and
+/// is still written the way the web app wrote it: the system prompt as a text block, the schema with `$ref`s.
+/// `LUMORA_RECORD=1 swift test` writes what Swift sends over the parts of `sent` that no longer match.
 struct GoldenRequest {
+    /// requests.json in the source tree, where a record run writes.
+    static let file = GoldenFile("requests.json", layout: .indented)
+
+    /// Which case this is in the file.
+    var index: Int
     var input: [String: Any]
     var sent: [String: Any]
+
+    /// Expects part of `sent` to match what Swift made. A record run writes `actual` over it instead of failing.
+    func expect(_ matches: Bool, sent path: GoldenStep..., is actual: @autoclosure () -> JSONValue, _ comment: @autoclosure () -> Comment? = nil, sourceLocation: SourceLocation = #_sourceLocation) {
+        Self.file.expect(matches, at: [.index(index), "sent"] + path, recording: actual(), comment(), sourceLocation: sourceLocation)
+    }
 
     var transcript: String { input["transcript"] as! String }
     var systemText: String { ((sent["system"] as! [[String: Any]])[0])["text"] as! String }
@@ -36,7 +50,7 @@ struct GoldenRequest {
             throw MissingGolden(description: "Golden/requests.json is not in the test bundle")
         }
         let list = try JSONSerialization.jsonObject(with: Data(contentsOf: url)) as! [[String: Any]]
-        return list.map { GoldenRequest(input: $0["input"] as! [String: Any], sent: $0["sent"] as! [String: Any]) }
+        return list.enumerated().map { GoldenRequest(index: $0.offset, input: $0.element["input"] as! [String: Any], sent: $0.element["sent"] as! [String: Any]) }
     }
 }
 

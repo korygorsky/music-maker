@@ -55,18 +55,43 @@ offline tests use a fake transport, and the live tests use the developer's Conso
 
 **Offline** (`LumoraIntentTests`, run by plain `swift test`):
 
-- *Request parity.* `Tests/LumoraIntentTests/Golden/requests.json` holds the exact request bodies the web app's
-  `server/intent.ts` sent, recorded before the web app was removed (`03a3162` is the last commit that has it).
-  The tests check that the Swift system prompt, user message and output schema match them. A loopback server
-  standing in for the API checks the wire: model, max tokens, effort, `fallbacks: "default"`, prompt caching,
-  and that an over-long request is refused before it is sent. The file is frozen: when the
-  prompt or schema changes on purpose, change it by hand in the same commit.
+- *Request parity.* `Tests/LumoraIntentTests/Golden/requests.json` began as the exact request bodies the web
+  app's `server/intent.ts` sent, recorded before the web app was removed (`03a3162` is the last commit that has
+  it). The tests check that the Swift system prompt, user message and output schema match them. A loopback
+  server standing in for the API checks the wire: model, max tokens, effort, `fallbacks: "default"`, prompt
+  caching, and that an over-long request is refused before it is sent. When the prompt, the schema, the model or
+  the token limit changes on purpose, re-record the file (below).
 - *Behaviour.* `ReplayTransport` returns given answers, failures or delays: the interpreter's fallback,
   timeout and both orders; the producer's notice, stale-edit skip and song commands; the transport's
   error mapping (401, 429, 500, unreachable) through the loopback server.
 - *Recorded answers.* `Golden/answers.json` holds Claude's answers to the live tests' ten commands, as they
   arrived. Each is played back through the loopback server into the real `ClaudeTransport`, so the package's
   streaming, `IntentShape.decode` and LumoraCore's validation all read real output.
+
+**Re-recording `requests.json`.** After changing what is sent to Claude on purpose:
+
+```bash
+cd mac/Packages/LumoraIntent
+swift test                    # the request tests the change breaks fail
+LUMORA_RECORD=1 swift test    # writes what Swift sends now over the parts that don't match
+git diff                      # read what moved before committing it
+swift test                    # passes against the new file
+```
+
+A record run rewrites, in each case's `sent`, only the parts that don't match: the system prompt
+(`system[0].text`), the message (`messages[0].content`), `model`, `max_tokens` and the schema. Everything else
+in the file is kept byte for byte, each case's `input` included, so a record run with no change changes
+nothing. It prints `[record] requests.json: 4 values recorded`; recording makes the tests pass whatever the
+code sends, so read the diff. To add a case, copy one, change its `input`, and record.
+
+The schema is the one part that isn't recorded in place. The file still holds it the way the web app wrote it
+(`$ref`s, enums without a type, the TypeScript SDK's integer-range notes), and the test compares it as Foundation
+Models says it. The first time the schema changes, a record run replaces it whole with the schema Swift sends,
+which is a diff of about 1,100 lines across the two cases, once. After that a schema change shows as only the
+lines that changed. The recorder is LumoraCore's `GoldenRecorder` target (test support; see LumoraCore's README).
+
+`LUMORA_RECORD=1` is also what makes the live tests rewrite `Golden/answers.json`, but only when they run
+(`LUMORA_LIVE=1`): a plain `LUMORA_RECORD=1 swift test` never calls the API.
 
 **Live** (`LumoraIntentLiveTests`): calls the real API, skipped unless `LUMORA_LIVE=1`. It uses the
 developer's Claude Console sign-in (`ant auth login`), passed for one command and never stored:

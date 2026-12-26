@@ -23,7 +23,7 @@ let package = Package(
         // server stands in for the API to check what the real transport sends.
         .testTarget(
             name: "LumoraIntentTests",
-            dependencies: ["LumoraIntent"],
+            dependencies: ["LumoraIntent", "LumoraCore", .product(name: "GoldenRecorder", package: "LumoraCore")],
             resources: [.copy("Golden")]
         ),
         // Calls the real Claude API. Skipped unless LUMORA_LIVE=1; see the README for the credential it reads.

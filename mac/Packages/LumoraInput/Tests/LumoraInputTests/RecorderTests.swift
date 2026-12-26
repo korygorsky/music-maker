@@ -63,19 +63,27 @@ final class ProgressLog: RecordProgress {
     func onLive(_ reading: LiveReading?) { live.append(reading) }
 }
 
-private let phrase = PitchGolden.shared.phrases.first { $0.file == "sung-phrase.wav" }!
+/// The sung phrase in pitch.json, and its take from the start of the file at 120 BPM.
+private let phraseIndex = PitchGolden.shared.phrases.firstIndex { $0.file == "sung-phrase.wav" }!
+private let phrase = PitchGolden.shared.phrases[phraseIndex]
+private let takeIndex = phrase.takes.firstIndex { $0.start == 0 && $0.bpm == 120 }!
 
-@Suite("Melody recorder")
+@Suite("Melody recorder", .saves(PitchGolden.file))
 struct RecorderTests {
+    /// The same golden value the pitch tests' phrase checks, reached through a `Take`.
     @Test func aTakeFromAFileMatchesTheGoldenQuantizer() throws {
         let audio = try AudioFileSamples(contentsOf: audioFixture("sung-phrase.wav"))
         var tracker = PitchTracker(sampleRate: audio.sampleRate)
         var take = Take(bars: 2, startBar: 0, start: 0, bpm: 120, barSeconds: 2, latency: 0)
         for f in tracker.push(audio.samples) { _ = take.hear(f) }
-        let golden = phrase.takes.first { $0.start == 0 && $0.bpm == 120 }!
         let melody = take.finish()
         #expect(melody.bars == 2)
-        #expect(same(melody.notes, golden.out), "\(melody.notes)")
+        PitchGolden.file.expect(
+            same(melody.notes, phrase.takes[takeIndex].out),
+            at: ["phrases", .index(phraseIndex), "takes", .index(takeIndex), "out"],
+            recording: json(melody.notes),
+            "\(melody.notes)"
+        )
     }
 
     @Test func theSingerIsHeardLatencyLate() throws {
@@ -84,8 +92,13 @@ struct RecorderTests {
         var tracker = PitchTracker(sampleRate: audio.sampleRate, origin: 10.08)
         var take = Take(bars: 2, startBar: 5, start: 10, bpm: 120, barSeconds: 2, latency: 0.08)
         for f in tracker.push(audio.samples) { _ = take.hear(f) }
-        let golden = phrase.takes.first { $0.start == 0 && $0.bpm == 120 }!
-        #expect(take.finish().notes.map { [$0.step, $0.len, $0.midi] } == golden.out.map { [$0.step, $0.len, $0.midi] })
+        // The take heard on time, with no latency to allow for.
+        var onTime = Take(bars: 2, startBar: 0, start: 0, bpm: 120, barSeconds: 2, latency: 0)
+        var onTimeTracker = PitchTracker(sampleRate: audio.sampleRate)
+        for f in onTimeTracker.push(audio.samples) { _ = onTime.hear(f) }
+        let expected = onTime.finish().notes
+        #expect(!expected.isEmpty)
+        #expect(take.finish().notes.map { [$0.step, $0.len, $0.midi] } == expected.map { [$0.step, $0.len, $0.midi] })
     }
 
     @Test func countsInByBeatAndThenByBar() {

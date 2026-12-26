@@ -19,7 +19,7 @@ let package = Package(
         .executableTarget(name: "lumora-input-check", dependencies: ["LumoraInput", "LumoraCore"]),
         .testTarget(
             name: "LumoraInputTests",
-            dependencies: ["LumoraInput", "LumoraCore"],
+            dependencies: ["LumoraInput", "LumoraCore", .product(name: "GoldenRecorder", package: "LumoraCore")],
             resources: [.copy("Golden"), .copy("Audio")]
         ),
     ],

@@ -1,7 +1,8 @@
-// Parity with the web app this replaced: every golden case (recorded from its TypeScript before it was removed)
-// must come out of LumoraCore as the same JSON.
+// Every golden case must come out of LumoraCore as the same JSON. The cases and their first answers came from
+// the web app this replaced; `LUMORA_RECORD=1 swift test` writes LumoraCore's answers over the ones that differ.
 
 import Foundation
+import GoldenRecorder
 import Testing
 @testable import LumoraCore
 
@@ -17,12 +18,7 @@ private func takeSet(_ name: String) -> [MelodyTake] {
 
 private func optional<T: Encodable>(_ value: T?) -> JSONValue { value.map(json) ?? .null }
 
-private func expectSame(_ actual: JSONValue, _ expected: JSONValue, ordered: Bool = false, _ context: @autoclosure () -> String, sourceLocation: SourceLocation = #_sourceLocation) {
-    let difference = jsonDifference(actual, expected, ordered: ordered)
-    #expect(difference == nil, "\(context())\n\(difference ?? "")", sourceLocation: sourceLocation)
-}
-
-@Suite("Golden: theory")
+@Suite("Golden: theory", .saves(Golden.theory.file))
 struct TheoryGoldenTests {
     let g = Golden.theory
 
@@ -38,7 +34,7 @@ struct TheoryGoldenTests {
             let text = c.at("text").string
             let key = parseKey(text)
             expectSame(json(key), c.at("key"), "parseKey(\(text.debugDescription))")
-            #expect(keyName(key) == c.at("name").string, "keyName(parseKey(\(text.debugDescription)))")
+            expectSame(json(keyName(key)), c.at("name"), "keyName(parseKey(\(text.debugDescription)))")
         }
     }
 
@@ -79,8 +75,8 @@ struct TheoryGoldenTests {
     }
 
     @Test func names() {
-        for c in g.at("midiNames").array { #expect(midiName(c.at("midi").int) == c.at("name").string) }
-        for c in g.at("pitchClassNames").array { #expect(pitchClassName(c.at("pc").int) == c.at("name").string) }
+        for c in g.at("midiNames").array { expectSame(json(midiName(c.at("midi").int)), c.at("name"), "midiName(\(c.at("midi").int))") }
+        for c in g.at("pitchClassNames").array { expectSame(json(pitchClassName(c.at("pc").int)), c.at("name"), "pitchClassName(\(c.at("pc").int))") }
         for c in g.at("spellings").array {
             let key = parseKey(c.at("key").string)
             expectSame(json((0..<12).map { spellPitchClass($0, in: key) }), c.at("names"), "spellings in \(c.at("key").string)")
@@ -88,20 +84,18 @@ struct TheoryGoldenTests {
     }
 
     /// Math.pow and Math.log2 round differently from Darwin's pow and log2 in the last bit, so these are
-    /// compared to within a millionth of a cent.
+    /// compared to within a millionth of a cent. (A record run leaves the numbers that are that close alone.)
     @Test func frequencies() {
         for c in g.at("hz").array {
-            let hz = midiToHz(c.at("midi").number), expected = c.at("hz").number
-            #expect(abs(1200 * log2(hz / expected)) < 1e-6, "midiToHz(\(c.at("midi").int)) = \(hz), expected \(expected)")
+            expectClose(midiToHz(c.at("midi").number), c.at("hz"), { abs(1200 * log2($0 / $1)) < 1e-6 }, "midiToHz(\(c.at("midi").int))")
         }
         for c in g.at("toMidi").array {
-            let midi = hzToMidi(c.at("hz").number), expected = c.at("midi").number
-            #expect(abs(midi - expected) < 1e-8, "hzToMidi(\(c.at("hz").number)) = \(midi), expected \(expected)")
+            expectClose(hzToMidi(c.at("hz").number), c.at("midi"), { abs($0 - $1) < 1e-8 }, "hzToMidi(\(c.at("hz").number))")
         }
     }
 }
 
-@Suite("Golden: song ops")
+@Suite("Golden: song ops", .saves(Golden.ops.file))
 struct OpsGoldenTests {
     let g = Golden.ops
     var songs: [String: Song] {
@@ -128,11 +122,11 @@ struct OpsGoldenTests {
         for c in g.at("helpers").array {
             let name = c.at("song").string
             let song = songs[name]!
-            #expect(song.loopBars == c.at("loopBars").int, "\(name) loopBars")
+            expectSame(json(song.loopBars), c.at("loopBars"), "\(name) loopBars")
             expectSame(json(song.tracks.map { attachTake(song, trackId: $0.id, takeId: "take9").tracks }), c.at("attach"), "\(name) attach")
             expectSame(json(attachTake(song, trackId: "nope", takeId: "take9").tracks), c.at("attachMissing"), "\(name) attach missing")
             expectSame(json(song.tracks.map { toggleMuted(song, trackId: $0.id).tracks.map(\.muted) }), c.at("toggleMuted"), "\(name) toggleMuted")
-            #expect(togglePlaying(song).playing == c.at("togglePlaying").bool)
+            expectSame(json(togglePlaying(song).playing), c.at("togglePlaying"), "\(name) togglePlaying")
             let found = ["bass", "BASS", " drums ", "tambourine", "perc", "lead", "nope", ""].map { findTrack(in: song, $0)?.id }
             expectSame(json(found), c.at("find"), "\(name) find")
             let ids = ["bass", "drums", "Lead!", "", "tambourine", "chords"].map { uniqueId(in: song, base: $0) }
@@ -175,7 +169,7 @@ struct OpsGoldenTests {
     }
 }
 
-@Suite("Golden: patterns")
+@Suite("Golden: patterns", .saves(Golden.patterns.file))
 struct PatternsGoldenTests {
     let g = Golden.patterns
     var songs: [String: Song] {
@@ -242,7 +236,7 @@ struct PatternsGoldenTests {
             let octave = c.at("octave").int
             let take = takes.first { $0.id == c.at("take").string }!
             let shift = registerShift(Track(role).with { $0.octave = octave }, take)
-            #expect(shift == c.at("shift").int, "registerShift \(role) octave \(octave) \(take.id)")
+            expectSame(json(shift), c.at("shift"), "registerShift \(role) octave \(octave) \(take.id)")
         }
     }
 
@@ -250,12 +244,12 @@ struct PatternsGoldenTests {
         for c in g.at("hashes").array {
             let x = c.array
             let n = x[0].int, salt = x[1].int
-            #expect(hash(n, salt) == x[2].number, "hash(\(n), \(salt))")
+            expectSame(.number(hash(n, salt)), x[2], "hash(\(n), \(salt))")
         }
     }
 }
 
-@Suite("Golden: the offline rules")
+@Suite("Golden: the offline rules", .saves(Golden.parser.file))
 struct ParserGoldenTests {
     let g = Golden.parser
     var library: LibraryView { g.at("library").decoded() }
@@ -329,7 +323,7 @@ struct ParserGoldenTests {
     }
 }
 
-@Suite("Golden: validation")
+@Suite("Golden: validation", .saves(Golden.validation.file))
 struct ValidationGoldenTests {
     let g = Golden.validation
 
@@ -354,51 +348,52 @@ struct ValidationGoldenTests {
         }
     }
 
+    /// What each schema accepts, and what it makes of it (null when it refuses). First recorded from zod.
     @Test func schemasAcceptWhatZodAccepts() {
         let cases = g.at("cases").array
         #expect(cases.count > 500)
         for c in cases {
             let schema = c.at("schema").string
             let input = c.at("input")
-            let decoded = decode(schema, input)
-            let label = "\(schema) \(input.text.prefix(400))"
-            #expect((decoded != nil) == c.at("ok").bool, "\(label): zod says ok=\(c.at("ok").bool)")
-            if let decoded, c.at("ok").bool { expectSame(decoded, c.at("output"), ordered: true, label) }
+            let decoded = decode(schema, input.value)
+            let label = "\(schema) \(input.value.text.prefix(400))"
+            expectSame(.bool(decoded != nil), c.at("ok"), "\(label): ok")
+            expectSame(decoded ?? .null, c.at("output"), ordered: true, label)
         }
     }
 
     @Test func storedSongsReadBack() {
         for c in g.at("stored").array {
             let input = c.at("input")
-            let store = MemoryStore([SongLibrary.songsKey: JSONValue.array([input]).text])
+            let store = MemoryStore([SongLibrary.songsKey: JSONValue.array([input.value]).text])
             let kept = SongLibrary(store: store).list()
-            let label = input.text.prefix(400)
-            #expect(kept.count == (c.at("kept").bool ? 1 : 0), "\(label)")
-            if let first = kept.first { expectSame(orderedJSON(first), c.at("output"), ordered: true, String(label)) }
+            let label = String(input.value.text.prefix(400))
+            #expect(kept.count <= 1, "\(label)")
+            expectSame(.bool(!kept.isEmpty), c.at("kept"), "\(label): kept")
+            expectSame(kept.first.map(orderedJSON) ?? .null, c.at("output"), ordered: true, label)
         }
     }
 }
 
-@Suite("Golden: tap tempo and song names")
+@Suite("Golden: tap tempo and song names", .saves(Golden.misc.file))
 struct MiscGoldenTests {
     let g = Golden.misc
 
     @Test func taps() {
         for c in g.at("taps").array {
             var tapper = TapTempo()
+            // A time of -1 is a reset; a tap reads null until there's a tempo to tell.
             for (time, expected) in zip(c.at("times").array, c.at("readings").array) {
+                let reading: JSONValue
                 if time.number == -1 {
                     tapper.reset()
-                    #expect(expected == .string("reset"))
-                    continue
-                }
-                let reading = tapper.tap(at: time.number)
-                if expected.isNull {
-                    #expect(reading == nil, "tap at \(time.number)")
+                    reading = .string("reset")
+                } else if let tempo = tapper.tap(at: time.number) {
+                    reading = .object([JSONMember("bpm", .number(tempo.bpm)), JSONMember("taps", .number(Double(tempo.taps)))])
                 } else {
-                    #expect(reading?.bpm == expected.at("bpm").number, "tap at \(time.number)")
-                    #expect(reading?.taps == expected.at("taps").int, "tap at \(time.number)")
+                    reading = .null
                 }
+                expectSame(reading, expected, "tap at \(time.number)")
             }
         }
     }
@@ -406,7 +401,7 @@ struct MiscGoldenTests {
     @Test func songNames() {
         for c in g.at("names").array {
             let raw = c.array[0].string
-            #expect(songName(raw) == c.array[1].optionalString, "songName(\(raw.debugDescription))")
+            expectSame(optional(songName(raw)), c.array[1], "songName(\(raw.debugDescription))")
         }
     }
 }
