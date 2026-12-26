@@ -20,8 +20,10 @@ Development" certificate, set `LUMORA_SIGNING_IDENTITY` to your certificate's ha
 | `Packages/Lumora{Core,Intent,Audio,Input,Visuals}` | the layers under it, each with a README |
 
 ```bash
-for p in Core Intent Audio Input Visuals Studio; do (cd mac/Packages/Lumora$p && swift test); done
+mac/test.sh            # every package's tests, then the app build: the check before any merge
 ```
+
+It makes no sound, opens no mic and calls no service. `--no-build` skips the app build.
 
 Songs are kept in `~/Library/Application Support/Lumora` as JSON, saved as you go. Recorded instruments download the
 first time they're used, into `Samples` there; until then (or offline) a synth plays the part.
@@ -63,6 +65,20 @@ A mistyped flag, or one without its path, stops the launch rather than open the 
 ```bash
 open -n mac/build/Build/Products/Debug/Lumora.app --args --silent --no-mic --data /tmp/lumora --report /tmp/lumora.json
 ```
+
+## Measuring a mix
+
+`lumora-measure` renders a song without playing it and reports its loudness (LUFS), its true peak and where its
+energy sits. Give it a song file, or the sentences that make a song (read by the offline rules):
+
+```bash
+cd mac/Packages/LumoraStudio
+swift run -c release lumora-measure --say "make it disco" --say "bring in a bass line" --parts --wav /tmp/disco.wav
+swift run -c release lumora-measure ~/Library/Application\ Support/Lumora/music-maker.songs.json --song "Night Drive" --json
+```
+
+`--parts` adds each part on its own, `--wav` keeps the audio, `--synth-only` uses no recorded instruments (and so
+never downloads one). It only reads the song file.
 
 ## What the web-view spike found (2026-12-20)
 

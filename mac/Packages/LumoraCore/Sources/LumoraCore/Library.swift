@@ -185,6 +185,10 @@ public final class SongLibrary {
         self.store = store
     }
 
+    /// The songs in a songs file's text, most recently changed first, for a tool that only reads. Entries this
+    /// version can't read are skipped, as `list` skips them. Throws when the text isn't a list.
+    public static func songs(inFile text: String) throws -> [StoredSong] { try Shelf(reading: text).songs.map(\.song) }
+
     /// Every kept song, most recently changed first.
     public func list() -> [StoredSong] { (try? shelf())?.songs.map(\.song) ?? [] }
 
