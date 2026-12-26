@@ -6,6 +6,22 @@ import ClaudeForFoundationModels
 import Foundation
 import FoundationModels
 import LumoraCore
+import Synchronization
+
+/// How the long, unchanging part of each request (the instructions and the answer's shape, about 9,000 tokens)
+/// is kept from being read afresh for every sentence.
+///
+/// The Claude package marks one thing for the API's prompt cache: the whole request. The API keeps what it
+/// read up to the end of that request's last message, and a later request reads it back only if it begins with
+/// exactly that. A new sentence never does, so with `.perSentence` nothing is ever read back.
+public enum PromptCache: Sendable, Equatable {
+    /// Each request is the instructions and the sentence: what the web app sent. Nothing is shared.
+    case perSentence
+    /// Each request begins with the same short exchange (`ClaudeTransport.opening`). `warm()` sends that much
+    /// alone, once; every sentence for the next five minutes reads it back, and each one that does keeps it
+    /// for five more. With `renews`, a sentence that found it gone sends it again for the next one.
+    case shared(renews: Bool)
+}
 
 public struct ClaudeTransport: IntentTransport {
     public struct Configuration: Sendable {
@@ -20,6 +36,7 @@ public struct ClaudeTransport: IntentTransport {
         public var baseURL: URL
         /// The shape Claude answers in.
         public var format: AnswerFormat
+        public var cache: PromptCache
 
         public init(
             model: ClaudeModel = .opus5_5,
@@ -28,7 +45,8 @@ public struct ClaudeTransport: IntentTransport {
             maxTokens: Int = 8000,
             timeout: TimeInterval = 30,
             baseURL: URL = ClaudeLanguageModel.defaultBaseURL,
-            format: AnswerFormat = .full
+            format: AnswerFormat = .full,
+            cache: PromptCache = .perSentence
         ) {
             self.model = model
             self.auth = auth
@@ -37,16 +55,25 @@ public struct ClaudeTransport: IntentTransport {
             self.timeout = timeout
             self.baseURL = baseURL
             self.format = format
+            self.cache = cache
         }
 
         /// The shipping setup: App Attest with the client ID of Lumora's app integration in the Claude Console.
+        /// The cache is shared: measured on the test set, the same answers for about a third of the cost and a
+        /// little sooner (docs/ROADMAP.md, "Speed, measured").
         public static func appAttest(clientID: String) -> Configuration {
-            Configuration(auth: .appAttest(clientID: clientID))
+            Configuration(auth: .appAttest(clientID: clientID), cache: .shared(renews: true))
         }
     }
 
     public let configuration: Configuration
     private let languageModel: ClaudeLanguageModel
+    /// Whether the opening is being sent again right now, so two sentences that both missed send it once.
+    private let renewing = Flag()
+
+    private final class Flag: Sendable {
+        let busy = Mutex(false)
+    }
 
     public init(_ configuration: Configuration) {
         self.configuration = configuration
@@ -69,6 +96,40 @@ public struct ClaudeTransport: IntentTransport {
             try await languageModel.authenticateIfNeeded()
         } catch {
             throw Self.failure(error)
+        }
+        if configuration.cache != .perSentence { _ = try await warm() }
+    }
+
+    /// The exchange every request begins with when the cache is shared. It says nothing about the song: its job
+    /// is to be the same every time. Changing a character of it, of the instructions or of the answer's shape
+    /// starts a new cache.
+    static let opening = (
+        ask: "The session is about to start. Answer with an empty reply and no edits; the next message is the first thing said.",
+        answer: #"{"reply":"","ops":[]}"#
+    )
+
+    /// Sends the instructions and the opening alone, so the API keeps them for the sentences that follow.
+    /// Returns what it used: about 9,000 tokens written the first time, read back when they were still kept.
+    @discardableResult
+    public func warm() async throws(IntentFailure) -> TokenUsage {
+        let session = LanguageModelSession(model: languageModel, instructions: configuration.format.instructions)
+        do {
+            let usage = try await session.respond(to: Self.opening.ask, schema: configuration.format.schema, options: options).usage
+            return TokenUsage(input: usage.input.totalTokenCount, cachedInput: usage.input.cachedTokenCount, output: usage.output.totalTokenCount)
+        } catch {
+            throw Self.failure(error)
+        }
+    }
+
+    /// After a sentence that read nothing back: sends the opening again, behind the sentence, for the next one.
+    private func renew() {
+        guard renewing.busy.withLock({ busy in
+            defer { busy = true }
+            return !busy
+        }) else { return }
+        Task {
+            _ = try? await warm()
+            renewing.busy.withLock { $0 = false }
         }
     }
 
@@ -93,6 +154,7 @@ public struct ClaudeTransport: IntentTransport {
             throw .notAnIntent
         }
         let usage = response.usage
+        if configuration.cache == .shared(renews: true), usage.input.cachedTokenCount == 0 { renew() }
         let answer = IntentAnswer(
             intent: read.intent,
             notes: read.notes,
@@ -102,9 +164,17 @@ public struct ClaudeTransport: IntentTransport {
         return (answer, json)
     }
 
-    /// A fresh session per sentence: each request carries its own context, as the web app's does.
+    /// A fresh session per sentence: each request carries its own context, as the web app's does. With a shared
+    /// cache it begins with the opening, as if that had already been said and answered.
     func makeSession() -> LanguageModelSession {
-        LanguageModelSession(model: languageModel, instructions: configuration.format.instructions)
+        let instructions = configuration.format.instructions
+        guard configuration.cache != .perSentence else { return LanguageModelSession(model: languageModel, instructions: instructions) }
+        func text(_ content: String) -> [Transcript.Segment] { [.text(.init(content: content))] }
+        return LanguageModelSession(model: languageModel, transcript: Transcript(entries: [
+            .instructions(.init(segments: text(instructions), toolDefinitions: [])),
+            .prompt(.init(segments: text(Self.opening.ask))),
+            .response(.init(assetIDs: [], segments: text(Self.opening.answer))),
+        ]))
     }
 
     var options: GenerationOptions {

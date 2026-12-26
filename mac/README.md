@@ -92,6 +92,9 @@ swift run lumora-eval                                  # the offline rules: free
 LUMORA_LIVE_BEARER=$(ant auth print-credentials --access-token) swift run lumora-eval --models opus5_5 --rounds 3
 ```
 
+`--warm` runs it the way the app does: every request begins with the same short opening, sent once first, so
+the 9,000 tokens of instructions are read from the API's cache (about a third of the cost; see `PromptCache`).
+
 `--format compact` runs the answer format that says only what changes (a third faster, half the output, but
 not yet as reliable as the one the app uses: see `AnswerFormat`).
 

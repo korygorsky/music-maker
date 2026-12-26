@@ -177,6 +177,26 @@ door back into a tool for people who already know music.
    recommended. Until then nothing is bundled whose licence hasn't been read.
 4. **The producer's voice.** On screen only, with speech as a later option. Taken as recommended.
 
+**Speed, measured 2026-12-26 (LUM-40).** The whole test set, once, each model with the shared prompt cache:
+
+| Setup | Passed | Median | Slowest | Under 1 s | Cost of the run |
+| --- | --- | --- | --- | --- | --- |
+| Opus 5.5, no shared cache (three rounds, earlier) | 60 of 60 | 2.6 s | 9.4 s | | $3.71 |
+| Opus 5.5, shared cache | 65 of 65 | 2.3 s | 7.1 s | 11 of 65 | $0.69 |
+| Sonnet 5.5, shared cache | 62 of 65 | 2.0 s | 5.1 s | 3 of 65 | $0.34 |
+| Haiku 5.5, shared cache | 60 of 65 | 1.2 s | 4.3 s | 25 of 65 | $0.02 |
+
+- No setup gets the typical request under a second. The wait is Claude writing the answer, not reading the
+  prompt: answers under 120 tokens come back in about 0.8 s on Opus, and a new part with its pattern takes 3 s
+  or more.
+- Taken: Opus 5.5 with the shared cache, in the app. The same answers for about a third of the cost, a little
+  sooner. This is the fallback of phase 1 item 6: the most accurate setup stays, and the ghost on the highway
+  carries the wait.
+- Not taken: Haiku for routine sentences. It is twice as fast but answers "like a night drive" with a question
+  and missed a chord key; there is no cheap way to tell a routine sentence from a hard one before asking.
+- Still open, and the real lever: fewer tokens out (the compact format, LUM-37, now cheap to re-test), and
+  acting on the answer as it streams.
+
 ## 7. Designs settled before building
 
 Read against `origin/kory/sections` (pull request 10), which everything here builds on.

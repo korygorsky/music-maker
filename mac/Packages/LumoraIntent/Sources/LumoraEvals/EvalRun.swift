@@ -170,6 +170,7 @@ public struct EvalReport: Codable, Sendable {
     public var cost: Double { allRounds.reduce(0) { $0 + $1.cost } }
     public var outputTokens: Int { allRounds.reduce(0) { $0 + $1.outputTokens } }
     public var inputTokens: Int { allRounds.reduce(0) { $0 + $1.inputTokens } }
+    public var cachedInputTokens: Int { allRounds.reduce(0) { $0 + $1.cachedInputTokens } }
 
     private var times: [Double] { allRounds.filter { $0.problem == nil }.map(\.ms).sorted() }
     public var medianMs: Double { times.isEmpty ? 0 : times[times.count / 2] }
