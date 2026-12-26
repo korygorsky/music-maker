@@ -178,6 +178,20 @@ struct RoadTests {
         road.expectSeenIsHeard(0...road.now)
     }
 
+    @Test func `a song emptied, and touched again before the bar line, leaves the road when it leaves the air`() throws {
+        let road = Road()
+        road.playback.update(Self.loop, takes: [])
+        try road.run(0.7)
+        let empty = Self.loop { $0.tracks = [] }
+        road.playback.update(empty, takes: []) // waits for the bar line
+        road.playback.update(empty, takes: []) // nothing left to wait for: silent at once
+        let from = road.now
+        try road.run(3)
+        let unheard = road.seen((from + 0.1)...road.now).subtracting(road.heard(from...road.now))
+        #expect(unheard.isEmpty, "reached the line but not heard: \(unheard.prefix(8))")
+        #expect(road.simulation.highway.coming == nil)
+    }
+
     @Test func `a level change alone leaves the road alone, and a mute takes its notes off`() throws {
         let road = Road()
         road.playback.update(Self.loop, takes: [])

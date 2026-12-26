@@ -33,7 +33,7 @@ input.play(TunnelNote(role: .drums, sound: .hit(.kick), velocity: 1, duration: 0
 ```
 
 **The road** is a pure function of the score and the position. Nothing is fed to it as it plays: it asks the score
-for the notes of the bar behind the line and the eight ahead (once per bar), draws each its distance ahead, and
+for the notes of the eight bars ahead of the line and the eight behind (once per bar), draws each its distance ahead, and
 fires the kick pulse and the sparks in the frame the position crosses a hit. So what is seen is what is heard, a
 stopped song keeps its road, and a jump moves the road without firing what it passed over.
 

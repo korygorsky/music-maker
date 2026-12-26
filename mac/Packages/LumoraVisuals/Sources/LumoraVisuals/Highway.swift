@@ -99,7 +99,7 @@ struct Highway {
     /// What is on the road changed: lay it out again.
     private mutating func relay() {
         var ids: [String] = []
-        let scores = playing.map(\.score) + (coming?.step == nil ? [] : [coming!.score])
+        let scores = playing.map(\.score) + [coming].compactMap { $0?.step == nil ? nil : $0?.score }
         for track in scores.flatMap(\.tracks) where !ids.contains(track.id) { ids.append(track.id) }
         lanes = ids
         bars.removeAll(keepingCapacity: true)

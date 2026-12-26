@@ -250,9 +250,9 @@ public final class AudioEngine {
     /// new levels, effects and mutes at once; everything else waits: a part on its way out plays to the bar
     /// line, and a new part or a new instrument starts there, at the place in the mix it was given and with
     /// the make-up of the song it belongs to (nil leaves the make-up as it is).
-    /// - Returns: this show's number, which `onArrival` names it by.
-    @discardableResult
-    public func show(_ settings: [TrackSettings], source: @escaping StepSource, bpm: Double, makeup: Double? = nil, landing: Landing) -> Int {
+    public func show(_ settings: [TrackSettings], source: @escaping StepSource, bpm: Double, makeup: Double? = nil, landing: Landing) {
+        // What has landed in the clock is dealt with first, so this goes on top of the parts as they are.
+        scheduler.takeLanded().map(didLand)
         shown += 1
         let newTempo = abs(scheduler.settledBpm - bpm) > 0.01 ? bpm : nil
         guard landing == .onBar, scheduler.isPlaying else {
@@ -260,8 +260,7 @@ public final class AudioEngine {
             scheduler.setSource(source)
             if let newTempo { self.bpm = newTempo }
             if let makeup { self.makeup = makeup }
-            setTracks(settings)
-            return shown
+            return setTracks(settings)
         }
         let wanted = Dictionary(settings.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
         // A part made for an earlier waiting change that this one doesn't want was never heard: it can go now.
@@ -285,7 +284,6 @@ public final class AudioEngine {
         scheduler.setTracks(slots(order.compactMap { tracks[$0]?.settings }))
         onItsWay = (shown, settings, makeup)
         scheduler.land(id: shown, source: source, slots: slots(settings), bpm: newTempo, now: clockTime.value.load(ordering: .acquiring))
-        return shown
     }
 
     private func slots(_ settings: [TrackSettings]) -> [Scheduler.Slot] {
@@ -296,8 +294,7 @@ public final class AudioEngine {
     /// changing (a new instrument on a part that stays, a part going, the echo's time) follows when that bar
     /// line reaches the ear.
     private func didLand(_ landed: Scheduler.Landed) {
-        // Also when something newer is waiting by now: the notes this one brought still play from its bar line.
-        if !landed.atOnce { onArrival?(landed.id, .landed(step: landed.step)) }
+        if !landed.atOnce { onArrival?(.landed(step: landed.step)) }
         guard let (id, settings, makeup) = onItsWay, id == landed.id else { return }
         onItsWay = nil
         order = settings.map(\.id)
@@ -319,11 +316,12 @@ public final class AudioEngine {
         }
     }
 
-    /// Told whenever the score a show brought takes over differently from how `show` said it would: it landed on
-    /// a bar line, the song started, stopped or jumped (whatever was waiting plays from there), or a take began
-    /// or ended while it waited. `show` is the number `show` returned. With `arrival` after each `show`, this is
-    /// everything a picture of the song needs to draw the notes that are heard at every step.
-    public var onArrival: ((_ show: Int, _ arrival: Arrival) -> Void)?
+    /// Told whenever the latest show's notes take over differently from how `arrival` said they would right after
+    /// `show`: they landed on a bar line, the song stopped or jumped (whatever was waiting plays from there), or a
+    /// take began or ended while they waited. A landing is always told before the next `show` is taken up, so it
+    /// is about the show before. With `arrival`, this is everything a picture of the song needs to draw the notes
+    /// that are heard at every step.
+    public var onArrival: ((_ arrival: Arrival) -> Void)?
 
     /// How the latest show takes over, as things stand.
     public var arrival: Arrival { onItsWay == nil ? .now : .waiting(step: scheduler.landingStep) }
@@ -342,8 +340,9 @@ public final class AudioEngine {
 
     /// Holds waiting changes back while a take is sung; they land on the first bar line after.
     public func holdLanding(_ on: Bool) {
+        scheduler.takeLanded().map(didLand)
         scheduler.hold(on)
-        if onItsWay != nil { onArrival?(shown, arrival) }
+        if onItsWay != nil { onArrival?(arrival) }
     }
 
     public var isPlaying: Bool { scheduler.isPlaying }
@@ -358,7 +357,7 @@ public final class AudioEngine {
     public func seek(toStep step: Int) {
         scheduler.seek(to: step, now: clockTime.value.load(ordering: .acquiring))
         scheduler.takeLanded().map(didLand)
-        onArrival?(shown, .now)
+        onArrival?(.now)
     }
 
     /// The audio clock now, in seconds: the end of the last buffer rendered, so it moves a buffer at a time and
@@ -387,14 +386,13 @@ public final class AudioEngine {
     public func play() {
         scheduler.play(now: clockTime.value.load(ordering: .acquiring))
         if mode == .realtime { beginActivity() }
-        onArrival?(shown, .now)
     }
 
     public func stop() {
         scheduler.stop()
         scheduler.takeLanded().map(didLand)
         endActivity()
-        onArrival?(shown, .now)
+        onArrival?(.now)
     }
 
     /// Where the notes come from: Core's `eventsAt` for each track and absolute step.
@@ -439,8 +437,8 @@ public final class AudioEngine {
         return NoteSubscription { [weak self] in Task { @MainActor in _ = self?.listeners.removeValue(forKey: id) } }
     }
 
-    private func deliver(_ notes: [PlayedNote], _ landed: Scheduler.Landed? = nil) {
-        if let landed { didLand(landed) }
+    private func deliver(_ notes: [PlayedNote]) {
+        scheduler.takeLanded().map(didLand)
         guard !notes.isEmpty else { return }
         let toHeard = heardAt(0) ?? masterLatency // asks the device, so once for them all
         for note in notes { listeners.values.forEach { $0(note, note.time + toHeard) } }
@@ -578,7 +576,7 @@ public final class AudioEngine {
 
     private func startPump() {
         guard pumpTimer == nil else { return }
-        pumpTimer = Self.makePump(scheduler: scheduler, clockTime: clockTime) { [weak self] played, landed in self?.deliver(played, landed) }
+        pumpTimer = Self.makePump(scheduler: scheduler, clockTime: clockTime) { [weak self] played in self?.deliver(played) }
     }
 
     /// Keeps the scheduler's timer from being throttled (App Nap) while the music plays.
@@ -613,13 +611,13 @@ public final class AudioEngine {
 
     /// Pumps the scheduler every 10 ms on its own high-priority queue; played notes go to the main actor.
     private nonisolated static func makePump(scheduler: Scheduler, clockTime: ClockTime,
-                                             deliver: @escaping @MainActor ([PlayedNote], Scheduler.Landed?) -> Void) -> DispatchSourceTimer {
+                                             deliver: @escaping @MainActor ([PlayedNote]) -> Void) -> DispatchSourceTimer {
         let timer = DispatchSource.makeTimerSource(flags: .strict, queue: DispatchQueue(label: "lumora.scheduler", qos: .userInteractive))
         timer.schedule(deadline: .now(), repeating: .milliseconds(10), leeway: .milliseconds(2))
         timer.setEventHandler {
             let played = scheduler.pump(now: clockTime.value.load(ordering: .acquiring))
-            let landed = scheduler.takeLanded()
-            if !played.isEmpty || landed != nil { Task { @MainActor in deliver(played, landed) } }
+            // A landing is taken on the main actor only, so it's always dealt with before the next show.
+            if !played.isEmpty || scheduler.hasLanded { Task { @MainActor in deliver(played) } }
         }
         timer.resume()
         return timer
@@ -636,7 +634,7 @@ public final class AudioEngine {
         let out = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: total)!
         let chunk = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: 512)!
         while out.frameLength < total {
-            deliver(scheduler.pump(now: engine.manualRenderingSampleTime), scheduler.takeLanded())
+            deliver(scheduler.pump(now: engine.manualRenderingSampleTime))
             let frames = min(512, total - out.frameLength)
             let status = try engine.renderOffline(frames, to: chunk)
             guard status == .success else { throw AudioEngineError.render(status.rawValue) }

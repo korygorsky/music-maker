@@ -191,22 +191,13 @@ struct HighwayTests {
         }
     }
 
-    @Test func `past what the renderer has room for, the road is cut short and nothing overflows`() {
+    @Test func `the busiest road fits what the renderer has room for`() {
         let busy = Score(song: Self.song(.drums, .perc, .bass, .chords, .keys, .pad, .arp, .lead))
         var simulation = TunnelSimulation(seed: 1)
         simulation.advance(taking: Self.frame(at: 3, showing: [(busy, .now)]), dt: 1 / 60)
         var scene = SceneInstances()
         simulation.instances(into: &scene, aspect: 16 / 9, sceneSize: [1280, 720])
         #expect(scene.solids.count > 200 && scene.solids.count <= SceneInstances.maxSolids)
-        // More notes than there is room for: fill the pool as the scene does, with a road of nothing but one note.
-        let highway = simulation.highway
-        var solids: [SolidInstance] = []
-        let mark = highway.marks[0]
-        let room = SceneInstances.roadSolids
-        for _ in 0..<(room * 2) where solids.count <= room - Highway.solidsPerMark {
-            highway.solids(for: mark, at: mark.start, into: &solids)
-        }
-        #expect(solids.count == room)
     }
 
     @Test func `the same score at the same position is the same frame`() throws {

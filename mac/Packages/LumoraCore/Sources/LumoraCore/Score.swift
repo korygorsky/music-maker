@@ -2,7 +2,6 @@
 // what is heard. Every note of any step, past or to come, follows from the step number alone, so nothing is
 // buffered ahead and shared: whoever wants the next eight bars asks for them.
 
-/// A song and its takes, worked out for playing.
 /// When a score takes over from the one playing: what a picture of the song needs to draw the right notes at
 /// every step, said by whatever plays it.
 public enum Arrival: Sendable, Equatable {
@@ -14,6 +13,7 @@ public enum Arrival: Sendable, Equatable {
     case landed(step: Int)
 }
 
+/// A song and its takes, worked out for playing.
 public struct Score: Sendable {
     /// One note or drum hit, and where it falls.
     public struct Note: Equatable, Sendable {

@@ -162,6 +162,9 @@ final class Scheduler: Sendable {
     /// Holds changes back while a take is being sung, and lets them land on the next bar line after it.
     func hold(_ on: Bool) { state.withLock { $0.held = on } }
 
+    /// Whether a change has landed that nobody has taken yet.
+    var hasLanded: Bool { state.withLock { $0.landed != nil } }
+
     /// The last change to land since this was last asked.
     func takeLanded() -> Landed? {
         state.withLock { s in

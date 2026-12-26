@@ -22,7 +22,10 @@ struct Capture {
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         let tunnel = try TunnelOffscreen(seed: 7)
         tunnel.input.setTempo(DiscoLoop.bpm)
-        let song = sentences.isEmpty ? nil : Self.song(saying: sentences)
+        let spoken = sentences.isEmpty ? nil : await SpokenSong.make(saying: sentences)
+        for warning in spoken?.warnings ?? [] { FileHandle.standardError.write(Data("\(warning)\n".utf8)) }
+        var song = spoken?.song
+        song?.playing = true
         if let song {
             tunnel.input.setTempo(song.bpm)
             tunnel.input.show(Score(song: song))
@@ -55,22 +58,6 @@ struct Capture {
             try await clip.finish()
             print(directory.appending(path: "tunnel.mp4").path)
         }
-    }
-
-    /// The song the offline rules make of these sentences, said in turn to an empty one.
-    static func song(saying sentences: [String]) -> Song {
-        var song = Song.empty()
-        var last: String?
-        for sentence in sentences {
-            let context = LocalContext(takes: [], lastTrackId: last, library: LibraryView(current: "", saved: []))
-            let intent = parseLocally(sentence, song: song, context: context)
-            if intent.ops.isEmpty { FileHandle.standardError.write(Data("nothing to do for “\(sentence)”\n".utf8)) }
-            let before = Set(song.tracks.map(\.id))
-            song = applyOps(song, intent.ops, takes: []).song
-            last = song.tracks.last { !before.contains($0.id) }?.id ?? last
-        }
-        song.playing = true
-        return song
     }
 
     private func writePNG(_ image: CGImage, to url: URL) throws {
