@@ -46,9 +46,15 @@ public struct TrackSettings: Sendable, Equatable {
     public var fx: Fx
     /// Vocal tracks only: the words the formant singer takes its vowels from.
     public var lyrics: String?
+    /// The mix's own say on top of `volume`, in dB: where this part sits among the others.
+    public var trim: Double
+    /// -1 left to 1 right.
+    public var pan: Double
 
     public init(id: String, role: Role, instrument: Instrument, volume: Double = 0.8, muted: Bool = false,
-                fx: Fx = Fx(), lyrics: String? = nil) {
+                fx: Fx = Fx(), lyrics: String? = nil, trim: Double = 0, pan: Double = 0) {
+        self.trim = trim
+        self.pan = pan
         self.id = id
         self.role = role
         self.instrument = instrument

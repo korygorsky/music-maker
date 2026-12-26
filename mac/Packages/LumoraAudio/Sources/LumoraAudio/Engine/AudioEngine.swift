@@ -43,6 +43,15 @@ public final class AudioEngine {
     private let meter: EnergyMeter
     /// The master level after the limiter; 0 when the engine was made silent.
     private let outputGain: Double
+    private let levelled: Bool
+
+    /// What the mix adds after the compressor to bring the whole song to its loudness, in dB. The limiter
+    /// after it catches what that pushes over.
+    public var makeup = 0.0 {
+        didSet { AudioUnitSetParameter(limiter.audioUnit, kLimiterParam_PreGain, kAudioUnitScope_Global, 0, Float(Self.limiterDrive + makeup), 0) }
+    }
+
+    private static let limiterDrive = 1.0
     private var tracks: [String: TrackHandle] = [:]
     private var order: [String] = []
     /// The parts a change waiting for its bar line will bring, and the number that change goes by in the clock.
@@ -65,11 +74,16 @@ public final class AudioEngine {
     ///   - sampleRate: offline only; realtime uses the device's rate.
     ///   - library: where recorded instruments come from; nil plays every instrument's synth patch.
     ///   - silent: run everything (the clock, the note feed, the energy) but send the device silence.
+    ///   - levelled: bring every instrument to one loudness before the mix places it (`InstrumentLevel`). Off
+    ///     only to measure the instruments as they come.
     public init(mode: Mode = .realtime, sampleRate offlineRate: Double = 48_000, library: SampleLibrary? = SampleLibrary(),
-                silent: Bool = false) throws {
+                silent: Bool = false, levelled: Bool = true) throws {
         self.mode = mode
         self.library = library
-        outputGain = silent ? 0 : dbToGain(-1)
+        self.levelled = levelled
+        // The limiter holds samples to full scale; the peaks between samples run a little over
+        // (1.3 dB at the most measured, on synth drums), so the ceiling sits 1.5 dB under the -1 dB the mix promises.
+        outputGain = silent ? 0 : dbToGain(-2.5)
         if mode == .offline {
             sampleRate = offlineRate
         } else {
@@ -136,7 +150,7 @@ public final class AudioEngine {
         set(compressor, kDynamicsProcessorParam_OverallGain, 0)
         set(limiter, kLimiterParam_AttackTime, 0.003)
         set(limiter, kLimiterParam_DecayTime, 0.05)
-        set(limiter, kLimiterParam_PreGain, 1)
+        set(limiter, kLimiterParam_PreGain, Self.limiterDrive)
 
         try engine.connectNode(reverbSend, to: reverb, format: format)
         try engine.connectNode(delaySend, to: delay, format: format)
@@ -244,6 +258,9 @@ public final class AudioEngine {
             heardNow.volume = new.volume
             heardNow.muted = new.muted
             heardNow.fx = new.fx
+            heardNow.pan = new.pan
+            // The trim goes with the notes: it places the instrument that's playing, not the one coming.
+            if new.instrument == handle.settings.instrument { heardNow.trim = new.trim }
             update(handle, heardNow)
         }
         for new in settings where tracks[new.id] == nil {
@@ -445,14 +462,29 @@ public final class AudioEngine {
             (handle.instrument as? FormantVoice)?.setLyrics(s.lyrics)
         }
         handle.settings = s
-        let gain = s.muted ? 0 : pow(max(0, s.volume), 1.6)
-        handle.renderer.inbox.withLockUnchecked { box in
-            box.fx = s.fx
-            box.gain = gain
-        }
+        level(handle)
         // Post-fader sends, as engine.ts's: reverb 0.8 and delay 0.6 of the amounts.
         handle.node.destination(forMixer: reverbSend, bus: handle.reverbBus)?.volume = Float(s.fx.reverb * 0.8)
         handle.node.destination(forMixer: delaySend, bus: handle.delayBus)?.volume = Float(s.fx.delay * 0.6)
+    }
+
+    /// Sends the track's level, balance and effects to its renderer. Called again when its recordings arrive,
+    /// since they and the synth that stood in for them aren't equally loud.
+    private func level(_ handle: TrackHandle) {
+        let s = handle.settings
+        let sampled = (handle.instrument as? SampledInstrument)?.incoming.isLoaded ?? false
+        let dB = s.trim + (levelled ? InstrumentLevel.trim(s.instrument, sampled: sampled) : 0)
+        let gain = s.muted ? 0 : pow(max(0, s.volume), 1.6) * dbToGain(dB)
+        handle.renderer.inbox.withLockUnchecked { box in
+            box.fx = s.fx
+            box.gain = gain
+            box.pan = s.pan
+        }
+    }
+
+    /// A track's recordings have arrived: level it for them. Whatever it plays by now is what gets levelled.
+    private func relevel(_ id: String) {
+        if let handle = tracks[id] { level(handle) }
     }
 
     private func swapInstrument(_ handle: TrackHandle, _ s: TrackSettings) {
@@ -463,10 +495,12 @@ public final class AudioEngine {
             let sampled = SampledInstrument(synth: synth, part: part, sampleRate: sampleRate)
             dsp = sampled
             let slot = sampled.incoming
-            let load = Task.detached(priority: .userInitiated) {
+            let id = s.id
+            let load = Task.detached(priority: .userInitiated) { [weak self] in
                 do {
                     let bank = try await library.bank(part.source)
                     slot.store(bank)
+                    await self?.relevel(id)
                 } catch {
                     Logger.audio.warning("\(s.instrument.rawValue) samples didn't load, using its synth: \(String(describing: error))")
                 }

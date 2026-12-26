@@ -116,3 +116,21 @@ on this Mac. It was removed with the web app. What it found still shapes the nat
   speakers.
 
 Launch through `open`: started straight from a shell, macOS may not activate the app.
+
+## The automatic mix
+
+Nobody sets levels in Lumora. The engine brings every instrument to one loudness, the app places each part by
+its role (drums and bass up front, chords under the tune, pads and arps back, a little spread left and right)
+and brings the whole song to -14 LUFS, the loudness streaming services play at.
+
+```bash
+mac/mix-check.sh
+```
+
+renders twelve reference songs silently and prints each one's loudness and peak: within 1 of -14 LUFS and
+under -1 dB is the bar. Give it a folder to keep the audio (`mac/mix-check.sh ~/Desktop/mix`), and `--unmixed`
+after the folder to hear the instruments as they come. A rendered file is exact, because the render listens to
+itself and corrects; the app playing live goes by an estimate from what's in the song, within a few dB.
+
+After changing a synth patch, a sample set or the master, run `lumora-measure --calibrate` in
+`Packages/LumoraStudio` and paste what it prints into `InstrumentLevel.swift`.

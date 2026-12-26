@@ -27,27 +27,56 @@ public enum SongRender {
     ///   - library: where recorded instruments come from; nil plays every instrument's synth patch.
     ///   - solo: a track's id, to hear that part alone. The master still reacts to what it's given, so a
     ///     part alone isn't exactly its share of the mix.
+    ///   - mixed: false is the instruments as they come: no levelling, no places, no make-up.
+    ///   - mastered: listen to the whole song and correct the make-up until it is at `Mix.loudness`. The app,
+    ///     playing live, can't listen ahead: it goes by `Mix`'s estimate, which is within a few dB.
     public static func render(
-        _ song: Song, takes: [MelodyTake] = [], seconds: Double? = nil, library: SampleLibrary?, solo: String? = nil
+        _ song: Song, takes: [MelodyTake] = [], seconds: Double? = nil, library: SampleLibrary?, solo: String? = nil,
+        mixed: Bool = true, mastered: Bool = true
     ) async throws -> AVAudioPCMBuffer {
-        var heard = song
-        heard.playing = true
-        heard.form?.looping = nil
+        var whole = song
+        whole.playing = true
+        whole.form?.looping = nil
+        var heard = whole
         if let solo {
             guard heard.tracks.contains(where: { $0.id == solo }) else { throw Failure.noSuchPart(solo) }
             for i in heard.tracks.indices where heard.tracks[i].id != solo { heard.tracks[i].muted = true }
         }
-        let length = seconds ?? length(of: heard)
-        let lastStep = Int((length * heard.bpm / 60 * 4).rounded(.up))
-        let engine = try AudioEngine(mode: .offline, library: library)
-        let sound = SongSound(song: heard, takes: takes)
-        let source = sound.source
-        engine.bpm = heard.bpm
-        engine.setStepSource { track, step in step < lastStep ? source(track, step) : [] }
-        engine.setTracks(sound.tracks)
-        await engine.samplesLoaded()
-        engine.play()
-        return try engine.render(seconds: engine.startLead + length + tail)
+        let length = seconds ?? length(of: whole)
+        let lastStep = Int((length * whole.bpm / 60 * 4).rounded(.up))
+        // A part heard alone keeps its place, and the make-up, of the whole song's mix.
+        let mix = mixed ? Mix(song: whole) : .flat
+
+        func pass(_ song: Song, makeup: Double) async throws -> AVAudioPCMBuffer {
+            let engine = try AudioEngine(mode: .offline, library: library, levelled: mixed)
+            let sound = SongSound(song: song, takes: takes, mix: mix)
+            engine.makeup = makeup
+            let source = sound.source
+            engine.bpm = song.bpm
+            engine.setStepSource { track, step in step < lastStep ? source(track, step) : [] }
+            engine.setTracks(sound.tracks)
+            await engine.samplesLoaded()
+            engine.play()
+            return try engine.render(seconds: engine.startLead + length + tail)
+        }
+
+        var makeup = mix.makeup
+        var last: AVAudioPCMBuffer?
+        if mixed, mastered {
+            // The limiter gives back less than it's pushed, so one correction can fall short: up to three.
+            for _ in 0..<3 {
+                let audio = try await pass(whole, makeup: makeup)
+                last = audio
+                guard let loudness = MixMeter.measure(audio).loudness else { break }
+                let correction = Mix.loudness - loudness
+                let corrected = min(Mix.makeupRange.upperBound, max(Mix.makeupRange.lowerBound, makeup + correction))
+                if abs(correction) < 0.3 || corrected == makeup { break }
+                makeup = corrected
+                last = nil
+            }
+        }
+        if solo == nil, let last { return last }
+        return try await pass(heard, makeup: makeup)
     }
 
     /// The length `render` uses when none is given.
