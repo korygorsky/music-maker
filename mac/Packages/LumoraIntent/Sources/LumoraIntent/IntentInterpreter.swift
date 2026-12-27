@@ -68,6 +68,8 @@ public struct Interpretation: Equatable, Sendable {
     }
 
     public var intent: Intent
+    /// What in Claude's answer couldn't be used ("no part called strings"); the rest of it is in `intent`.
+    public var notes: [String] = []
     /// Something asked of the app itself, which it carries out. The intent is then empty.
     public var own: OwnRequest? = nil
     public var source: Source
@@ -147,18 +149,28 @@ public struct IntentInterpreter: Sendable {
         }
 
         let request = context.request(for: transcript)
-        var outcome = await ask(request)
-        // Now and then Claude answers a plain request with nothing at all (2 of 83 on the test set, and right
-        // every time when asked again). Nothing at all is also its answer to "nice", so the only way to tell
-        // is to ask once more; what comes back then stands.
-        if case .success(let first) = outcome, first.intent.saysNothing, case .success(var second) = await ask(request) {
-            second.usage = first.usage + second.usage
-            outcome = .success(second)
+        var outcome = await ask(request, within: timeout)
+        // Now and then Claude answers a plain request with nothing at all (2 to 4 of the test set's 83, and right
+        // when asked again). Nothing at all is also its answer to "nice", so it is asked once more only when
+        // the rules see something to do in the sentence, and inside the same wait. Its second answer stands,
+        // nothing included; if there is none, the rules' reading does.
+        if case .success(let first) = outcome, first.intent.saysNothing {
+            let known = rules(problem: nil).intent
+            if !known.ops.isEmpty || known.songCommand != nil {
+                switch await ask(request, within: timeout - (clock.now - started)) {
+                case .success(var second):
+                    if let spent = first.usage, let more = second.usage { second.usage = spent + more }
+                    outcome = .success(second)
+                case .failure(let failure):
+                    return rules(problem: failure.message)
+                }
+            }
         }
         switch outcome {
         case .success(let answer):
             return Interpretation(
                 intent: answer.intent,
+                notes: answer.notes,
                 source: .claude(model: answer.model, usage: answer.usage),
                 duration: clock.now - started
             )
@@ -170,13 +182,12 @@ public struct IntentInterpreter: Sendable {
     /// One real call with a tiny request ("nice", empty song), to tell whether Claude is reachable before a
     /// session starts: the web app's "Check" button.
     public func check() async -> Result<IntentAnswer, IntentFailure> {
-        await ask(SpeechContext.empty.request(for: "nice"))
+        await ask(SpeechContext.empty.request(for: "nice"), within: timeout)
     }
 
     /// The transport's answer, or a timeout once `timeout` has passed (the request is then cancelled).
-    private func ask(_ request: IntentRequest) async -> Result<IntentAnswer, IntentFailure> {
+    private func ask(_ request: IntentRequest, within timeout: Duration) async -> Result<IntentAnswer, IntentFailure> {
         let transport = transport
-        let timeout = timeout
         return await withTaskGroup(of: Result<IntentAnswer, IntentFailure>?.self) { group in
             group.addTask {
                 do throws(IntentFailure) {

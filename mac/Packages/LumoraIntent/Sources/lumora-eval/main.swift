@@ -34,7 +34,7 @@ struct Options {
     var showHeld = false
     var keepBaseline = false
     var kory = false
-    var format = AnswerFormat.shipping
+    var format = AnswerFormat.compact
     /// Begin every request with the same opening, sent once first, so the instructions are read from the cache.
     var warm = false
 
@@ -164,7 +164,7 @@ func run() async throws {
         }
         let day = Date.now.formatted(.iso8601.year().month().day())
         for (model, price) in options.models {
-            let transport = ClaudeTransport(.init(model: model, auth: auth, format: options.format, cache: options.warm ? .shared(renews: false) : .perSentence))
+            let transport = ClaudeTransport(.init(model: model, auth: auth, maxTokens: options.format == .full ? 8000 : 2000, format: options.format, cache: options.warm ? .shared(renews: false) : .perSentence))
             let name = ([model.id] + (options.format == .full ? [] : [options.format.rawValue]) + (options.warm ? ["warm"] : [])).joined(separator: " ")
             if options.warm {
                 // Charged like a sentence: Price already takes input that wasn't read from the cache as written to it.

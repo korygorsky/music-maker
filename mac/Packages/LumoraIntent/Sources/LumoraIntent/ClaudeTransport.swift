@@ -1,6 +1,7 @@
-// Claude through Apple's Foundation Models framework and the Claude for Foundation Models package, the request
-// server/intent.ts sends today: the same model, effort, refusal fallbacks, system prompt, message and output
-// schema. In the app it authenticates with App Attest: no API key ships and no proxy runs.
+// Claude through Apple's Foundation Models framework and the Claude for Foundation Models package. In the
+// `full` format it is the request the web app's server sent: the same model, effort, refusal fallbacks, system
+// prompt, message and output schema. In the app it authenticates with App Attest: no API key ships and no
+// proxy runs.
 
 import ClaudeForFoundationModels
 import Foundation
@@ -17,7 +18,7 @@ import Synchronization
 public enum PromptCache: Sendable, Equatable {
     /// Each request is the instructions and the sentence: what the web app sent. Nothing is shared.
     case perSentence
-    /// Each request begins with the same short exchange (`AnswerFormat.opening`). `warm()` sends that much
+    /// Each request begins with the same short message (`ClaudeTransport.opening`). `warm()` sends that much
     /// alone, once; every sentence for the next five minutes reads it back, and each one that does keeps it
     /// for five more. With `renews`, a sentence that found it gone sends it again for the next one.
     ///
@@ -35,13 +36,15 @@ public struct ClaudeTransport: IntentTransport {
         public var auth: AuthMode
         /// As the web app: low effort, since the loop keeps playing while Claude thinks.
         public var effort: ClaudeModel.Effort
+        /// Where an answer is cut off. 2,000 is four times the longest answer the test set got in the compact
+        /// format (456). Once in 83 Claude ran on to the limit with nothing in it, which at 8,000 was 52 seconds
+        /// and 20 cents. The full format, which sends parts back whole, needs the 8,000.
         public var maxTokens: Int
         /// A backstop for one HTTP request, inside the package. The deadline the app keeps is the interpreter's
         /// (20 s for the whole wait), which cancels the request when it passes.
         public var timeout: TimeInterval
         public var baseURL: URL
-        /// The shape Claude answers in. The app's is `AnswerFormat.shipping`; the default here is the one the
-        /// tests' recorded requests are in.
+        /// The shape Claude answers in.
         public var format: AnswerFormat
         public var cache: PromptCache
 
@@ -49,10 +52,10 @@ public struct ClaudeTransport: IntentTransport {
             model: ClaudeModel = .opus5_5,
             auth: AuthMode,
             effort: ClaudeModel.Effort = .low,
-            maxTokens: Int = 8000,
+            maxTokens: Int = 2000,
             timeout: TimeInterval = 30,
             baseURL: URL = ClaudeLanguageModel.defaultBaseURL,
-            format: AnswerFormat = .full,
+            format: AnswerFormat = .compact,
             cache: PromptCache = .perSentence
         ) {
             self.model = model
@@ -65,14 +68,11 @@ public struct ClaudeTransport: IntentTransport {
             self.cache = cache
         }
 
-        /// The shipping setup: App Attest with the client ID of Lumora's app integration in the Claude Console,
-        /// answering in the shipping format. The cache is shared: measured on the test set, the same answers for
-        /// about half the cost a sentence and a little sooner (docs/ROADMAP.md, "Speed, measured").
-        ///
-        /// 2,000 tokens is four times the longest answer the test set got in this format (456). Once in 83 Claude
-        /// ran on to the limit with nothing in it, which at 8,000 was 52 seconds and 20 cents.
+        /// The shipping setup: the defaults, with App Attest under the client ID of Lumora's app integration in
+        /// the Claude Console. The cache is shared: measured on the test set, the same answers for about half
+        /// the cost a sentence and a little sooner (docs/ROADMAP.md, "Speed, measured").
         public static func appAttest(clientID: String) -> Configuration {
-            Configuration(auth: .appAttest(clientID: clientID), maxTokens: 2000, format: .shipping, cache: .shared(renews: true))
+            Configuration(auth: .appAttest(clientID: clientID), cache: .shared(renews: true))
         }
     }
 
@@ -112,12 +112,20 @@ public struct ClaudeTransport: IntentTransport {
         if configuration.cache.isShared { renew() }
     }
 
+    /// What every request begins with when the cache is shared. It says nothing about the song: its job is to
+    /// be the same every time. Changing a character of it, of the instructions or of the answer's shape starts a
+    /// new cache.
+    ///
+    /// Nothing answers it. It used to be an exchange, answered with a made-up empty answer, and in the compact
+    /// format Claude then answered 14 of the test set's 83 sentences with nothing too (4 without it).
+    static let opening = "The session is starting. What follows is the next thing said."
+
     /// Sends the instructions and the opening alone, so the API keeps them for the sentences that follow.
     /// Returns what it used: about 9,000 tokens written the first time, read back when they were still kept.
     @discardableResult
     public func warm() async throws(IntentFailure) -> TokenUsage {
         do {
-            return Self.usage(try await session(after: []).respond(to: configuration.format.opening.ask, schema: configuration.format.schema, options: options))
+            return Self.usage(try await session(after: []).respond(to: Self.opening, schema: configuration.format.schema, options: options))
         } catch {
             throw Self.failure(error)
         }
@@ -168,12 +176,9 @@ public struct ClaudeTransport: IntentTransport {
     }
 
     /// A fresh session per sentence: each request carries its own context, as the web app's does. With a shared
-    /// cache it begins with the opening, as if that had already been said and answered.
+    /// cache it begins with the opening; the sentence follows it in the same message.
     func makeSession() -> LanguageModelSession {
-        func text(_ content: String) -> [Transcript.Segment] { [.text(.init(content: content))] }
-        guard configuration.cache.isShared else { return session(after: []) }
-        let opening = configuration.format.opening
-        return session(after: [.prompt(.init(segments: text(opening.ask)))] + (opening.answer.map { [.response(.init(assetIDs: [], segments: text($0)))] } ?? []))
+        session(after: configuration.cache.isShared ? [.prompt(.init(segments: [.text(.init(content: Self.opening))]))] : [])
     }
 
     /// A session under the instructions, with this much already said. The warm-up and every sentence are made

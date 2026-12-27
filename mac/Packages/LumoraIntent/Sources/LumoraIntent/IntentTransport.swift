@@ -44,11 +44,6 @@ public struct TokenUsage: Equatable, Sendable {
     }
 }
 
-func + (a: TokenUsage?, b: TokenUsage?) -> TokenUsage? {
-    guard let a, let b else { return a ?? b }
-    return a + b
-}
-
 extension Intent {
     /// No edit, no song command and not a word of reply.
     var saysNothing: Bool { ops.isEmpty && songCommand == nil && reply.isEmpty }

@@ -77,7 +77,7 @@ import Testing
     @Test func `an out-of-bounds request never leaves the Mac`() async throws {
         let api = try await StubAPI(response: StubAPI.message(text: #"{"reply":"","ops":[],"song_command":null}"#))
         defer { api.stop() }
-        let transport = ClaudeTransport(.init(auth: .apiKey("test"), baseURL: api.baseURL))
+        let transport = ClaudeTransport(.init(auth: .apiKey("test"), baseURL: api.baseURL, format: .full))
         var request = try #require(try GoldenRequest.all().first).request()
         request.transcript = String(repeating: "x", count: 2001)
         do {
@@ -96,10 +96,11 @@ import Testing
         return try #require(object["messages"] as? [[String: Any]])
     }
 
-    @Test func `with a shared cache every sentence begins with the same opening, under the same instructions`() async throws {
-        let api = try await StubAPI(response: StubAPI.message(text: #"{"reply":"","ops":[],"song_command":null}"#))
+    @Test(arguments: AnswerFormat.allCases)
+    func `with a shared cache every sentence begins with the same opening, under the same instructions`(format: AnswerFormat) async throws {
+        let api = try await StubAPI(response: StubAPI.message(text: #"{"reply":"","ops":[],"song_command":null,"command":{"do":"none","name":""}}"#))
         defer { api.stop() }
-        let transport = ClaudeTransport(.init(auth: .apiKey("test"), baseURL: api.baseURL, cache: .shared(renews: false)))
+        let transport = ClaudeTransport(.init(auth: .apiKey("test"), baseURL: api.baseURL, format: format, cache: .shared(renews: false)))
         try await transport.warm()
         let golden = try GoldenRequest.all()
         for one in golden.prefix(2) { _ = try await transport.interpret(one.request()) }
@@ -108,38 +109,25 @@ import Testing
         let bodies = try api.requests.map { try #require(try JSONSerialization.jsonObject(with: $0) as? [String: Any]) }
         // Everything but the messages is what the cache holds, with the opening: the same bytes in all three,
         // or nothing is ever read back.
-        #expect(Set(bodies.compactMap(systemText)) == [IntentPrompt.system])
+        #expect(Set(bodies.compactMap(systemText)) == [format.instructions])
         func bytes(_ value: Any?) throws -> Data { try JSONSerialization.data(withJSONObject: try #require(value), options: .sortedKeys) }
         #expect(Set(try bodies.map { try bytes($0.filter { $0.key != "messages" }) }).count == 1)
-        #expect(Set(try api.requests.map { try bytes(try messages($0)[0]) }).count == 1)
 
-        // Warming is the opening alone; a sentence is the opening, its answer, then the sentence.
-        let warm = try messages(api.requests[0])
-        #expect(warm.count == 1 && text(of: warm[0]["content"]) == AnswerFormat.full.opening.ask)
-        for (body, one) in zip(api.requests.dropFirst(), golden) {
+        // Warming is the opening alone. A sentence is one message from the speaker in two blocks: that opening,
+        // then the sentence. Nothing answers the opening: a made-up empty answer there taught Claude to answer
+        // sentences with nothing.
+        func blocks(_ body: Data) throws -> [[String: Any]] {
             let sent = try messages(body)
-            #expect(sent.map { $0["role"] as? String } == ["user", "assistant", "user"])
-            #expect(text(of: sent[0]["content"]) == AnswerFormat.full.opening.ask)
-            #expect(text(of: sent[1]["content"]) == AnswerFormat.full.opening.answer)
-            #expect(text(of: sent[2]["content"]) == one.userMessage)
+            #expect(sent.count == 1 && sent.first?["role"] as? String == "user")
+            return try #require(sent.first?["content"] as? [[String: Any]])
         }
-    }
-
-    @Test func `the app's format opens without a made-up answer: an empty one taught Claude to answer with nothing`() async throws {
-        let api = try await StubAPI(response: StubAPI.message(text: #"{"reply":"","ops":[],"command":{"do":"none","name":""}}"#))
-        defer { api.stop() }
-        let transport = ClaudeTransport(.init(auth: .apiKey("test"), baseURL: api.baseURL, format: .shipping, cache: .shared(renews: false)))
-        try await transport.warm()
-        let one = try #require(try GoldenRequest.all().first)
-        _ = try await transport.interpret(one.request())
-
-        // One message from the speaker, in two blocks. What the API keeps ends with the warm-up's one block, and
-        // the sentence's message begins with exactly that block.
-        let (warm, sent) = (try messages(api.requests[0]), try messages(api.requests[1]))
-        let (kept, blocks) = (try #require(warm.first?["content"] as? [[String: Any]]), try #require(sent.first?["content"] as? [[String: Any]]))
-        #expect(warm.count == 1 && sent.count == 1 && sent[0]["role"] as? String == "user")
-        #expect(kept.count == 1 && blocks.count == 2 && NSDictionary(dictionary: blocks[0]) == NSDictionary(dictionary: kept[0]))
-        #expect(blocks.map { $0["text"] as? String } == [AnswerFormat.shipping.opening.ask, one.userMessage])
+        let kept = try blocks(api.requests[0])
+        #expect(kept.map { $0["text"] as? String } == [ClaudeTransport.opening])
+        for (body, one) in zip(api.requests.dropFirst(), golden) {
+            let sent = try blocks(body)
+            #expect(sent.map { $0["text"] as? String } == [ClaudeTransport.opening, one.userMessage])
+            #expect(NSDictionary(dictionary: try #require(sent.first)) == NSDictionary(dictionary: kept[0]))
+        }
     }
 
     @Test func `a sentence that read nothing from the cache sends the opening again, once, for the next`() async throws {
@@ -148,7 +136,7 @@ import Testing
         defer { api.stop() }
         let request = try #require(try GoldenRequest.all().first).request()
 
-        let renewing = ClaudeTransport(.init(auth: .apiKey("test"), baseURL: api.baseURL, cache: .shared(renews: true)))
+        let renewing = ClaudeTransport(.init(auth: .apiKey("test"), baseURL: api.baseURL, format: .full, cache: .shared(renews: true)))
         _ = try await renewing.interpret(request)
         for _ in 0..<200 where api.requests.count < 2 { try await Task.sleep(for: .milliseconds(10)) }
         #expect(api.requests.count == 2)
@@ -157,7 +145,7 @@ import Testing
         // Two that miss at once send it once between them.
         let slow = try await StubAPI(response: StubAPI.message(text: #"{"reply":"","ops":[],"song_command":null}"#, cacheRead: 0))
         defer { slow.stop() }
-        let both = ClaudeTransport(.init(auth: .apiKey("test"), baseURL: slow.baseURL, cache: .shared(renews: true)))
+        let both = ClaudeTransport(.init(auth: .apiKey("test"), baseURL: slow.baseURL, format: .full, cache: .shared(renews: true)))
         async let first = both.interpret(request), second = both.interpret(request)
         _ = try await (first, second)
         try await Task.sleep(for: .milliseconds(300))
@@ -168,10 +156,10 @@ import Testing
 
         // Not when it was told not to, and not when the cache was read.
         let before = api.requests.count
-        _ = try await ClaudeTransport(.init(auth: .apiKey("test"), baseURL: api.baseURL, cache: .shared(renews: false))).interpret(request)
+        _ = try await ClaudeTransport(.init(auth: .apiKey("test"), baseURL: api.baseURL, format: .full, cache: .shared(renews: false))).interpret(request)
         let read = try await StubAPI(response: StubAPI.message(text: #"{"reply":"","ops":[],"song_command":null}"#))
         defer { read.stop() }
-        _ = try await ClaudeTransport(.init(auth: .apiKey("test"), baseURL: read.baseURL, cache: .shared(renews: true))).interpret(request)
+        _ = try await ClaudeTransport(.init(auth: .apiKey("test"), baseURL: read.baseURL, format: .full, cache: .shared(renews: true))).interpret(request)
         try await Task.sleep(for: .milliseconds(200))
         #expect(api.requests.count == before + 1 && read.requests.count == 1)
     }
@@ -183,7 +171,7 @@ import Testing
     private func wireRequest(answer: String, request: IntentRequest) async throws -> (body: [String: Any], ordered: JSONValue) {
         let api = try await StubAPI(response: StubAPI.message(text: answer))
         defer { api.stop() }
-        let transport = ClaudeTransport(.init(auth: .apiKey("test"), baseURL: api.baseURL))
+        let transport = ClaudeTransport(.init(auth: .apiKey("test"), maxTokens: 8000, baseURL: api.baseURL, format: .full))
         _ = try await transport.interpret(request)
         let body = try #require(api.requests.first)
         return (try #require(try JSONSerialization.jsonObject(with: body) as? [String: Any]), try JSONValue(parsing: body))

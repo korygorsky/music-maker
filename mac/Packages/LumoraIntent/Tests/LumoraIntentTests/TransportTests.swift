@@ -18,7 +18,7 @@ import Testing
         let api: StubAPI
         do { api = try await StubAPI(status: status, response: response) } catch { throw .unreachable("stub: \(error)") }
         defer { api.stop() }
-        return try await ClaudeTransport(.init(auth: .apiKey("test"), baseURL: api.baseURL)).interpret(request)
+        return try await ClaudeTransport(.init(auth: .apiKey("test"), baseURL: api.baseURL, format: .full)).interpret(request)
     }
 
     @Test func `an answer becomes an intent`() async throws {
@@ -72,7 +72,7 @@ import Testing
     }
 
     @Test func `no server is unreachable, not a crash`() async throws {
-        let transport = ClaudeTransport(.init(auth: .apiKey("test"), baseURL: URL(string: "http://127.0.0.1:9")!))
+        let transport = ClaudeTransport(.init(auth: .apiKey("test"), baseURL: URL(string: "http://127.0.0.1:9")!, format: .full))
         await #expect(throws: IntentFailure.self) { try await transport.interpret(request) }
     }
 }

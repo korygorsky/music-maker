@@ -143,10 +143,12 @@ In this order; items 5 to 7 can run side by side once 4 is in.
    moved to the compact answer format for it (LUM-37): the old format's schema was at the size Claude
    accepts and four more numbers were refused. The whole set, asked as the app asks (compact, shared
    cache): 77 of 83, where the old format reaches 69 because it can't answer the dials cases. Four of
-   the six misses are answers with nothing in them, which the app now asks for a second time (two
-   such sentences, asked again four times each, were right every time); one ran to the token limit; one answered "take that out" with an
+   the six misses are answers with nothing in them, which the app asks for once more when the offline
+   rules can see a request in the sentence (two such sentences, asked again four times each, were
+   right every time); one ran to the token limit; one answered "take that out" with an
    undo. The cached opening must not be answered with a made-up empty answer: with one, 14 of 83
-   came back empty. The shared swing is not a value of its own: "swing it" gives every part the
+   came back empty. The old format stays in the code for the tests' recorded requests and to measure
+   against; taking it out is LUM-37's follow-up. The shared swing is not a value of its own: "swing it" gives every part the
    same swing, a part that joins a band swinging alike swings with it, and a part named afterwards
    is still its own to set. Chords are still stored as written, not relative to the key.
 2. *Auditions.* "Try a few" for any part, sound, chord loop or groove. Pick by voice or by click.

@@ -319,6 +319,7 @@ public final class Studio {
         status.set("THINKING", .thinking)
         let turn = await producer.say(text)
         if let problem = turn.interpretation.problem { Logger.studio.warning("Claude: \(problem, privacy: .public)") }
+        for note in turn.interpretation.notes { Logger.studio.warning("Claude's answer, left out: \(note, privacy: .public)") }
 
         guard case .applied(let applied, let before) = turn.outcome else {
             stream.fill(entry, StreamField("intent", .object([StreamField("action", "none")])),
