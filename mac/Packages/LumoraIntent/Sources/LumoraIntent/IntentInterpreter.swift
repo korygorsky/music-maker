@@ -12,16 +12,21 @@ public struct SpeechContext: Sendable {
     /// What "it" means.
     public var lastTrackId: String?
     public var library: LibraryView
+    /// What is pointed at: a part is what "it" means, a section is where "drop the bass" and "loop this" mean.
+    public var pointed: Pointed?
+    /// What "it" means: the part pointed at, else the part changed last.
+    public var it: String? { pointed?.part ?? lastTrackId }
     /// A few versions of something are playing in turn, so "the second one" is a choice between them.
     public var isTrying: Bool
 
-    public init(song: Song, takes: [MelodyTake], recent: [Exchange], lastTrackId: String?, library: LibraryView, isTrying: Bool = false) {
+    public init(song: Song, takes: [MelodyTake], recent: [Exchange], lastTrackId: String?, library: LibraryView, isTrying: Bool = false, pointed: Pointed? = nil) {
         self.song = song
         self.takes = takes
         self.recent = recent
         self.lastTrackId = lastTrackId
         self.library = library
         self.isTrying = isTrying
+        self.pointed = pointed
     }
 
     /// A new, empty song with nothing said yet.
@@ -32,7 +37,8 @@ public struct SpeechContext: Sendable {
     /// What Claude is sent for a sentence: the song, the takes, the last few exchanges and the saved songs.
     public func request(for transcript: String) -> IntentRequest {
         IntentRequest(
-            transcript: transcript,
+            // What a click said goes with what the voice said; "save this as…" is about the song, not the part.
+            transcript: pointed?.part.flatMap { parseSongCommand(transcript, library: library) == nil ? said(transcript, pointingAt: $0) : nil } ?? transcript,
             song: SongView(song),
             takes: takes.map(TakeSummary.init),
             recent: Array(recent.suffix(IntentInterpreter.recentShown)),
@@ -110,7 +116,7 @@ public struct IntentInterpreter: Sendable {
         let clock = ContinuousClock()
         let started = clock.now
         func rules(problem: String?) -> Interpretation {
-            let local = LocalContext(takes: context.takes, lastTrackId: context.lastTrackId, library: context.library)
+            let local = LocalContext(takes: context.takes, lastTrackId: context.it, library: context.library)
             return Interpretation(
                 intent: parseLocally(transcript, song: context.song, context: local),
                 source: .rules(problem: problem),
@@ -119,10 +125,14 @@ public struct IntentInterpreter: Sendable {
         }
 
         // Trying a few, and choosing between them, is the app's own to do: Claude isn't asked, whatever the order.
-        let own = parseAudition(transcript, song: context.song, lastTrackId: context.lastTrackId, isTrying: context.isTrying).map(OwnRequest.audition)
+        let own = parseAudition(transcript, song: context.song, lastTrackId: context.it, isTrying: context.isTrying).map(OwnRequest.audition)
             ?? parseQuestion(transcript).map(OwnRequest.question)
         if let own {
             return Interpretation(intent: Intent(reply: "", ops: []), own: own, source: .rules(problem: nil), duration: clock.now - started)
+        }
+        // With a section pointed at, what's said of it is the rules' to read: Claude isn't told where the pointing is.
+        if let section = context.pointed?.section, let here = parsePointed(transcript, song: context.song, section: section) {
+            return Interpretation(intent: here, source: .rules(problem: nil), duration: clock.now - started)
         }
         if order == .rulesFirst {
             let first = rules(problem: nil)

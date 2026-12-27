@@ -84,13 +84,16 @@ public struct SongMap: Equatable, Sendable {
 @Observable
 public final class SongStrip {
     public private(set) var map = SongMap(.empty())
+    /// The section that's pointed at, by its place in `map.parts`.
+    public private(set) var pointed: Int?
     @ObservationIgnored private let engine: AudioEngine
 
     init(engine: AudioEngine) { self.engine = engine }
 
-    func show(_ song: Song) {
+    func show(_ song: Song, pointed: Int? = nil) {
         let next = SongMap(song)
         if next != map { map = next }
+        if pointed != self.pointed { self.pointed = pointed }
     }
 
     /// Where the playhead is, in bars from the left; nil while nothing plays. It moves all the time, so it's

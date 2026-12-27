@@ -51,6 +51,23 @@ struct LookTests {
         #expect(stage.solids.count == Self.scene(Self.simulation(.studio)).solids.count)
     }
 
+    @Test func `the part that's pointed at has its name stand out, and the others step back`() {
+        func names(pointing part: String?) -> [Label] {
+            var simulation = Self.simulation(.studio)
+            let input = TunnelInput()
+            input.point(at: part)
+            input.followPosition { _ in 20 }
+            simulation.advance(taking: input.take(dueBy: 0), dt: 1 / 60)
+            return Self.scene(simulation).labels.filter { ["Drums", "Bass", "Chords", "Arp"].contains($0.text ?? "") }
+        }
+        let (plain, pointed) = (names(pointing: nil), names(pointing: "bass"))
+        #expect(plain.count == 4 && pointed.count == 4)
+        #expect(pointed[1].height > plain[1].height && pointed[1].color == plain[1].color)
+        #expect(pointed[0].height == plain[0].height && pointed[0].color.x < plain[0].color.x)
+        // Pointing at a part that isn't there changes nothing but the others' brightness; letting go puts it all back.
+        #expect(names(pointing: nil).map(\.height) == plain.map(\.height))
+    }
+
     @Test func `a click on a lane is that part, from the line to a few bars on`() {
         let simulation = Self.simulation(.studio)
         let lanes = simulation.highway.lanes

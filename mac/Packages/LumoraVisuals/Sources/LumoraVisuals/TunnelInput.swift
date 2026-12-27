@@ -29,6 +29,7 @@ public final class TunnelInput: Sendable {
         var shown: [(score: Score, arrival: Arrival)] = []
         var voice: Double?
         var look = TunnelLook.studio
+        var pointed: String?
     }
 
     /// What one frame takes in.
@@ -43,6 +44,8 @@ public final class TunnelInput: Sendable {
         /// The pitch being sung, as a MIDI note with its fraction; nil when nobody is.
         var voice: Double? = nil
         var look = TunnelLook.studio
+        /// The part that's pointed at, if one is: its lane's name stands out.
+        var pointed: String? = nil
     }
 
     private let state = Mutex(State())
@@ -92,6 +95,9 @@ public final class TunnelInput: Sendable {
     /// How the scene is dressed from the next frame on.
     public func setLook(_ look: TunnelLook) { state.withLock { $0.look = look } }
 
+    /// The part that's pointed at, by its track's id; nil when none is. Its name stands out over its lane.
+    public func point(at part: String?) { state.withLock { $0.pointed = part } }
+
     /// Asks `source` where the song is, in steps and parts of a step, at the moment a frame is seen (host-clock
     /// seconds), once for every frame drawn, on the thread that draws. Nil while the song is stopped. The road
     /// is tied to this: it should be the position as heard, after the output's delay.
@@ -101,11 +107,11 @@ public final class TunnelInput: Sendable {
 
     /// Everything due by `frameTime` (host seconds), minus notes too late to draw.
     func take(dueBy frameTime: Double) -> Frame {
-        let (notes, bpm, energy, position, shown, voice, look) = state.withLock { state in
+        let (notes, bpm, energy, position, shown, voice, look, pointed) = state.withLock { state in
             defer { state.shown.removeAll() }
-            return (NoteRelease.takeDue(from: &state.pending, by: frameTime), state.bpm, state.energy, state.position, state.shown, state.voice, state.look)
+            return (NoteRelease.takeDue(from: &state.pending, by: frameTime), state.bpm, state.energy, state.position, state.shown, state.voice, state.look, state.pointed)
         }
-        return Frame(notes: notes, bpm: bpm, energy: min(max(energy(), 0), 1), position: position(frameTime), shown: shown, voice: voice, look: look)
+        return Frame(notes: notes, bpm: bpm, energy: min(max(energy(), 0), 1), position: position(frameTime), shown: shown, voice: voice, look: look, pointed: pointed)
     }
 }
 

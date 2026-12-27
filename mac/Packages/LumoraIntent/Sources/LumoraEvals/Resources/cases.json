@@ -86,6 +86,10 @@
     {"id": "dials-11", "group": "dials", "from": "pop", "say": "make it brighter", "expect": ["brighter or up(any.fx.filter)", "not darker", "adds(0)", "edits(4)"]},
     {"id": "dials-12", "group": "dials", "from": "loop", "say": "make the drums robotic", "expect": ["down(drums.humanize) or is(drums.instrument, kit_808, kit_909)", "only(drums)"]},
     {"id": "dials-13", "group": "dials", "from": "pop", "say": "the drums are too stiff, loosen them up", "expect": ["up(drums.humanize) or up(drums.complexity) or up(drums.fills) or up(drums.swing)", "only(drums)"]},
-    {"id": "dials-14", "group": "dials", "from": "loop", "say": "more energy from the drums", "expect": ["up(drums.intensity) or up(drums.complexity) or changed(drums.pattern) or up(drums.volume)", "only(drums)"]}
+    {"id": "dials-14", "group": "dials", "from": "loop", "say": "more energy from the drums", "expect": ["up(drums.intensity) or up(drums.complexity) or changed(drums.pattern) or up(drums.volume)", "only(drums)"]},
+    {"id": "pointing-01", "group": "pointing", "from": "loop", "say": "make it louder", "expect": ["up(keys.volume)", "only(keys)"], "pointed": "keys", "last": "bass", "recent": [{"said": "add a funky bassline", "reply": "Bass is in"}]},
+    {"id": "pointing-02", "group": "pointing", "from": "loop", "say": "make it busier", "expect": ["up(drums.complexity) or changed(drums.pattern)", "only(drums)"], "pointed": "drums", "last": "bass", "recent": [{"said": "add a funky bassline", "reply": "Bass is in"}]},
+    {"id": "pointing-03", "group": "pointing", "from": "loop", "say": "quieter", "expect": ["down(chords.volume)", "only(chords)"], "pointed": "chords", "held": true, "last": "bass", "recent": [{"said": "add a funky bassline", "reply": "Bass is in"}]},
+    {"id": "pointing-04", "group": "pointing", "from": "loop", "say": "make the bass louder", "expect": ["up(bass.volume)", "only(bass)"], "pointed": "keys"}
   ]
 }

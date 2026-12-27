@@ -27,7 +27,7 @@ public typealias Answerer = @Sendable (_ sentence: String, _ context: SpeechCont
 public enum Answerers {
     /// The offline rules.
     public static let rules: Answerer = { sentence, context in
-        let local = LocalContext(takes: context.takes, lastTrackId: context.lastTrackId, library: context.library)
+        let local = LocalContext(takes: context.takes, lastTrackId: context.it, library: context.library)
         return EvalAnswer(intent: parseLocally(sentence, song: context.song, context: local))
     }
 

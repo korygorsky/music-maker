@@ -158,6 +158,12 @@ In this order; items 5 to 7 can run side by side once 4 is in.
    whoever read the sentence. "You could say" follows the song and the part changed last, not a
    selection: there is no selection until pointing.
 4. *Pointing.* Click a lane, a section or drag across bars, then speak.
+   *Built, but for the drag.* A click on a lane points at that part: "it" is that part, to the rules
+   and to Claude (told in the sentence it is sent, unless the sentence names a part). A click on a
+   section points at it: "drop the bass", "bring the bass back" and "loop this" mean there, read by
+   the rules, and only as whole sentences: anything more is read as it always was. A section stays
+   pointed at until "let go" is clicked. A lane click no longer mutes; the chip does. Dragging across bars waits for fine
+   edits: nothing in a song can be changed by bar range yet.
 5. *Start from a feeling.* "Something for a rainy Sunday" gives a playing loop within ten seconds, and
    the first run walks a new person from that to a full song.
 

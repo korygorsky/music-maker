@@ -137,6 +137,62 @@ import Testing
         #expect(session.trying != nil && session.recent.last?.reply.hasPrefix("You could say") == true)
     }
 
+    @Test func `a part that's pointed at is what it means, to the rules and to Claude`() async {
+        let transport = ReplayTransport([
+            "add parts": .answer(.reply("In", [Op(.addTrack, track: Track(.bass)), Op(.addTrack, track: Track(.keys))])),
+            "make it brighter": .answer(.reply("Brighter", [])),
+            "make the bass brighter": .answer(.reply("Brighter", [])),
+        ])
+        let producer = producer(transport)
+        _ = await producer.say("add parts")
+        session.point(at: .part("bass"))
+        // Claude is told in the sentence; what's remembered is what was said.
+        _ = await producer.say("make it brighter")
+        #expect(transport.requests.last?.transcript == "make it brighter (said while pointing at the bass part)")
+        #expect(session.recent.last?.said == "make it brighter")
+        // A part that's named is the one meant, so the pointing isn't mentioned.
+        _ = await producer.say("make the bass brighter")
+        #expect(transport.requests.last?.transcript == "make the bass brighter")
+        // The rules: Claude has no answer for this one, and the part changed last was the keys.
+        #expect(session.lastTrackId == "keys")
+        let louder = await producer.say("make it louder")
+        #expect(louder.changes.map(\.plain) == ["Louder (bass)"] && session.pointed == .part("bass"))
+        #expect(await producer.say("try a few").answer.hasPrefix("Trying 3 bass lines"))
+        #expect(await producer.say("what can I say?").answer.contains("“the second one”"))
+        // Let go, a sentence is sent as it was said.
+        _ = await producer.say("none of them")
+        // Keeping the song is about the song: its name is sent as it was said.
+        _ = await producer.say("save this as sunset")
+        #expect(transport.requests.filter { $0.transcript.hasPrefix("save") }.allSatisfy { $0.transcript == "save this as sunset" })
+        #expect(session.pointed == .part("bass"))
+        session.point(at: nil)
+        _ = await producer.say("make it brighter")
+        #expect(session.pointed == nil && transport.requests.last?.transcript == "make it brighter")
+    }
+
+    @Test func `with a section pointed at, a part is dropped from there and loop this stays there`() async throws {
+        let producer = producer(ReplayTransport([
+            "start": .answer(.reply("In", [Op(.addTrack, track: Track(.drums)), Op(.addTrack, track: Track(.bass)), Op(.addTrack, track: Track(.keys)), Op(.arrangeSong)])),
+            "drop the bass": .answer(.reply("Gone", [Op(.removeTrack, trackId: "bass")])),
+        ]))
+        _ = await producer.say("start")
+        let full = try #require(session.song.sections.firstIndex { $0.silent.isEmpty })
+        let name = session.song.sections[full].name
+        session.point(at: .section(full))
+        // Claude would take the bass out of the song; pointed at a section, the rules are asked first.
+        let dropped = await producer.say("drop the bass")
+        #expect(dropped.answer == "bass out of the \(name)" && dropped.interpretation.via.contains("rules"))
+        #expect(session.song.tracks.count == 3 && session.song.sections[full].silent == ["bass"])
+        #expect(dropped.changes.map(\.plain) == ["A new shape for the song"])
+        #expect(await producer.say("help").answer.hasPrefix("You could say “loop this”, “bring the bass back”"))
+        #expect(await producer.say("loop this").answer == "Looping the \(name)" && session.song.form?.looping == full)
+        #expect(await producer.say("bring the bass back").answer == "bass back in the \(name)")
+        // Let go, the same words mean the song again.
+        session.point(at: nil)
+        _ = await producer.say("drop the bass")
+        #expect(session.song.tracks.map(\.id) == ["drums", "keys"])
+    }
+
     @Test func `edits sent along with an undo are dropped, and the conversation remembers what was taken back`() async {
         let drums = Op(.addTrack, track: Track(.drums))
         let producer = producer(ReplayTransport([

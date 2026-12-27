@@ -58,7 +58,8 @@ public final class Producer {
             recent: session.recent,
             lastTrackId: session.lastTrackId,
             library: library.view(current: document.name),
-            isTrying: session.trying != nil
+            isTrying: session.trying != nil,
+            pointed: session.pointed
         )
         let interpretation = await interpreter.interpret(text, context: context)
 
@@ -82,7 +83,7 @@ public final class Producer {
             // Like taking a change back, it is the whole request.
             answer = switch own {
             case .audition(let request): audition(request)
-            case .question(.whatToSay): "You could say " + sentenceList(youCouldSay(session.song, lastTrackId: session.lastTrackId, isTrying: session.trying != nil).map { "“\($0)”" })
+            case .question(.whatToSay): "You could say " + sentenceList(youCouldSay(session.song, it: session.itTrackId, pointed: session.pointed, isTrying: session.trying != nil).map { "“\($0)”" })
             case .question(.whatsMissing): whatsMissing(in: session.song).line
             }
             applied = session.apply(said: text, intent: Intent(reply: answer, ops: []))

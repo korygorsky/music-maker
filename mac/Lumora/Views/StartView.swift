@@ -69,7 +69,7 @@ struct StartView: View {
     private var keys: some View {
         Text("""
         \(key("M")) hands-free / push-to-talk (hold \(key("Space"))) · \(key("Shift+M")) mute · \(key("Enter")) type · \(key("R")) sing a line · \
-        \(key("P")) play/stop · \(key("T")) tap the tempo · \(key("S")) songs · \(key("H")) stage look (nothing written) · \(key("F")) full screen · click a lane to mute it
+        \(key("P")) play/stop · \(key("T")) tap the tempo · \(key("S")) songs · \(key("H")) stage look (nothing written) · \(key("F")) full screen · click a lane to talk about that part
         """)
         .lineSpacing(5)
     }

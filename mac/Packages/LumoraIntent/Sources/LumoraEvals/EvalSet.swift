@@ -16,6 +16,8 @@ public struct EvalCase: Sendable, Identifiable {
     public var recent: [Exchange]
     /// The part the last sentence changed.
     public var last: String?
+    /// The part that's pointed at when it's said.
+    public var pointed: String? = nil
     /// Names of songs already kept.
     public var saved: [String]
     /// Held out: while the prompt is being tuned, only how many of these passed is shown.
@@ -41,6 +43,7 @@ public struct EvalSet: Sendable {
             var expect: [String]
             var recent: [Exchange]?
             var last: String?
+            var pointed: String?
             var saved: [String]?
             var held: Bool?
         }
@@ -72,13 +75,13 @@ public struct EvalSet: Sendable {
             // Unless a case asks for one, no song is saved or opened and nothing is recorded.
             if !checks.contains(where: \.expectsCommand) { checks += try SongCommand.Kind.allCases.map { try Check("not command(\($0.rawValue))", for: song) } }
             if !checks.contains(where: \.allowsRecord) { checks.append(try Check("not record(any)", for: song)) }
-            cases.append(EvalCase(id: c.id, group: c.group, from: c.from, say: c.say, checks: checks, recent: c.recent ?? [], last: c.last, saved: c.saved ?? [], held: c.held ?? false))
+            cases.append(EvalCase(id: c.id, group: c.group, from: c.from, say: c.say, checks: checks, recent: c.recent ?? [], last: c.last, pointed: c.pointed, saved: c.saved ?? [], held: c.held ?? false))
         }
     }
 
     /// What the app would hold when the case's sentence is said.
     public func context(for c: EvalCase) -> SpeechContext {
-        SpeechContext(song: songs[c.from]!, takes: [], recent: c.recent, lastTrackId: c.last, library: LibraryView(current: "Untitled", saved: c.saved))
+        SpeechContext(song: songs[c.from]!, takes: [], recent: c.recent, lastTrackId: c.last, library: LibraryView(current: "Untitled", saved: c.saved), pointed: c.pointed.map(Pointed.part))
     }
 
     /// The sentences in kory.txt, as cases that pass whenever they're answered: "song | sentence", or a

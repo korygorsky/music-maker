@@ -143,14 +143,14 @@ struct TalkBackTests {
     }
 
     @Test func `you could say: three things that fit the song as it is`() {
-        #expect(youCouldSay(.empty(), lastTrackId: nil, isTrying: false) == ["give me a disco beat", "add some chords", "add a bass line"])
-        #expect(youCouldSay(Self.song, lastTrackId: "bass", isTrying: false) == ["add an arp", "try a few bass lines", "make it happier"])
-        #expect(youCouldSay(Self.song.with { $0.key = "C major" }, lastTrackId: nil, isTrying: false) == ["add an arp", "try a few drum beats", "make it sadder"])
-        #expect(youCouldSay(Self.song, lastTrackId: "chords", isTrying: false)[1] == "try a few chords")
-        #expect(youCouldSay(Self.song.with { $0.key = "C lydian" }, lastTrackId: nil, isTrying: false)[2] == "make it sadder")
+        #expect(youCouldSay(.empty(), it: nil, isTrying: false) == ["give me a disco beat", "add some chords", "add a bass line"])
+        #expect(youCouldSay(Self.song, it: "bass", isTrying: false) == ["add an arp", "try a few bass lines", "make it happier"])
+        #expect(youCouldSay(Self.song.with { $0.key = "C major" }, it: nil, isTrying: false) == ["add an arp", "try a few drum beats", "make it sadder"])
+        #expect(youCouldSay(Self.song, it: "chords", isTrying: false)[1] == "try a few chords")
+        #expect(youCouldSay(Self.song.with { $0.key = "C lydian" }, it: nil, isTrying: false)[2] == "make it sadder")
         // A part with nothing to try leaves room for the tempo, never for an undo there may be nothing behind.
-        #expect(youCouldSay(Song.empty().with { $0.tracks = [Track(.lead)]; $0.bpm = 170 }, lastTrackId: nil, isTrying: false) == ["add some drums", "make it happier", "make it slower"])
-        #expect(youCouldSay(Self.song, lastTrackId: "bass", isTrying: true) == ["the second one", "none of them", "some more"])
+        #expect(youCouldSay(Song.empty().with { $0.tracks = [Track(.lead)]; $0.bpm = 170 }, it: nil, isTrying: false) == ["add some drums", "make it happier", "make it slower"])
+        #expect(youCouldSay(Self.song, it: "bass", isTrying: true) == ["the second one", "none of them", "some more"])
     }
 
     @Test func `every sentence the app suggests is one it understands without Claude`() {
@@ -163,14 +163,14 @@ struct TalkBackTests {
         songs += modesByBrightness.map { mode in Self.song.with { $0.key = "C \(mode.rawValue)" } } + [Self.song.with { $0.bpm = 180 }]
         for song in songs {
             for last in [nil] + song.tracks.map({ Optional($0.id) }) {
-                for line in youCouldSay(song, lastTrackId: last, isTrying: false) + [whatsMissing(in: song).say] {
+                for line in youCouldSay(song, it: last, isTrying: false) + [whatsMissing(in: song).say] {
                     let intent = parseLocally(line, song: song, context: LocalContext(takes: [], lastTrackId: last, library: LibraryView(current: "", saved: [])))
                     let tries = parseAudition(line, song: song, lastTrackId: last, isTrying: false) != nil
                     #expect(tries || nameChanges(from: song, to: applyOps(song, intent.ops, takes: []).song).isEmpty == false, "“\(line)” with \(song.tracks.map(\.id))")
                 }
             }
         }
-        for line in youCouldSay(Self.song, lastTrackId: nil, isTrying: true) {
+        for line in youCouldSay(Self.song, it: nil, isTrying: true) {
             #expect(parseAudition(line, song: Self.song, lastTrackId: nil, isTrying: true) != nil)
         }
     }

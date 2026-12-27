@@ -10,6 +10,8 @@ public final class TrackChip: Identifiable {
     public private(set) var instrument: String
     public private(set) var badges: [String]
     public private(set) var isMuted: Bool
+    /// It's the part pointed at: what "it" means.
+    public fileprivate(set) var isPointed = false
     /// Goes up with each note heard.
     public private(set) var hits = 0
 
@@ -50,7 +52,7 @@ public final class TrackChip: Identifiable {
 public final class TrackChips {
     public private(set) var chips: [TrackChip] = []
 
-    func show(_ song: Song) {
+    func show(_ song: Song, pointed: String? = nil) {
         let known = Dictionary(uniqueKeysWithValues: chips.map { ($0.id, $0) })
         var seen = Set<String>()
         let next = song.tracks.filter { seen.insert($0.id).inserted }.map { track in
@@ -59,6 +61,7 @@ public final class TrackChips {
             return chip
         }
         if next.map(\.id) != chips.map(\.id) { chips = next }
+        for chip in chips where chip.isPointed != (chip.id == pointed) { chip.isPointed = chip.id == pointed }
     }
 
     func flash(_ trackID: String) { chips.first { $0.id == trackID }?.flash() }
