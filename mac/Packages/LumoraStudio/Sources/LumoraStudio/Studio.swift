@@ -21,6 +21,8 @@ public final class Studio {
         /// Speech recognition, listening to the studio's microphone.
         public var recognizer: @MainActor (Microphone) -> Recognizer
         public var claude: any IntentTransport
+        /// Where exported songs go. Nil: nowhere, and asking for one says so.
+        public var exports: URL? = nil
         public var scheduler: LumoraCore.Scheduler
         /// Seconds, on a clock that only goes forward.
         public var clock: () -> Double
@@ -44,6 +46,11 @@ public final class Studio {
     public let status = StatusLine()
     public let hud = NoteHud()
     public let chips = TrackChips()
+    /// The last song exported, if one was.
+    public private(set) var lastExport: URL?
+    /// Called with each exported file, so the app can show it in the Finder.
+    @ObservationIgnored public var onExport: ((URL) -> Void)?
+    @ObservationIgnored private let exportsFolder: URL?
     /// What is pointed at, as it's called: "bass", "verse". Nil when nothing is.
     public private(set) var pointedName: String?
     /// A few things that could be said now, likeliest first. Empty before Start.
@@ -113,6 +120,7 @@ public final class Studio {
 
     public init(_ parts: Parts) {
         scheduler = parts.scheduler
+        exportsFolder = parts.exports
         makeRecognizer = parts.recognizer
         playback = Playback(engine: parts.engine)
         strip = SongStrip(engine: parts.engine)
@@ -329,6 +337,27 @@ public final class Studio {
         if applied.fromTheTop, !takes.isSinging { playback.playFromTheTop() }
         status.answer(turn.answer, changes: turn.changes)
         if let request = turn.record { record(request) } else { showListenState() }
+        if turn.exports { await export() }
+    }
+
+    /// Writes the song as an audio file in the exports folder, and says where it went. The song keeps playing:
+    /// the file is rendered on its own engine.
+    public func export() async {
+        guard let folder = exportsFolder else { return status.answer("There's nowhere set up to put the file") }
+        let (song, takes, name, generation) = (session.song, session.takes, document.name, session.generation)
+        stream.log("export.start", StreamField("name", .string(name)))
+        do {
+            let url = try await SongExport.export(song, takes: takes, named: name, into: folder, library: playback.engine.library)
+            stream.log("export.done", StreamField("file", .string(url.lastPathComponent)), StreamField("seconds", .number(SongRender.length(of: song))))
+            lastExport = url
+            // Said even if another song was opened meanwhile: the file is of the song it was asked for.
+            status.answer("Saved “\(url.lastPathComponent)” in \(folder.lastPathComponent)\(session.generation == generation ? "" : " (the song you had open)")")
+            onExport?(url)
+        } catch {
+            Logger.studio.error("export: \(String(describing: error), privacy: .public)")
+            stream.log("export.failed", StreamField("why", .string(String(describing: error))))
+            status.answer(error as? SongExport.Failure == .nothingToExport ? "There's nothing to export yet" : "The file couldn't be made")
+        }
     }
 
     private func record(_ request: RecordRequest) {

@@ -53,6 +53,8 @@ public enum OwnRequest: Equatable, Sendable {
     case audition(AuditionRequest)
     /// "What can I say?", "what's missing?"
     case question(Question)
+    /// "Export it": the song as an audio file.
+    case export
 }
 
 public struct Interpretation: Equatable, Sendable {
@@ -127,6 +129,7 @@ public struct IntentInterpreter: Sendable {
         // Trying a few, and choosing between them, is the app's own to do: Claude isn't asked, whatever the order.
         let own = parseAudition(transcript, song: context.song, lastTrackId: context.it, isTrying: context.isTrying).map(OwnRequest.audition)
             ?? parseQuestion(transcript).map(OwnRequest.question)
+            ?? (asksForExport(transcript) ? .export : nil)
         if let own {
             return Interpretation(intent: Intent(reply: "", ops: []), own: own, source: .rules(problem: nil), duration: clock.now - started)
         }

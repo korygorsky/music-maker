@@ -25,10 +25,11 @@ public enum SongRender {
     ///   - seconds: how much of the song to render; nil renders it through once (a song with no sections:
     ///     its loop twice, so parts that vary between passes are heard).
     ///   - library: where recorded instruments come from; nil plays every instrument's synth patch.
+    ///   - givingWay: render in short stretches, letting the app's own work run between them.
     ///   - solo: a track's id, to hear that part alone, at the place and under the make-up it has in the
     ///     whole song. The master still reacts to what it's given, so it isn't exactly its share of the mix.
     public static func render(
-        _ song: Song, takes: [MelodyTake] = [], seconds: Double? = nil, library: SampleLibrary?, solo: String? = nil
+        _ song: Song, takes: [MelodyTake] = [], seconds: Double? = nil, library: SampleLibrary?, solo: String? = nil, givingWay: Bool = false
     ) async throws -> AVAudioPCMBuffer {
         var heard = song
         heard.playing = true
@@ -42,7 +43,31 @@ public enum SongRender {
         let sound = SongSound(song: heard, takes: takes)
         let engine = try await engine(playing: sound.tracks, source: sound.source, bpm: heard.bpm, for: length, library: library)
         engine.makeup = makeup
-        return try engine.render(seconds: engine.startLead + length + tail)
+        let total = engine.startLead + length + tail
+        return givingWay ? try await renderGivingWay(engine, seconds: total) : try engine.render(seconds: total)
+    }
+
+    /// The same audio, rendered a couple of seconds at a time with a pause between, so an app that is playing
+    /// and drawing while a whole song is rendered isn't held up by it.
+    private static func renderGivingWay(_ engine: AudioEngine, seconds: Double) async throws -> AVAudioPCMBuffer {
+        var whole: AVAudioPCMBuffer?
+        var left = seconds
+        while left > 0 {
+            let slice = try engine.render(seconds: min(2, left))
+            guard slice.frameLength > 0 else { break }
+            left -= Double(slice.frameLength) / slice.format.sampleRate
+            if whole == nil {
+                whole = AVAudioPCMBuffer(pcmFormat: slice.format, frameCapacity: AVAudioFrameCount((seconds + 4) * slice.format.sampleRate))
+            }
+            guard let whole, whole.frameLength + slice.frameLength <= whole.frameCapacity else { break }
+            for channel in 0..<Int(slice.format.channelCount) {
+                (whole.floatChannelData![channel] + Int(whole.frameLength)).update(from: slice.floatChannelData![channel], count: Int(slice.frameLength))
+            }
+            whole.frameLength += slice.frameLength
+            await Task.yield()
+        }
+        guard let whole else { return try engine.render(seconds: 0) }
+        return whole
     }
 
     /// An offline engine about to play these parts from the first bar, their notes stopping after `length`

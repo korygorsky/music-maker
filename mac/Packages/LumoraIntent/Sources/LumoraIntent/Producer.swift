@@ -28,6 +28,8 @@ public struct Turn: Sendable {
     public var notice: String?
     /// A take to record now. Nil when none was asked for, or when the sentence also opened or started a song.
     public var record: RecordRequest?
+    /// The song was asked for as a file: the app renders and writes it, and says where it went.
+    public var exports = false
 }
 
 @MainActor
@@ -85,6 +87,7 @@ public final class Producer {
             case .audition(let request): audition(request)
             case .question(.whatToSay): "You could say " + sentenceList(youCouldSay(session.song, it: session.itTrackId, pointed: session.pointed, isTrying: session.trying != nil).map { "“\($0)”" })
             case .question(.whatsMissing): whatsMissing(in: session.song).line
+            case .export: session.song.tracks.contains { !$0.muted } ? "Making the file" : "There's nothing to export yet"
             }
             applied = session.apply(said: text, intent: Intent(reply: answer, ops: []))
         } else { switch intent.songCommand?.meaning {
@@ -114,7 +117,8 @@ public final class Producer {
             songEvent: songEvent,
             changes: session.generation == generation ? nameChanges(from: songBefore, to: session.song) : [],
             notice: notice,
-            record: record
+            record: record,
+            exports: interpretation.own == .export && session.song.tracks.contains { !$0.muted }
         )
     }
 

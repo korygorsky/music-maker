@@ -128,12 +128,17 @@ struct Rig {
     let scheduler = ManualScheduler()
     let studio: Studio
 
+    /// Where this rig's exports go: its own folder, gone with the test's temporary files.
+    let exports = FileManager.default.temporaryDirectory.appending(path: "lumora-test-exports-\(UUID().uuidString)", directoryHint: .isDirectory)
+
     init(store: KeyValueStore = MemoryStore(), claude: FakeClaude = FakeClaude()) throws {
         self.store = store
         engine = try AudioEngine(mode: .offline, library: nil)
         let (recognizer, scheduler) = (recognizer, scheduler)
-        studio = Studio(.init(store: store, engine: engine, microphone: mic, recognizer: { _ in recognizer }, claude: claude,
-                              scheduler: scheduler, clock: { MainActor.assumeIsolated { scheduler.now } }))
+        var parts = Studio.Parts(store: store, engine: engine, microphone: mic, recognizer: { _ in recognizer }, claude: claude,
+                                 scheduler: scheduler, clock: { MainActor.assumeIsolated { scheduler.now } })
+        parts.exports = exports
+        studio = Studio(parts)
     }
 
     /// Lets work already under way (a sentence being read, the mic opening) finish.
