@@ -38,6 +38,15 @@ public struct TokenUsage: Equatable, Sendable {
         self.cachedInput = cachedInput
         self.output = output
     }
+
+    static func + (a: TokenUsage, b: TokenUsage) -> TokenUsage {
+        TokenUsage(input: a.input + b.input, cachedInput: a.cachedInput + b.cachedInput, output: a.output + b.output)
+    }
+}
+
+extension Intent {
+    /// No edit, no song command and not a word of reply.
+    var saysNothing: Bool { ops.isEmpty && songCommand == nil && reply.isEmpty }
 }
 
 /// Why Claude gave no answer. `message` is what the app shows ("Claude unavailable (…)").

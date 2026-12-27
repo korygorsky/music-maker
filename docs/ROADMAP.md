@@ -138,16 +138,19 @@ In this order; items 5 to 7 can run side by side once 4 is in.
 1. *Dials under the words.* Each part gets busier/simpler, harder/gentler, fills, feel and one shared
    swing; the key gets a darker/brighter dial; chords are stored relative to the key with a
    plain/rich dial. Research items 3 and 6, with its table of plain words as the map.
-   *Built 2026-12-26, with one part parked.* The dials play, the offline rules turn them from every plain
-   word in the table's first six rows, and Claude turns them in the compact answer format (14 of 14
-   cases). The format the app uses can't: its schema is at the size Claude accepts, and four more
-   numbers were refused. Until the app moves to the compact format (it needs a whole-set run to
-   decide, about $3) or room is made, Claude in the app reaches darker/brighter, richer/plainer
-   chords and swing only; it is told the dials are there and not its to set, and a part keeps them
-   when Claude edits it. The shared swing is not a value of its own: "swing it" gives every part the
+   *Built 2026-12-26; the parked part done 2026-12-27.* The dials play, the offline rules turn them from
+   every plain word in the table's first six rows, and Claude turns them (14 of 14 cases). The app
+   moved to the compact answer format for it (LUM-37): the old format's schema was at the size Claude
+   accepts and four more numbers were refused. The whole set, asked as the app asks (compact, shared
+   cache): 77 of 83, where the old format reaches 69 because it can't answer the dials cases. Four of
+   the six misses are answers with nothing in them, which the app asks for once more when the offline
+   rules can see a request in the sentence (two such sentences, asked again four times each, were
+   right every time); one ran to the token limit; one answered "take that out" with an
+   undo. The cached opening must not be answered with a made-up empty answer: with one, 14 of 83
+   came back empty. The old format stays in the code for the tests' recorded requests and to measure
+   against; taking it out is LUM-37's follow-up. The shared swing is not a value of its own: "swing it" gives every part the
    same swing, a part that joins a band swinging alike swings with it, and a part named afterwards
-   is still its own to set. (Claude in the app swings the drums: every part at once was too long
-   an answer in its format.) Chords are still stored as written, not relative to the key.
+   is still its own to set. Chords are still stored as written, not relative to the key.
 2. *Auditions.* "Try a few" for any part, sound, chord loop or groove. Pick by voice or by click.
    *Built.* Three versions in turn, a pass of the loop each from its top. The song itself is not
    changed until one is kept; any other change ends the try with none kept. The rules read it, so
@@ -225,8 +228,9 @@ door back into a tool for people who already know music.
   carries the wait.
 - Not taken: Haiku for routine sentences. It is twice as fast but answers "like a night drive" with a question
   and missed a chord key; there is no cheap way to tell a routine sentence from a hard one before asking.
-- Still open, and the real lever: fewer tokens out (the compact format, LUM-37, now cheap to re-test), and
-  acting on the answer as it streams.
+- Taken 2026-12-27: the compact format (LUM-37). Median 1.6 s a sentence on the whole set, 0.9 ¢ a sentence
+  with the cache.
+- Still open: acting on the answer as it streams.
 
 ## 7. Designs settled before building
 
@@ -398,7 +402,8 @@ Each item has a check I can run alone. The last column is what only Kory can jud
 **Given by Kory on 2026-12-26**
 
 1. Leave to review, fix and merge Lumora pull requests.
-2. Leave to use the Console sign-in on this Mac for the test set, up to $20 in total.
+2. Leave to use the Console sign-in on this Mac for the test set, up to $25 in total (raised from $20
+   on 2026-12-26).
 
 **Still needed, when phase 4 comes:** his yes to each sample source.
 

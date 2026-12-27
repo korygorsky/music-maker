@@ -122,6 +122,8 @@ struct CompactAnswer: Decodable {
             }
         }
 
+        /// A change to a part that isn't there is left out, not read as adding it: a part taken out by the edit
+        /// before must stay out.
         private mutating func setOnPart(_ edit: Edit) {
             guard let index = index(of: edit.on) else { return notes.append("no part called \(edit.on)") }
             tracks[index] = changed(tracks[index], by: edit.set)

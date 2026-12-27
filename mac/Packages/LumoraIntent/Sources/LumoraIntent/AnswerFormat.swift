@@ -6,11 +6,12 @@ import FoundationModels
 import LumoraCore
 
 public enum AnswerFormat: String, Sendable, CaseIterable {
-    /// One flat edit with a field per kind; a changed track is sent back whole. What the app uses.
+    /// One flat edit with a field per kind; a changed track is sent back whole. What the web app used and the
+    /// app used until 2026-12-27. It can't set a part's dials: its schema is at the size Claude accepts. Kept
+    /// for the recorded requests and answers the tests hold, and to measure against (`lumora-eval --format full`).
     case full
-    /// Only what changes: a part and the fields to change on it. Faster and shorter, but when measured it now
-    /// and then answered a plain request with nothing at all (pull request 16 has the numbers), so it is not
-    /// the default. `lumora-eval --format compact` measures it again.
+    /// Only what changes: a part and the fields to change on it. What the app uses: faster, shorter, and it
+    /// sets the dials. Now and then it answers a plain request with nothing at all (see `IntentInterpreter`).
     case compact
 
     var instructions: String {

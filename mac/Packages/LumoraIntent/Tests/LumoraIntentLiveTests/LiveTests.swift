@@ -94,7 +94,7 @@ struct LiveTests {
 
     @Test func `Claude answers through the package`() async throws {
         let auth = try #require(Live.auth, "set LUMORA_LIVE_BEARER or ANTHROPIC_API_KEY")
-        let interpreter = IntentInterpreter(transport: ClaudeTransport(.init(auth: auth)))
+        let interpreter = IntentInterpreter(transport: ClaudeTransport(.init(auth: auth, maxTokens: 8000, format: .full)))
         let answer = try await interpreter.check().get()
         #expect(answer.intent.ops.isEmpty)
     }
@@ -108,7 +108,7 @@ struct LiveTests {
         var coldStarts: [String: Double] = [:]
 
         for model in models {
-            let transport = ClaudeTransport(.init(model: model, auth: auth))
+            let transport = ClaudeTransport(.init(model: model, auth: auth, maxTokens: 8000, format: .full))
             // The first call after a quiet spell pays for compiling the schema's grammar and opening the
             // connection; it's reported apart from the ten.
             let cold = ContinuousClock.now

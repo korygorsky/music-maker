@@ -1,14 +1,14 @@
 // Runs the test set and says how it went.
 //   swift run lumora-eval                          the offline rules: free, no network
 //   swift run lumora-eval --models opus5_5         Claude; needs LUMORA_LIVE_BEARER or ANTHROPIC_API_KEY
-//       [--format compact] [--warm] [--rounds 3] [--cap 4.00] [--group feelings] [--case feel-01] [--out report.json] [--show-held]
+//       [--format full] [--warm] [--rounds 3] [--cap 4.00] [--group feelings] [--case feel-01] [--out report.json] [--show-held]
 //   swift run lumora-eval --keep-baseline          also writes the pass counts into Resources/baseline.json
 //   swift run lumora-eval --rescore report.json    checks a saved run's answers again; asks nobody, costs nothing
 //   swift run lumora-eval --kory [--models opus5_5] says the sentences in Resources/kory.txt and prints what each did
 //   swift run lumora-eval song "make it disco" "bring in a bass line"     prints the song those sentences make,
 //                                                                         to paste into cases.json as a start
 // Every call to Claude is written to ~/Library/Application Support/LumoraDev/eval-spend.jsonl as it's made, one
-// file for every checkout, and a run that could take the total past --budget (20 USD unless given) doesn't start.
+// file for every checkout, and a run that could take the total past --budget (25 USD unless given) doesn't start.
 import ClaudeForFoundationModels
 import Foundation
 import LumoraCore
@@ -25,7 +25,7 @@ struct Options {
     var models: [(model: ClaudeModel, price: Price)] = []
     var rounds = 1
     var cap = 4.0
-    var budget = 20.0
+    var budget = 25.0
     var group: String?
     var only: String?
     var out: String?
@@ -34,7 +34,7 @@ struct Options {
     var showHeld = false
     var keepBaseline = false
     var kory = false
-    var format = AnswerFormat.full
+    var format = AnswerFormat.compact
     /// Begin every request with the same opening, sent once first, so the instructions are read from the cache.
     var warm = false
 
@@ -164,7 +164,7 @@ func run() async throws {
         }
         let day = Date.now.formatted(.iso8601.year().month().day())
         for (model, price) in options.models {
-            let transport = ClaudeTransport(.init(model: model, auth: auth, format: options.format, cache: options.warm ? .shared(renews: false) : .perSentence))
+            let transport = ClaudeTransport(.init(model: model, auth: auth, maxTokens: options.format == .full ? 8000 : 2000, format: options.format, cache: options.warm ? .shared(renews: false) : .perSentence))
             let name = ([model.id] + (options.format == .full ? [] : [options.format.rawValue]) + (options.warm ? ["warm"] : [])).joined(separator: " ")
             if options.warm {
                 // Charged like a sentence: Price already takes input that wasn't read from the cache as written to it.
