@@ -13,7 +13,7 @@ struct PointingTests {
         parsePointed(line, song: song, section: section).map { ($0.reply, applyOps(song, $0.ops, takes: []).song) }
     }
 
-    @Test(arguments: ["drop the bass", "lose the bass here", "Mute the bass.", "take the bass line out... no, cut the bass"])
+    @Test(arguments: ["drop the bass", "lose the bass here", "Mute the bass.", "take the bass line out", "no bass in this part", "please cut the bass"])
     func `a part dropped while a section is pointed at sits out that section, and stays in the song`(line: String) throws {
         let (reply, song) = try #require(Self.after(line, section: Self.full))
         #expect(song.sections[Self.full].silent == ["bass"] && song.tracks == Self.song.tracks)
@@ -49,6 +49,11 @@ struct PointingTests {
     @Test(arguments: [
         "make it faster", "more reverb on the bass", "add an arp", "make the bass busier", "try a few bass lines", "bring the bass back",
         "what's missing?", "loop this forever and add strings", "nice",
+        // More than the place: an effect, a pitch, another change, the whole song.
+        "cut the reverb on the bass", "drop the bass an octave", "lose the delay on the keys", "make the bass cut through",
+        "don't drop the bass", "drop the beat", "drop the bass and add an arp", "cut the strings and make the keys louder",
+        "drop the bass from the whole thing", "drop the bass completely", "drop the bass in the choruses", "mute the keys in the break down",
+        "keep playing", "repeat that again", "stay", "work on it later", "add a bass line", "put more bass in", "bring the energy back",
     ])
     func `a sentence that isn't about the section is read as it always was`(line: String) {
         #expect(parsePointed(line, song: Self.song, section: Self.full) == nil)
@@ -61,6 +66,22 @@ struct PointingTests {
         #expect(parsePointed("drop the bass from the whole song", song: Self.song, section: Self.full) == nil)
         // No such section, or no sections at all.
         #expect(parsePointed("drop the bass", song: Self.song, section: 99) == nil && parsePointed("loop this", song: Self.loop, section: 0) == nil)
+    }
+
+    @Test func `the last part playing in a section stays, and the answer says so`() throws {
+        var song = Self.song
+        let others = song.tracks.dropLast().map(\.id)
+        song.form?.sections[Self.full].silent = others
+        let last = song.tracks.last!.id
+        let intent = try #require(parsePointed("drop the \(last)", song: song, section: Self.full))
+        #expect(intent.ops.isEmpty && intent.reply.hasPrefix("Nothing else plays in the"))
+    }
+
+    @Test func `Claude is told what is pointed at, unless the sentence says which part itself`() {
+        for line in ["make it louder", "quieter", "turn it into an organ", "make it sound like a piano", "give it more voice", "make that bass thing brighter", "change the key"] {
+            #expect(said(line, pointingAt: "keys") == "\(line) (said while pointing at the keys part)")
+        }
+        for line in ["make the bass louder", "More reverb on the drums.", "add a piano"] { #expect(said(line, pointingAt: "keys") == line) }
     }
 
     @Test func `you could say follows what is pointed at, and every sentence of it does something there`() throws {
@@ -110,8 +131,10 @@ struct PointingSessionTests {
         #expect(session.pointed == nil && session.itTrackId == "keys")
         #expect(session.point(at: .part("bass")) == .part("bass") && session.itTrackId == "bass" && told == 1)
         #expect(session.point(at: .section(1)) == .section(1) && session.itTrackId == "keys")
-        #expect(session.point(at: .section(1)) == nil && session.pointed == nil)
-        #expect(session.point(at: .part("tuba")) == nil && session.point(at: .section(40)) == nil)
+        // The same again changes nothing and tells no one; nothing, or something that isn't there, lets go.
+        #expect(session.point(at: .section(1)) == .section(1) && told == 2)
+        #expect(session.point(at: nil) == nil && session.pointed == nil && told == 3)
+        #expect(session.point(at: .part("tuba")) == nil && session.point(at: .section(40)) == nil && told == 3)
         // Pointing isn't a change to the song.
         #expect(session.changes == ["louder keys"] && session.song.tracks[1] == PointingTests.song.tracks[1])
         // It outlasts a sentence, and ends when what it points at goes, or the song does.
@@ -120,9 +143,22 @@ struct PointingSessionTests {
         #expect(session.itTrackId == "bass")
         session.apply(said: "no bass", intent: Intent(reply: "", ops: [Op(.removeTrack, trackId: "bass")]))
         #expect(session.pointed == nil)
+        // Let go is let go: the part coming back doesn't bring the pointing back.
         session.undo()
+        #expect(session.song.tracks.contains { $0.id == "bass" } && session.pointed == nil)
+        // A section is pointed at by its place, so a new shape for the song ends it; a change inside it doesn't.
+        session.point(at: .section(2))
+        var sections = session.song.sections
+        sections[2].silent = ["bass"]
+        session.apply(said: "no bass there", intent: Intent(reply: "", ops: [Op(.setSections, sections: sections)]))
+        #expect(session.pointed == .section(2))
+        session.apply(said: "an intro first", intent: Intent(reply: "", ops: [Op(.setSections, sections: [sections[0]] + sections)]))
+        #expect(session.pointed == nil)
+        session.undo()
+        #expect(session.pointed == nil)
         session.point(at: .section(2))
         session.apply(said: "one loop", intent: Intent(reply: "", ops: [Op(.setSections, sections: [])]))
+        session.undo()
         #expect(session.pointed == nil)
         session.point(at: .part("keys"))
         session.load(PointingTests.loop, takes: [])

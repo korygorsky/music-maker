@@ -205,6 +205,7 @@ public func whatsMissing(in song: Song) -> Suggestion {
 /// "what can I say?". Every one is a sentence the offline rules understand. `it` is the part "it" means: the one
 /// pointed at, else the one changed last.
 public func youCouldSay(_ song: Song, it: String?, pointed: Pointed? = nil, isTrying: Bool) -> [String] {
+    let it = pointed?.part ?? it
     if isTrying { return ["the second one", "none of them", "some more"] }
     if song.tracks.isEmpty { return ["give me a disco beat", "add some chords", "add a bass line"] }
     let part = it.flatMap { id in song.tracks.first { $0.id == id } } ?? song.tracks[0]

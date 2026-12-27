@@ -160,7 +160,7 @@ public final class Studio {
     }
 
     private func connect() {
-        session.subscribe { [weak self] _ in self?.sync() }
+        session.subscribe { [weak self] in self?.sync(soundToo: $0 != .point) }
         takes.routeSpeech = { [weak self] in self?.speech.setRoute($0) }
         takes.onEnd = { [weak self] in self?.showListenState() }
         takes.onSinging = { [weak self] in self?.playback.hold($0) }
@@ -225,24 +225,21 @@ public final class Studio {
 
     /// Everything that shows or plays the session catches up with it. Before Start nothing is shown or playing
     /// yet (a resumed song loads then); start() syncs once the sound is up.
-    private func sync() {
+    /// `soundToo` false: only what is pointed at changed, so what's playing is left alone.
+    private func sync(soundToo: Bool = true) {
         guard isStarted else { return }
         let song = session.heard
-        playback.update(song, takes: session.takes)
+        if soundToo { playback.update(song, takes: session.takes) }
         tapButton.showTempo(song.bpm)
         isPlaying = song.playing
-        let (part, section): (String?, Int?) = switch session.pointed {
-        case .part(let id): (id, nil)
-        case .section(let index): (nil, index)
-        case nil: (nil, nil)
-        }
+        let (part, section) = (session.pointed?.part, session.pointed?.section)
         chips.show(song, pointed: part)
         strip.show(song, pointed: section)
         playback.tunnel.point(at: part)
         stream.showSession(song, section: strip.sectionText)
         let hints = youCouldSay(session.song, it: session.itTrackId, pointed: session.pointed, isTrying: session.trying != nil)
         if hints != self.hints { self.hints = hints }
-        let about = part ?? section.map { strip.map.parts[$0].label }
+        let about = part ?? section.flatMap { strip.map.parts.indices.contains($0) ? strip.map.parts[$0].label : nil }
         if about != pointedName { pointedName = about }
         paceTrying()
     }
@@ -417,23 +414,30 @@ public final class Studio {
     }
 
     /// A part's lane was clicked: it is what "it" means from now on. Clicked again, it's let go.
-    public func point(atPart id: String) { point(at: .part(id), called: id) }
+    public func point(atPart id: String) {
+        if session.pointed == .part(id) { letGo() } else { point(at: .part(id), called: id) }
+    }
 
-    /// A section was clicked on the strip: "drop the bass" and "loop this" mean there. Clicked again, it's let go.
-    /// A loop's chords can't be pointed at.
+    /// A section was clicked on the strip: "drop the bass" and "loop this" mean there, until it's let go. A click
+    /// on the strip is also how to jump, so one on the section already pointed at changes nothing. A loop's chords
+    /// can't be pointed at.
     public func point(atBar bar: Int) {
         guard strip.map.isSong else { return }
         let part = strip.map.part(atBar: Double(bar))
         point(at: .section(part.id), called: part.label)
     }
 
+    /// Stops pointing: sentences are about the whole song again.
+    public func letGo() {
+        guard let name = pointedName, session.point(at: nil) == nil else { return }
+        stream.log("point.clear", StreamField("at", .string(name)))
+        status.answer("No longer pointing at the \(name)")
+    }
+
     private func point(at target: Pointed, called name: String) {
-        guard isStarted, !takes.isSinging else { return }
-        let was = session.pointed
-        let now = session.point(at: target)
-        guard now != was else { return }
-        stream.log(now == nil ? "point.clear" : "point.at", StreamField("at", .string(name)))
-        status.answer(now == nil ? "No longer pointing at the \(name)" : "Pointing at the \(name): what you say next is about it")
+        guard isStarted, !takes.isSinging, session.pointed != target, session.point(at: target) == target else { return }
+        stream.log("point.at", StreamField("at", .string(name)))
+        status.answer("Pointing at the \(name): what you say next is about it")
     }
 
     /// A chip was clicked: that track goes quiet, or comes back.

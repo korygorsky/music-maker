@@ -161,7 +161,11 @@ import Testing
         #expect(await producer.say("what can I say?").answer.contains("“the second one”"))
         // Let go, a sentence is sent as it was said.
         _ = await producer.say("none of them")
-        session.point(at: .part("bass"))
+        // Keeping the song is about the song: its name is sent as it was said.
+        _ = await producer.say("save this as sunset")
+        #expect(transport.requests.filter { $0.transcript.hasPrefix("save") }.allSatisfy { $0.transcript == "save this as sunset" })
+        #expect(session.pointed == .part("bass"))
+        session.point(at: nil)
         _ = await producer.say("make it brighter")
         #expect(session.pointed == nil && transport.requests.last?.transcript == "make it brighter")
     }
@@ -184,7 +188,7 @@ import Testing
         #expect(await producer.say("loop this").answer == "Looping the \(name)" && session.song.form?.looping == full)
         #expect(await producer.say("bring the bass back").answer == "bass back in the \(name)")
         // Let go, the same words mean the song again.
-        session.point(at: .section(full))
+        session.point(at: nil)
         _ = await producer.say("drop the bass")
         #expect(session.song.tracks.map(\.id) == ["drums", "keys"])
     }

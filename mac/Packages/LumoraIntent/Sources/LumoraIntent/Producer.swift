@@ -52,11 +52,6 @@ public final class Producer {
     /// the one before it left it, and the app shows them in that order too.
     public func say(_ text: String) async -> Turn {
         let generation = session.generation
-        let (pointedPart, pointedSection): (String?, Int?) = switch session.pointed {
-        case .part(let id): (id, nil)
-        case .section(let index): (nil, index)
-        case nil: (nil, nil)
-        }
         let context = SpeechContext(
             song: session.song,
             takes: session.takes,
@@ -64,8 +59,7 @@ public final class Producer {
             lastTrackId: session.lastTrackId,
             library: library.view(current: document.name),
             isTrying: session.trying != nil,
-            pointedPart: pointedPart,
-            pointedSection: pointedSection
+            pointed: session.pointed
         )
         let interpretation = await interpreter.interpret(text, context: context)
 

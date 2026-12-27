@@ -81,7 +81,7 @@ public struct EvalSet: Sendable {
 
     /// What the app would hold when the case's sentence is said.
     public func context(for c: EvalCase) -> SpeechContext {
-        SpeechContext(song: songs[c.from]!, takes: [], recent: c.recent, lastTrackId: c.last, library: LibraryView(current: "Untitled", saved: c.saved), pointedPart: c.pointed)
+        SpeechContext(song: songs[c.from]!, takes: [], recent: c.recent, lastTrackId: c.last, library: LibraryView(current: "Untitled", saved: c.saved), pointed: c.pointed.map(Pointed.part))
     }
 
     /// The sentences in kory.txt, as cases that pass whenever they're answered: "song | sentence", or a

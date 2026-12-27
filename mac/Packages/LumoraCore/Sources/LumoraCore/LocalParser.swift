@@ -553,10 +553,7 @@ private func formRequest(_ text: String, song: Song, leavingOut tracks: [String]
         return (Op(.setSections, sections: sections), "\(tracks.joined(separator: ", ")) out of the \(sections[first].name)", true)
     }
     if let match = sectionAfter(stayOn, song)?.exec(text), let index = sectionsMeant(match, song).first {
-        let name = song.sections[index].name
-        // "verse 2": how an edit names the second section called verse.
-        let nth = song.sections[...index].filter { $0.name == name }.count
-        return (Op(.loopSection, section: nth > 1 ? "\(name) \(nth)" : name), "looping the \(name)", false)
+        return (Op(.loopSection, section: sectionName(index, in: song)), "looping the \(song.sections[index].name)", false)
     }
     if song.form != nil, playThroughWords.test(text) { return (Op(.loopSection, section: nil), "the whole song", false) }
     guard arrangeWords.test(text), song.tracks.contains(where: { !$0.muted }) else { return nil }

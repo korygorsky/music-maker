@@ -115,6 +115,13 @@ private struct HintsView: View {
         let size = stage.clamp(10, 0.8, 14)
         HStack(spacing: 8) {
             Text(studio.pointedName.map { "ABOUT THE \($0.uppercased()), YOU COULD SAY" } ?? "YOU COULD SAY").font(.system(size: size, design: .monospaced)).foregroundStyle(Theme.dim)
+            if let name = studio.pointedName {
+                Button("let go", action: studio.letGo)
+                    .buttonStyle(.plain)
+                    .font(.system(size: size, design: .monospaced))
+                    .foregroundStyle(Theme.hot)
+                    .help("Stop pointing at the \(name)")
+            }
             ForEach(studio.hints, id: \.self) { hint in
                 Button("“\(hint)”") { studio.submit(hint) }
                     .buttonStyle(.plain)
@@ -164,7 +171,7 @@ private struct TracksView: View {
     var body: some View {
         WrappingRow(spacing: 6) {
             ForEach(studio.chips.chips) { chip in
-                ChipView(chip: chip) { studio.toggleTrack(chip.id) }
+                ChipView(chip: chip, toggle: { studio.toggleTrack(chip.id) }, point: { studio.point(atPart: chip.id) })
                     .transition(.opacity.combined(with: .offset(y: 8)))
             }
         }
@@ -177,6 +184,7 @@ private struct TracksView: View {
 private struct ChipView: View {
     let chip: TrackChip
     let toggle: () -> Void
+    let point: () -> Void
     @Environment(\.stage) private var stage
     @State private var hovering = false
 
@@ -206,6 +214,7 @@ private struct ChipView: View {
         .help(chip.isMuted ? "Bring back the \(chip.id)" : "Mute the \(chip.id)")
         .accessibilityLabel("\(chip.id), \(chip.instrument)\(chip.isPointed ? ", pointed at" : "")")
         .accessibilityAddTraits(chip.isMuted ? [] : .isSelected)
+        .accessibilityAction(named: chip.isPointed ? "Stop pointing at it" : "Point at it") { point() }
     }
 }
 

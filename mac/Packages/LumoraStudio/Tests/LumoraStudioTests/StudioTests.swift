@@ -259,6 +259,14 @@ struct StudioTests {
         rig.studio.point(atBar: second.startBar + 1)
         #expect(rig.studio.strip.pointed == second.id && rig.studio.pointedName == second.label)
         #expect(rig.studio.hints.first == "loop this")
+        // A click there again is only a jump; letting go is its own button.
+        let said = rig.studio.stream.entries.count
+        rig.studio.point(atBar: second.startBar)
+        #expect(rig.studio.strip.pointed == second.id && rig.studio.stream.entries.count == said)
+        rig.studio.letGo()
+        #expect(rig.studio.strip.pointed == nil && rig.studio.status.answer?.text == "No longer pointing at the \(second.label)")
+        rig.studio.letGo()
+        rig.studio.point(atBar: second.startBar)
         await rig.say("loop this")
         #expect(rig.studio.session.song.form?.looping == second.id && rig.studio.hints.first == "play the whole song")
         // The song gone back to a loop, there's no section left to point at.
