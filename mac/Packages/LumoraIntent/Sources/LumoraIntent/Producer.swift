@@ -21,6 +21,9 @@ public struct Turn: Sendable {
     public var answer: String
     /// The save, open or new song the sentence asked for, once it was carried out (nil when it failed).
     public var songEvent: SongEvent?
+    /// What the sentence did to the song, each change in plain words with its real term. Empty when it changed
+    /// nothing, or swapped the song for another.
+    public var changes: [NamedChange] = []
     /// Shown once, the first time Claude is unavailable: "Claude unavailable (…). Using offline rules."
     public var notice: String?
     /// A take to record now. Nil when none was asked for, or when the sentence also opened or started a song.
@@ -74,9 +77,14 @@ public final class Producer {
         var songEvent: SongEvent?
         let applied: (result: ApplyResult, before: Song)
         var record: RecordRequest?
-        if let request = interpretation.audition {
-            // Like taking a change back, trying a few is the whole request.
-            answer = audition(request)
+        let songBefore = session.song
+        if let own = interpretation.own {
+            // Like taking a change back, it is the whole request.
+            answer = switch own {
+            case .audition(let request): audition(request)
+            case .question(.whatToSay): "You could say " + sentenceList(youCouldSay(session.song, lastTrackId: session.lastTrackId, isTrying: session.trying != nil).map { "“\($0)”" })
+            case .question(.whatsMissing): whatsMissing(in: session.song).line
+            }
             applied = session.apply(said: text, intent: Intent(reply: answer, ops: []))
         } else { switch intent.songCommand?.meaning {
         case .history(let step):
@@ -103,9 +111,15 @@ public final class Producer {
             outcome: .applied(applied.result, before: applied.before),
             answer: answer,
             songEvent: songEvent,
+            changes: session.generation == generation ? nameChanges(from: songBefore, to: session.song) : [],
             notice: notice,
             record: record
         )
+    }
+
+    /// "a, b or c".
+    private func sentenceList(_ items: [String]) -> String {
+        items.count < 2 ? items.joined() : items.dropLast().joined(separator: ", ") + " or " + items[items.count - 1]
     }
 
     /// Carries out "try a few …" and the choice that follows, and says what is playing or what was kept.

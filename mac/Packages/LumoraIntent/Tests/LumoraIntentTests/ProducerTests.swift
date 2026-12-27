@@ -104,6 +104,39 @@ import Testing
         #expect(await producer.say("try a few sounds for the tuba").answer.hasPrefix("Trying 3 drums sounds")) // no tuba named as a part: the part changed last
     }
 
+    @Test func `what a sentence did is named in plain words with the real term, whoever read it`() async {
+        let drums = Track(.drums)
+        let producer = producer(ReplayTransport([
+            "give me drums": .answer(.reply("Drums in", [Op(.addTrack, track: drums)])),
+            "make it bounce": .answer(.reply("Bouncing", [Op(.updateTrack, track: drums.with { $0.swing = 0.3 }), Op(.setTempo, bpm: 100)])),
+            "nice": .answer(.reply("Thanks", [])),
+        ]))
+        #expect(await producer.say("give me drums").changes.map(\.plain) == ["Drums come in"])
+        let bounce = await producer.say("make it bounce")
+        #expect(bounce.answer == "Bouncing" && bounce.changes.map(\.line) == ["Slower: tempo 120 → 100 BPM", "Bouncier (drums): swing 0% → 30%"])
+        #expect(await producer.say("nice").changes.isEmpty)
+        // Taking it back names what went; keeping one of a few names what it was.
+        #expect(await producer.say("undo").changes.map(\.line) == ["Faster: tempo 100 → 120 BPM", "Straighter (drums): swing 30% → 0%"])
+        _ = await producer.say("try a few drum beats")
+        let kept = await producer.say("the second one")
+        #expect(kept.changes.count == 1 && kept.changes[0].line.hasPrefix("Plays a different part (drums): pattern "))
+        // Another song is not a change to this one.
+        #expect(await producer.say("new song").changes.isEmpty)
+    }
+
+    @Test func `what can I say, and what's missing, are answered by the app`() async {
+        let producer = producer(ReplayTransport(["add drums": .answer(.reply("In", [Op(.addTrack, track: Track(.drums))]))]))
+        let empty = await producer.say("what can I say?")
+        #expect(empty.answer == "You could say “give me a disco beat”, “add some chords” or “add a bass line”" && empty.interpretation.via.contains("rules"))
+        #expect(await producer.say("what's missing?").answer == "There's nothing playing yet. Try saying “give me a disco beat”")
+        _ = await producer.say("add drums")
+        #expect(await producer.say("What’s missing").answer == "The bottom is empty: there's no bass. Try saying “add a bass line”")
+        #expect(await producer.say("help").answer == "You could say “add a bass line”, “try a few drum beats” or “make it happier”")
+        _ = await producer.say("try a few drum beats")
+        #expect(await producer.say("what can I say").answer == "You could say “the second one”, “none of them” or “some more”")
+        #expect(session.trying != nil && session.recent.last?.reply.hasPrefix("You could say") == true)
+    }
+
     @Test func `edits sent along with an undo are dropped, and the conversation remembers what was taken back`() async {
         let drums = Op(.addTrack, track: Track(.drums))
         let producer = producer(ReplayTransport([

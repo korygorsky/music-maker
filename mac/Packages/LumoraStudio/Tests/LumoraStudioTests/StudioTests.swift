@@ -204,6 +204,27 @@ struct StudioTests {
         #expect(rig.studio.stream.entries.compactMap(\.event).suffix(2) == ["voice.prompt", "try.none"])
     }
 
+    @Test("the answer names what changed, and you-could-say follows the song")
+    func talksBack() async throws {
+        let rig = try Rig()
+        #expect(rig.studio.hints.isEmpty) // nothing is offered before Start
+        await rig.say("add some drums")
+        #expect(rig.studio.status.answer?.changes.count == 1 && rig.studio.status.answer?.changes.first?.hasPrefix("Drums come in: drums track: ") == true)
+        #expect(rig.studio.hints == ["add a bass line", "try a few drum beats", "make it happier"])
+        // A click on one says it.
+        await rig.say(rig.studio.hints[0])
+        #expect(rig.studio.session.song.tracks.map(\.role) == [.drums, .bass] && rig.studio.hints.first == "add some chords")
+        await rig.say("what's missing?")
+        #expect(rig.studio.status.answer?.text == "The middle is empty: nothing is playing the chords. Try saying “add some chords”")
+        #expect(rig.studio.status.answer?.changes == [])
+        await rig.say("try a few bass lines")
+        #expect(rig.studio.hints == ["the second one", "none of them", "some more"])
+        // An answer names three changes at most, and counts the rest.
+        await rig.say("add piano, strings, an arp, a lead and a pad")
+        let named = try #require(rig.studio.status.answer?.changes)
+        #expect(named.count <= StatusLine.changesShown + 1 && (named.count <= StatusLine.changesShown || named.last?.hasPrefix("and ") == true))
+    }
+
     @Test("a chip click mutes its track, and it comes back")
     func chipMute() async throws {
         let rig = try Rig()

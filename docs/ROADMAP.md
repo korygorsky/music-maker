@@ -149,8 +149,14 @@ In this order; items 5 to 7 can run side by side once 4 is in.
    is still its own to set. (Claude in the app swings the drums: every part at once was too long
    an answer in its format.) Chords are still stored as written, not relative to the key.
 2. *Auditions.* "Try a few" for any part, sound, chord loop or groove. Pick by voice or by click.
+   *Built.* Three versions in turn, a pass of the loop each from its top. The song itself is not
+   changed until one is kept; any other change ends the try with none kept. The rules read it, so
+   Claude is never asked.
 3. *The producer talks back.* Names each change with its real term; "you could say" follows the
    selection; "what can I say?"; "what's missing?" with one suggestion to try.
+   *Built.* Changes are named from what differs in the song before and after, so it is the same
+   whoever read the sentence. "You could say" follows the song and the part changed last, not a
+   selection: there is no selection until pointing.
 4. *Pointing.* Click a lane, a section or drag across bars, then speak.
 5. *Start from a feeling.* "Something for a rainy Sunday" gives a playing loop within ten seconds, and
    the first run walks a new person from that to a full song.

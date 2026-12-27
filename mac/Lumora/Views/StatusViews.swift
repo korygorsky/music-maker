@@ -64,29 +64,38 @@ struct CaptionView: View {
     }
 }
 
-/// The last answer, for four and a half seconds.
+/// The last answer, for four and a half seconds, and longer when it names what changed.
 struct AnswerView: View {
     let status: StatusLine
     @Environment(\.stage) private var stage
     @State private var isShown = false
 
     var body: some View {
-        Text(status.answer?.text ?? "")
-            .font(.system(size: stage.clamp(16, 1.7, 30), weight: .semibold))
+        VStack(alignment: .trailing, spacing: 4) {
+            if let text = status.answer?.text, !text.isEmpty {
+                Text(text).font(.system(size: stage.clamp(16, 1.7, 30), weight: .semibold))
+            }
+            // What it did, in plain words with the real term beside each.
+            ForEach(status.answer?.changes ?? [], id: \.self) { line in
+                Text(line).font(.system(size: stage.clamp(12, 1.1, 19), weight: .medium)).foregroundStyle(Theme.ink.opacity(0.8))
+            }
+        }
             .multilineTextAlignment(.trailing)
             .foregroundStyle(Theme.ink)
             .shadow(color: Theme.shadow.opacity(0.7), radius: 7, y: 2)
             .opacity(isShown ? 1 : 0)
             .offset(y: isShown ? 0 : -6)
             .onChange(of: status.answer) { _, answer in
-                if let answer { AccessibilityNotification.Announcement(answer.text).post() }
+                if let answer { AccessibilityNotification.Announcement(([answer.text] + answer.changes).filter { !$0.isEmpty }.joined(separator: ". ")).post() }
             }
             .task(id: status.answer?.id) {
                 guard status.answer != nil else { return }
                 isShown = false
                 withAnimation(.easeOut(duration: 0.36)) { isShown = true }
                 // Another answer cancels this: that one's own timing takes over.
-                guard (try? await Task.sleep(for: .seconds(3.4))) != nil else { return }
+                // A line for each change is more to read.
+                let reading = 3.4 + 1.5 * Double(status.answer?.changes.count ?? 0)
+                guard (try? await Task.sleep(for: .seconds(reading))) != nil else { return }
                 withAnimation(.easeIn(duration: 1.1)) { isShown = false }
             }
     }
