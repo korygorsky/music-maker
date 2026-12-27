@@ -5,7 +5,7 @@
 
 import Foundation
 
-private let roleWords: [(JSRegex, Role)] = [
+let roleWords: [(JSRegex, Role)] = [
     (JSRegex("\\bbass(?: ?line)?\\b"), .bass),
     (JSRegex("\\b(piano|keys|rhodes)\\b"), .keys),
     (JSRegex("\\barp\\w*"), .arp),
@@ -115,10 +115,13 @@ private let choirWord = JSRegex("\\bchoir\\b")
 private let lessOrNoOrDry = JSRegex("\\b(less|no|dry)\\b")
 private let lessOrNo = JSRegex("\\b(less|no)\\b")
 private let unmuteWords = JSRegex("\\bunmute\\b|\\bbring\\b.*\\bback\\b")
-private let removeWords = JSRegex("\\b(remove|drop|kill|lose|get rid of|cut|mute)\\b")
+let removeWords = JSRegex("\\b(remove|drop|kill|lose|get rid of|cut|mute)\\b")
 private let stopWords = JSRegex("^\\s*(stop|pause)\\b|\\bstop the (music|track|beat)\\b")
 private let playWords = JSRegex("^\\s*(play|start)\\b|\\bplay it\\b")
 private let apostrophes = JSRegex("[’']")
+
+/// A sentence as the rules read it: trimmed, lower case, straight apostrophes.
+func normalized(_ transcript: String) -> String { apostrophes.replace(JS.lowercase(JS.trim(transcript)), with: "'", all: true) }
 
 /// Effects and mix changes, said about one track: what's said, the change, and the reply's word for it.
 private let fxRules: [(JSRegex, @Sendable (inout Track, String) -> Void, String)] = [

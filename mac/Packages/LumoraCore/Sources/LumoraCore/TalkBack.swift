@@ -202,14 +202,28 @@ public func whatsMissing(in song: Song) -> Suggestion {
 }
 
 /// A few things that could be said right now, the likeliest first: what "you could say" shows, and the answer to
-/// "what can I say?". Every one is a sentence the offline rules understand.
-public func youCouldSay(_ song: Song, lastTrackId: String?, isTrying: Bool) -> [String] {
+/// "what can I say?". Every one is a sentence the offline rules understand. `it` is the part "it" means: the one
+/// pointed at, else the one changed last.
+public func youCouldSay(_ song: Song, it: String?, pointed: Pointed? = nil, isTrying: Bool) -> [String] {
     if isTrying { return ["the second one", "none of them", "some more"] }
     if song.tracks.isEmpty { return ["give me a disco beat", "add some chords", "add a bass line"] }
-    var out = [whatsMissing(in: song).say]
-    let part = lastTrackId.flatMap { id in song.tracks.first { $0.id == id } } ?? song.tracks[0]
+    let part = it.flatMap { id in song.tracks.first { $0.id == id } } ?? song.tracks[0]
     // "A few chords" is the chord loop, whatever the chords part plays.
-    if part.role == .chords { out.append("try a few chords") } else if !part.playsTake, let title = audition(.pattern(trackId: part.id), in: song)?.title { out.append("try a few \(title)") }
+    let aFew = part.role == .chords ? "try a few chords" : part.playsTake ? nil : audition(.pattern(trackId: part.id), in: song).map { "try a few \($0.title)" }
+    var out: [String]
+    switch pointed {
+    case .section(let index) where song.sections.indices.contains(index):
+        // About the place: stay on it, and who plays in it.
+        let silent = song.sections[index].silent.first { id in song.tracks.contains { $0.id == id } }
+        let playing = song.tracks.last { !song.sections[index].silent.contains($0.id) }
+        out = [song.form?.looping == index ? "play the whole song" : "loop this"]
+        out += [silent.map { "bring the \($0) back" }, playing.map { "drop the \($0.id)" }].compactMap { $0 }
+    case .part:
+        // About the part: it is "it".
+        out = [aFew, "make it louder", part.dials.complexity > 0 ? "make it simpler" : "make it busier"].compactMap { $0 }
+    default:
+        out = [whatsMissing(in: song).say] + [aFew].compactMap { $0 }
+    }
     out.append([.major, .lydian].contains(parseKey(song.key).mode) ? "make it sadder" : "make it happier")
     out.append(song.bpm < 150 ? "make it faster" : "make it slower")
     var seen = Set<String>()
@@ -232,7 +246,7 @@ private let whatsMissingWords = JSRegex(
 )
 
 public func parseQuestion(_ transcript: String) -> Question? {
-    let text = JSRegex("[’']").replace(JS.lowercase(JS.trim(transcript)), with: "'", all: true)
+    let text = normalized(transcript)
     if whatToSayWords.test(text) { return .whatToSay }
     if whatsMissingWords.test(text) { return .whatsMissing }
     return nil

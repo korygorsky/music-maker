@@ -167,7 +167,7 @@ public func placeWord(_ place: Int) -> String { ["first", "second", "third"][min
 /// "Try a few …", and while a few are playing, "the second one", "that one", "none of them", "some more". The
 /// app's own to carry out: Claude is never asked.
 public func parseAudition(_ transcript: String, song: Song, lastTrackId: String?, isTrying: Bool) -> AuditionRequest? {
-    let text = JSRegex("[’']").replace(JS.lowercase(JS.trim(transcript)), with: "'", all: true)
+    let text = normalized(transcript)
     if isTrying {
         if let found = keepByPlace.exec(text), let place = (found[1] ?? found[2]).flatMap({ places[$0] }) { return .keep(place) }
         if keepPlaying.test(text) { return .keepPlaying }

@@ -225,6 +225,47 @@ struct StudioTests {
         #expect(named.count <= StatusLine.changesShown + 1 && (named.count <= StatusLine.changesShown || named.last?.hasPrefix("and ") == true))
     }
 
+    @Test("a click on a lane points at that part, and one on a section at that section")
+    func pointing() async throws {
+        let rig = try Rig()
+        rig.studio.point(atPart: "drums") // nothing to point at before Start
+        #expect(rig.studio.pointedName == nil)
+        await rig.say("add some drums")
+        await rig.say("add a bass line")
+        rig.studio.point(atPart: "drums")
+        #expect(rig.studio.pointedName == "drums" && rig.studio.chips.chips.map(\.isPointed) == [true, false])
+        #expect(rig.studio.status.answer?.text == "Pointing at the drums: what you say next is about it")
+        #expect(rig.studio.hints == ["try a few drum beats", "make it louder", "make it busier"])
+        #expect(rig.studio.stream.entries.last?.event == "point.at")
+        // The part changed last was the bass; what's said now is about the drums.
+        await rig.say("make it busier")
+        #expect(rig.studio.session.song.tracks[0].dials.complexity > 0 && rig.studio.session.song.tracks[1].dials.complexity == 0)
+        #expect(rig.studio.hints.contains("make it simpler"))
+        // Another part takes the pointing over; the same one again lets go.
+        rig.studio.point(atPart: "bass")
+        #expect(rig.studio.chips.chips.map(\.isPointed) == [false, true])
+        rig.studio.point(atPart: "bass")
+        #expect(rig.studio.pointedName == nil && rig.studio.chips.chips.map(\.isPointed) == [false, false])
+        #expect(rig.studio.status.answer?.text == "No longer pointing at the bass" && rig.studio.stream.entries.last?.event == "point.clear")
+        rig.studio.point(atPart: "tuba")
+        #expect(rig.studio.pointedName == nil)
+
+        // A loop's chords can't be pointed at; a song's sections can.
+        rig.studio.point(atBar: 0)
+        #expect(rig.studio.strip.pointed == nil)
+        await rig.say("make it a song")
+        let map = rig.studio.strip.map
+        let second = try #require(map.parts.dropFirst().first)
+        rig.studio.point(atBar: second.startBar + 1)
+        #expect(rig.studio.strip.pointed == second.id && rig.studio.pointedName == second.label)
+        #expect(rig.studio.hints.first == "loop this")
+        await rig.say("loop this")
+        #expect(rig.studio.session.song.form?.looping == second.id && rig.studio.hints.first == "play the whole song")
+        // The song gone back to a loop, there's no section left to point at.
+        await rig.say("back to just the loop")
+        #expect(rig.studio.strip.pointed == nil && rig.studio.pointedName == nil)
+    }
+
     @Test("a chip click mutes its track, and it comes back")
     func chipMute() async throws {
         let rig = try Rig()

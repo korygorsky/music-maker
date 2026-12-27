@@ -52,13 +52,20 @@ public final class Producer {
     /// the one before it left it, and the app shows them in that order too.
     public func say(_ text: String) async -> Turn {
         let generation = session.generation
+        let (pointedPart, pointedSection): (String?, Int?) = switch session.pointed {
+        case .part(let id): (id, nil)
+        case .section(let index): (nil, index)
+        case nil: (nil, nil)
+        }
         let context = SpeechContext(
             song: session.song,
             takes: session.takes,
             recent: session.recent,
             lastTrackId: session.lastTrackId,
             library: library.view(current: document.name),
-            isTrying: session.trying != nil
+            isTrying: session.trying != nil,
+            pointedPart: pointedPart,
+            pointedSection: pointedSection
         )
         let interpretation = await interpreter.interpret(text, context: context)
 
@@ -82,7 +89,7 @@ public final class Producer {
             // Like taking a change back, it is the whole request.
             answer = switch own {
             case .audition(let request): audition(request)
-            case .question(.whatToSay): "You could say " + sentenceList(youCouldSay(session.song, lastTrackId: session.lastTrackId, isTrying: session.trying != nil).map { "“\($0)”" })
+            case .question(.whatToSay): "You could say " + sentenceList(youCouldSay(session.song, it: session.itTrackId, pointed: session.pointed, isTrying: session.trying != nil).map { "“\($0)”" })
             case .question(.whatsMissing): whatsMissing(in: session.song).line
             }
             applied = session.apply(said: text, intent: Intent(reply: answer, ops: []))

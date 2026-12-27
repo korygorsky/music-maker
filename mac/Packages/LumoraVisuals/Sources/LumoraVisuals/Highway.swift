@@ -45,6 +45,8 @@ struct Highway {
     /// The parts with a lane, left to right: those of every score on the road, in the order they came. A part
     /// keeps its lane while another arrives or leaves.
     private(set) var lanes: [String] = []
+    /// The part that's pointed at, if one is.
+    var pointed: String?
     /// Every note from `barsBehind` behind the line to `barsAhead` ahead, as of the last `move`.
     private(set) var marks: [Mark] = []
     /// What stands along the road ahead, in the order it comes: from the next bar line to `barsAhead` ahead.

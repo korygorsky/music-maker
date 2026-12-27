@@ -84,6 +84,7 @@ struct TunnelSimulation {
     mutating func advance(taking frame: TunnelInput.Frame, dt: Double) {
         bpm = frame.bpm
         look = frame.look
+        highway.pointed = frame.pointed
         energyTarget = frame.energy
         for note in frame.notes { apply(note) }
         for shown in frame.shown { highway.show(shown.score, shown.arrival) }

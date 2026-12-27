@@ -44,6 +44,8 @@ public final class Studio {
     public let status = StatusLine()
     public let hud = NoteHud()
     public let chips = TrackChips()
+    /// What is pointed at, as it's called: "bass", "verse". Nil when nothing is.
+    public private(set) var pointedName: String?
     /// A few things that could be said now, likeliest first. Empty before Start.
     public private(set) var hints: [String] = []
     /// The versions being tried, when a few are.
@@ -229,11 +231,19 @@ public final class Studio {
         playback.update(song, takes: session.takes)
         tapButton.showTempo(song.bpm)
         isPlaying = song.playing
-        chips.show(song)
-        strip.show(song)
+        let (part, section): (String?, Int?) = switch session.pointed {
+        case .part(let id): (id, nil)
+        case .section(let index): (nil, index)
+        case nil: (nil, nil)
+        }
+        chips.show(song, pointed: part)
+        strip.show(song, pointed: section)
+        playback.tunnel.point(at: part)
         stream.showSession(song, section: strip.sectionText)
-        let hints = youCouldSay(session.song, lastTrackId: session.lastTrackId, isTrying: session.trying != nil)
+        let hints = youCouldSay(session.song, it: session.itTrackId, pointed: session.pointed, isTrying: session.trying != nil)
         if hints != self.hints { self.hints = hints }
+        let about = part ?? section.map { strip.map.parts[$0].label }
+        if about != pointedName { pointedName = about }
         paceTrying()
     }
 
@@ -404,6 +414,26 @@ public final class Studio {
         guard isStarted, !takes.isSinging else { return }
         strip.jump(toBar: bar)
         stream.showSession(session.song, section: strip.sectionText)
+    }
+
+    /// A part's lane was clicked: it is what "it" means from now on. Clicked again, it's let go.
+    public func point(atPart id: String) { point(at: .part(id), called: id) }
+
+    /// A section was clicked on the strip: "drop the bass" and "loop this" mean there. Clicked again, it's let go.
+    /// A loop's chords can't be pointed at.
+    public func point(atBar bar: Int) {
+        guard strip.map.isSong else { return }
+        let part = strip.map.part(atBar: Double(bar))
+        point(at: .section(part.id), called: part.label)
+    }
+
+    private func point(at target: Pointed, called name: String) {
+        guard isStarted, !takes.isSinging else { return }
+        let was = session.pointed
+        let now = session.point(at: target)
+        guard now != was else { return }
+        stream.log(now == nil ? "point.clear" : "point.at", StreamField("at", .string(name)))
+        status.answer(now == nil ? "No longer pointing at the \(name)" : "Pointing at the \(name): what you say next is about it")
     }
 
     /// A chip was clicked: that track goes quiet, or comes back.

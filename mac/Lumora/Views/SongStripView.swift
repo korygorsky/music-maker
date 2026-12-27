@@ -14,7 +14,7 @@ struct SongStripView: View {
             GeometryReader { box in
                 let perBar = box.size.width / Double(max(1, map.totalBars))
                 ZStack(alignment: .topLeading) {
-                    PartsRow(map: map, perBar: perBar, height: box.size.height)
+                    PartsRow(map: map, pointed: studio.strip.pointed, perBar: perBar, height: box.size.height)
                     // Only this moves: drawn each frame while the music plays, and not at all while it doesn't.
                     TimelineView(.animation(paused: !studio.isPlaying)) { _ in
                         Playhead(map: map, bar: studio.strip.bar(), perBar: perBar, size: box.size)
@@ -52,8 +52,10 @@ struct SongStripView: View {
             .onChanged { drag in
                 draggingOver = min(map.totalBars - 1, max(0, Int(drag.location.x / max(1, width) * Double(map.totalBars))))
             }
-            .onEnded { _ in
+            .onEnded { drag in
                 if let draggingOver { studio.scrub(toBar: draggingOver) }
+                // A click, not a drag along it, also points at the section clicked.
+                if let draggingOver, abs(drag.translation.width) < 4 { studio.point(atBar: draggingOver) }
                 draggingOver = nil
             }
     }
@@ -62,6 +64,7 @@ struct SongStripView: View {
 /// The parts, each as wide as it is long. Redrawn when the song changes, not as it plays.
 private struct PartsRow: View {
     let map: SongMap
+    var pointed: Int?
     let perBar: Double
     let height: Double
     @Environment(\.stage) private var stage
@@ -70,6 +73,7 @@ private struct PartsRow: View {
         ZStack(alignment: .topLeading) {
             ForEach(map.parts) { part in
                 let isLooped = part.id == map.looping
+                let isPointed = map.isSong && part.id == pointed
                 let width = max(2, Double(part.bars) * perBar - 2)
                 Text(map.isSong ? part.label.uppercased() : part.label)
                     .font(.system(size: stage.clamp(9, 0.72, 13), design: .monospaced))
@@ -79,10 +83,10 @@ private struct PartsRow: View {
                     .padding(.horizontal, 7)
                     .opacity(width >= 30 ? 1 : 0)
                     .frame(width: width, height: height, alignment: .leading)
-                    .background(Theme.panel, in: .rect(cornerRadius: 6))
+                    .background(isPointed ? AnyShapeStyle(.white.opacity(0.22)) : AnyShapeStyle(Theme.panel), in: .rect(cornerRadius: 6))
                     .overlay {
                         RoundedRectangle(cornerRadius: 6)
-                            .strokeBorder(isLooped ? Theme.hot : .white.opacity(0.22), lineWidth: isLooped ? 1.5 : 1)
+                            .strokeBorder(isLooped ? Theme.hot : .white.opacity(isPointed ? 0.9 : 0.22), lineWidth: isLooped || isPointed ? 1.5 : 1)
                     }
                     .clipShape(.rect(cornerRadius: 6))
                     // While one section loops, the others are where the song isn't going.

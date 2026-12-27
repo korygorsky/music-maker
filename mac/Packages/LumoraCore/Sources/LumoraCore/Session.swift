@@ -26,6 +26,23 @@ public final class Session {
     public private(set) var recent: [Exchange] = []
     /// The track the last sentence changed, so "make it darker" knows what "it" is.
     public private(set) var lastTrackId: String?
+    /// What was clicked, while it's still in the song: what "it", "this" and "here" mean until it's let go.
+    public var pointed: Pointed? { pointing.flatMap { $0.isThere(in: song) ? $0 : nil } }
+    private var pointing: Pointed?
+    /// What "it" is: the part pointed at, else the part the last sentence changed.
+    public var itTrackId: String? {
+        if case .part(let id) = pointed { id } else { lastTrackId }
+    }
+
+    /// Points at a part or a section; at the one already pointed at, or at nothing, lets go. Returns what is
+    /// pointed at now.
+    @discardableResult
+    public func point(at target: Pointed?) -> Pointed? {
+        pointing = target == pointed || target?.isThere(in: song) != true ? nil : target
+        changed()
+        return pointing
+    }
+
     /// Changes whenever another song is loaded, so work started on the old song (a sentence still being
     /// interpreted) can tell it no longer applies.
     public private(set) var generation = 0
@@ -136,6 +153,7 @@ public final class Session {
         loaded.playing = true
         self.song = loaded
         trying = nil
+        pointing = nil
         entries = takes.map { ($0, serial()) }
         live = takes.map(\.id)
         recent = []
@@ -277,6 +295,7 @@ public final class Session {
     /// For development: put a song in place without going through a sentence.
     public func replaceSong(_ song: Song) {
         trying = nil
+        pointing = nil
         self.song = song
         changed()
     }

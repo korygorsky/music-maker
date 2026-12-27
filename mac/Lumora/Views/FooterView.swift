@@ -114,7 +114,7 @@ private struct HintsView: View {
     var body: some View {
         let size = stage.clamp(10, 0.8, 14)
         HStack(spacing: 8) {
-            Text("YOU COULD SAY").font(.system(size: size, design: .monospaced)).foregroundStyle(Theme.dim)
+            Text(studio.pointedName.map { "ABOUT THE \($0.uppercased()), YOU COULD SAY" } ?? "YOU COULD SAY").font(.system(size: size, design: .monospaced)).foregroundStyle(Theme.dim)
             ForEach(studio.hints, id: \.self) { hint in
                 Button("“\(hint)”") { studio.submit(hint) }
                     .buttonStyle(.plain)
@@ -196,7 +196,7 @@ private struct ChipView: View {
             .padding(.vertical, 5)
             .background(Theme.panel, in: .capsule)
             .overlay { Flash(count: chip.hits, duration: 0.25) }
-            .overlay { Capsule().strokeBorder(.white.opacity(hovering ? 0.6 : 0.22)) }
+            .overlay { Capsule().strokeBorder(chip.isPointed ? Theme.hot : .white.opacity(hovering ? 0.6 : 0.22), lineWidth: chip.isPointed ? 1.5 : 1) }
             .contentShape(.capsule)
         }
         .buttonStyle(.plain)
@@ -204,7 +204,7 @@ private struct ChipView: View {
         .opacity(chip.isMuted ? 0.35 : 1)
         .animation(.easeOut(duration: 0.25), value: chip.isMuted)
         .help(chip.isMuted ? "Bring back the \(chip.id)" : "Mute the \(chip.id)")
-        .accessibilityLabel("\(chip.id), \(chip.instrument)")
+        .accessibilityLabel("\(chip.id), \(chip.instrument)\(chip.isPointed ? ", pointed at" : "")")
         .accessibilityAddTraits(chip.isMuted ? [] : .isSelected)
     }
 }

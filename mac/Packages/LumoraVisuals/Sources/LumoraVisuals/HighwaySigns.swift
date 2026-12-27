@@ -53,14 +53,17 @@ extension Highway {
 
     static let laneNameRise: Float = 0.3
 
-    /// Each part's name standing over its lane at the line; a muted part's is dim. Nearer than the line is under
+    /// Each part's name standing over its lane at the line; a muted part's is dim, and one that's pointed at is
+    /// bigger than the rest. Nearer than the line is under
     /// the app's footer.
     private func laneNames(into labels: inout [Label]) {
         for (lane, part) in lanes.enumerated() {
             let (left, width) = edges(ofLane: lane)
             labels.append(Label(
                 text: Self.title(part), place: .world([left + width / 2, Self.roadY + Self.laneNameRise, Self.strikeZ]),
-                height: min(0.14, width * 0.22), color: SIMD4(repeating: isMuted(part) ? 0.3 : Glass.ink)
+                // The one pointed at stands taller; the others step back while it does.
+                height: min(0.14, width * 0.22) * (part == pointed ? 1.4 : 1),
+                color: SIMD4(repeating: isMuted(part) ? 0.3 : pointed == nil || part == pointed ? Glass.ink : Glass.ink * 0.55)
             ))
         }
     }
