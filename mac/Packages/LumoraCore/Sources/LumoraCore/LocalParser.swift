@@ -178,6 +178,11 @@ private func more(_ v: Double) -> Double { min(1, max(v + 0.35, 0.5)) }
 
 /// Reads a sentence with the offline rules: the edits it asks for, a reply, and maybe a song command.
 public func parseLocally(_ transcript: String, song: Song, context ctx: LocalContext) -> Intent {
+    // A feeling and nothing else, said to an empty song, is a whole loop.
+    parseFeeling(transcript, song: song) ?? parseParts(transcript, song: song, context: ctx)
+}
+
+private func parseParts(_ transcript: String, song: Song, context ctx: LocalContext) -> Intent {
     // Saving and loading come first and alone: "save this as disco jam" isn't a request for disco.
     if let command = parseSongCommand(transcript, library: ctx.library) {
         return Intent(reply: songReply(command), ops: [], songCommand: command)

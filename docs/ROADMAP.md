@@ -166,6 +166,10 @@ In this order; items 5 to 7 can run side by side once 4 is in.
    edits: nothing in a song can be changed by bar range yet.
 5. *Start from a feeling.* "Something for a rainy Sunday" gives a playing loop within ten seconds, and
    the first run walks a new person from that to a full song.
+   *Built.* Twelve feelings, each a tempo, a key, four chords and four or five parts. Said to an empty
+   song the rules build it at once, without Claude; with a part named ("a sad piano"), or once there
+   are parts, it is Claude's as before. The hints and the start screen lead with a feeling, and the
+   first hint each time leads on to a full song. Whether each loop suits its feeling is Kory's to hear.
 
 **Phase 4. A song that's yours**
 
