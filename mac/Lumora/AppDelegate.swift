@@ -19,6 +19,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationDidFinishLaunching(_ notification: Notification) {
         do {
             let studio = Studio(try parts())
+            // Show the file, unless nobody is watching this run.
+            if !options.isSilent { studio.onExport = { NSWorkspace.shared.activateFileViewerSelecting([$0]) } }
             let keyboard = Keyboard(studio: studio)
             let report = options.report.map { Report(studio: studio, file: $0) }
             let window = StageWindow.make(StageView(studio: studio, keyboard: keyboard, onStats: { report?.stats = $0 }))
@@ -45,12 +47,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         case .none: NoMicDriver()
         case .file(let file): try FileMicDriver(file: file)
         }
+        // A run with its own data folder keeps its files there too; otherwise Music, where songs are looked for.
+        // No Music folder is no reason not to start: asking for a file then says there's nowhere to put it.
+        let exports = options.dataFolder?.appending(path: "Exports", directoryHint: .isDirectory)
+            ?? (try? FileManager.default.url(for: .musicDirectory, in: .userDomainMask, appropriateFor: nil, create: true))?.appending(path: "Lumora", directoryHint: .isDirectory)
         return Studio.Parts(
             store: store,
             engine: try AudioEngine(silent: options.isSilent),
             microphone: microphone,
             recognizer: { mic in AnalyzerRecognizer { MicrophoneSpeechAudio(microphone: mic) } },
-            claude: claudeTransport(clientID: Bundle.main.object(forInfoDictionaryKey: "LumoraClaudeClientID") as? String ?? "")
+            claude: claudeTransport(clientID: Bundle.main.object(forInfoDictionaryKey: "LumoraClaudeClientID") as? String ?? ""),
+            exports: exports
         )
     }
 

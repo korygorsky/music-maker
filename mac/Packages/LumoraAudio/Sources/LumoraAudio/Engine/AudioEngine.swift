@@ -645,21 +645,45 @@ public final class AudioEngine {
         let total = AVAudioFrameCount(seconds * sampleRate)
         let out = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: total)!
         let chunk = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: 512)!
-        while out.frameLength < total {
-            deliver(scheduler.pump(now: engine.manualRenderingSampleTime))
-            let frames = min(512, total - out.frameLength)
-            let status = try engine.renderOffline(frames, to: chunk)
-            guard status == .success else { throw AudioEngineError.render(status.rawValue) }
-            for c in 0..<2 {
-                (out.floatChannelData![c] + Int(out.frameLength)).update(from: chunk.floatChannelData![c], count: Int(chunk.frameLength))
-            }
-            out.frameLength += chunk.frameLength
-            renderedFrames += Int64(chunk.frameLength)
-            clockTime.value.store(engine.manualRenderingSampleTime, ordering: .releasing)
-            runWaiting(upTo: now)
-        }
+        while out.frameLength < total { try renderChunk(into: out, through: chunk, of: total) }
         try file?.write(from: out)
         return out
+    }
+
+    /// The same audio as `render(seconds:)`, sample for sample, for an app that is busy with other things: every
+    /// `budget` of work it gives way, so drawing and listening go on between stretches of rendering. A build that
+    /// renders slower than the song plays will still hold things up; it just never holds them for long.
+    public func renderGivingWay(seconds: Double, budget: Duration = .milliseconds(6)) async throws -> AVAudioPCMBuffer {
+        precondition(mode == .offline, "renderGivingWay(seconds:) needs an offline engine")
+        let total = AVAudioFrameCount(seconds * sampleRate)
+        let out = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: total)!
+        let chunk = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: 512)!
+        let clock = ContinuousClock()
+        var since = clock.now
+        while out.frameLength < total {
+            try renderChunk(into: out, through: chunk, of: total)
+            if clock.now - since >= budget {
+                await Task.yield()
+                try Task.checkCancellation()
+                since = clock.now
+            }
+        }
+        return out
+    }
+
+    /// The next 512 frames, or what's left of `total`, scheduled and rendered onto the end of `out`.
+    private func renderChunk(into out: AVAudioPCMBuffer, through chunk: AVAudioPCMBuffer, of total: AVAudioFrameCount) throws {
+        deliver(scheduler.pump(now: engine.manualRenderingSampleTime))
+        let frames = min(512, total - out.frameLength)
+        let status = try engine.renderOffline(frames, to: chunk)
+        guard status == .success else { throw AudioEngineError.render(status.rawValue) }
+        for c in 0..<2 {
+            (out.floatChannelData![c] + Int(out.frameLength)).update(from: chunk.floatChannelData![c], count: Int(chunk.frameLength))
+        }
+        out.frameLength += chunk.frameLength
+        renderedFrames += Int64(chunk.frameLength)
+        clockTime.value.store(engine.manualRenderingSampleTime, ordering: .releasing)
+        runWaiting(upTo: now)
     }
 
     /// The latency of the master chain (compressor and limiter look ahead), in seconds.

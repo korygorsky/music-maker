@@ -175,6 +175,8 @@ In this order; items 5 to 7 can run side by side once 4 is in.
 
 1. *Export.* An audio file first, then a video of the highway playing the song, then stems and MIDI.
    The video is how this audience shares: it shows what they made.
+   *Audio built.* "Export it" writes the whole song as an .m4a in Music › Lumora and shows it in the
+   Finder. Seconds in a release build, minutes in a debug one. Video, stems and MIDI are still to come.
 2. *Your voice, kept.* The sung audio stays as a part, gently tuned, with doubles and harmonies.
    Beatbox or tap a drum part (LUM-25).
 3. *Better sounds.* Multi-layer samples with clean licences, guitar included (LUM-21), chosen by

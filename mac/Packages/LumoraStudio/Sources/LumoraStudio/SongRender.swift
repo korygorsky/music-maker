@@ -25,10 +25,11 @@ public enum SongRender {
     ///   - seconds: how much of the song to render; nil renders it through once (a song with no sections:
     ///     its loop twice, so parts that vary between passes are heard).
     ///   - library: where recorded instruments come from; nil plays every instrument's synth patch.
+    ///   - givingWay: the same audio, rendered a few milliseconds at a time with the app's own work between.
     ///   - solo: a track's id, to hear that part alone, at the place and under the make-up it has in the
     ///     whole song. The master still reacts to what it's given, so it isn't exactly its share of the mix.
     public static func render(
-        _ song: Song, takes: [MelodyTake] = [], seconds: Double? = nil, library: SampleLibrary?, solo: String? = nil
+        _ song: Song, takes: [MelodyTake] = [], seconds: Double? = nil, library: SampleLibrary?, solo: String? = nil, givingWay: Bool = false
     ) async throws -> AVAudioPCMBuffer {
         var heard = song
         heard.playing = true
@@ -42,7 +43,8 @@ public enum SongRender {
         let sound = SongSound(song: heard, takes: takes)
         let engine = try await engine(playing: sound.tracks, source: sound.source, bpm: heard.bpm, for: length, library: library)
         engine.makeup = makeup
-        return try engine.render(seconds: engine.startLead + length + tail)
+        let total = engine.startLead + length + tail
+        return givingWay ? try await engine.renderGivingWay(seconds: total) : try engine.render(seconds: total)
     }
 
     /// An offline engine about to play these parts from the first bar, their notes stopping after `length`
