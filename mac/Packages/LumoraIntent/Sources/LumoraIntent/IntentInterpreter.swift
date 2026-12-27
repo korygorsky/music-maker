@@ -146,7 +146,16 @@ public struct IntentInterpreter: Sendable {
             if !first.intent.ops.isEmpty || first.intent.songCommand != nil { return first }
         }
 
-        switch await ask(context.request(for: transcript)) {
+        let request = context.request(for: transcript)
+        var outcome = await ask(request)
+        // Now and then Claude answers a plain request with nothing at all (2 of 83 on the test set, and right
+        // every time when asked again). Nothing at all is also its answer to "nice", so the only way to tell
+        // is to ask once more; what comes back then stands.
+        if case .success(let first) = outcome, first.intent.saysNothing, case .success(var second) = await ask(request) {
+            second.usage = first.usage + second.usage
+            outcome = .success(second)
+        }
+        switch outcome {
         case .success(let answer):
             return Interpretation(
                 intent: answer.intent,

@@ -60,6 +60,33 @@ import Testing
         #expect(transport.requests.isEmpty)
     }
 
+    @Test func `an answer with nothing in it is asked for once more, and the second answer stands`() async {
+        // Claude now and then answers a request with nothing; asked again it answers.
+        let flaky = ReplayTransport(["make it disco": .answers([.reply(""), disco])])
+        let result = await IntentInterpreter(transport: flaky).interpret("make it disco", context: context)
+        #expect(result.intent == disco && result.answeredByClaude && flaky.requests.count == 2)
+
+        // "nice" is answered with nothing both times: asked twice, never a third time, and the rules aren't tried.
+        let quiet = ReplayTransport(otherwise: .answer(.reply("")))
+        let nothing = await IntentInterpreter(transport: quiet).interpret("nice bass", context: context)
+        #expect(nothing.intent.saysNothing && nothing.answeredByClaude && quiet.requests.count == 2)
+
+        // A reply alone is an answer; so is a song command.
+        let chatty = ReplayTransport(otherwise: .answer(.reply("Glad you dig it")))
+        _ = await IntentInterpreter(transport: chatty).interpret("nice", context: context)
+        #expect(chatty.requests.count == 1)
+
+        // When the second ask fails, the first answer stands: nothing, from Claude.
+        let once = ReplayTransport(["nice": .answers([.reply("")])], otherwise: .failure(.rateLimited))
+        let kept = await IntentInterpreter(transport: once).interpret("nice", context: context)
+        #expect(kept.answeredByClaude && kept.problem == nil)
+    }
+
+    @Test func `the app asks in the shipping format`() {
+        #expect(ClaudeTransport.Configuration.appAttest(clientID: "x").format == .shipping && AnswerFormat.shipping == .compact)
+        #expect(ClaudeTransport.Configuration.appAttest(clientID: "x").cache == .shared(renews: true))
+    }
+
     @Test func `check sends one tiny request`() async {
         let transport = ReplayTransport(["nice": .answer(.reply(""))])
         let result = await IntentInterpreter(transport: transport).check()

@@ -115,14 +115,31 @@ import Testing
 
         // Warming is the opening alone; a sentence is the opening, its answer, then the sentence.
         let warm = try messages(api.requests[0])
-        #expect(warm.count == 1 && text(of: warm[0]["content"]) == ClaudeTransport.opening.ask)
+        #expect(warm.count == 1 && text(of: warm[0]["content"]) == AnswerFormat.full.opening.ask)
         for (body, one) in zip(api.requests.dropFirst(), golden) {
             let sent = try messages(body)
             #expect(sent.map { $0["role"] as? String } == ["user", "assistant", "user"])
-            #expect(text(of: sent[0]["content"]) == ClaudeTransport.opening.ask)
-            #expect(text(of: sent[1]["content"]) == ClaudeTransport.opening.answer)
+            #expect(text(of: sent[0]["content"]) == AnswerFormat.full.opening.ask)
+            #expect(text(of: sent[1]["content"]) == AnswerFormat.full.opening.answer)
             #expect(text(of: sent[2]["content"]) == one.userMessage)
         }
+    }
+
+    @Test func `the app's format opens without a made-up answer: an empty one taught Claude to answer with nothing`() async throws {
+        let api = try await StubAPI(response: StubAPI.message(text: #"{"reply":"","ops":[],"command":{"do":"none","name":""}}"#))
+        defer { api.stop() }
+        let transport = ClaudeTransport(.init(auth: .apiKey("test"), baseURL: api.baseURL, format: .shipping, cache: .shared(renews: false)))
+        try await transport.warm()
+        let one = try #require(try GoldenRequest.all().first)
+        _ = try await transport.interpret(one.request())
+
+        // One message from the speaker, in two blocks. What the API keeps ends with the warm-up's one block, and
+        // the sentence's message begins with exactly that block.
+        let (warm, sent) = (try messages(api.requests[0]), try messages(api.requests[1]))
+        let (kept, blocks) = (try #require(warm.first?["content"] as? [[String: Any]]), try #require(sent.first?["content"] as? [[String: Any]]))
+        #expect(warm.count == 1 && sent.count == 1 && sent[0]["role"] as? String == "user")
+        #expect(kept.count == 1 && blocks.count == 2 && NSDictionary(dictionary: blocks[0]) == NSDictionary(dictionary: kept[0]))
+        #expect(blocks.map { $0["text"] as? String } == [AnswerFormat.shipping.opening.ask, one.userMessage])
     }
 
     @Test func `a sentence that read nothing from the cache sends the opening again, once, for the next`() async throws {

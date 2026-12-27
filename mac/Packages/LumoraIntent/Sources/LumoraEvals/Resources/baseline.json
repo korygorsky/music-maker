@@ -14,6 +14,21 @@
       "video" : 10,
       "words" : 8
     },
+    "claude-opus-5-5 compact warm" : {
+      "chatter" : 4,
+      "complaints" : 4,
+      "dials" : 14,
+      "feelings" : 10,
+      "it" : 3,
+      "misheard" : 4,
+      "pointing" : 3,
+      "sections" : 6,
+      "songs" : 2,
+      "sound" : 5,
+      "undo" : 5,
+      "video" : 10,
+      "words" : 7
+    },
     "claude-opus-5-5 warm" : {
       "chatter" : 4,
       "complaints" : 6,

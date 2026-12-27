@@ -17,7 +17,7 @@ import Synchronization
 public enum PromptCache: Sendable, Equatable {
     /// Each request is the instructions and the sentence: what the web app sent. Nothing is shared.
     case perSentence
-    /// Each request begins with the same short exchange (`ClaudeTransport.opening`). `warm()` sends that much
+    /// Each request begins with the same short exchange (`AnswerFormat.opening`). `warm()` sends that much
     /// alone, once; every sentence for the next five minutes reads it back, and each one that does keeps it
     /// for five more. With `renews`, a sentence that found it gone sends it again for the next one.
     ///
@@ -40,7 +40,8 @@ public struct ClaudeTransport: IntentTransport {
         /// (20 s for the whole wait), which cancels the request when it passes.
         public var timeout: TimeInterval
         public var baseURL: URL
-        /// The shape Claude answers in.
+        /// The shape Claude answers in. The app's is `AnswerFormat.shipping`; the default here is the one the
+        /// tests' recorded requests are in.
         public var format: AnswerFormat
         public var cache: PromptCache
 
@@ -64,11 +65,14 @@ public struct ClaudeTransport: IntentTransport {
             self.cache = cache
         }
 
-        /// The shipping setup: App Attest with the client ID of Lumora's app integration in the Claude Console.
-        /// The cache is shared: measured on the test set, the same answers for about half the cost a sentence
-        /// and a little sooner (docs/ROADMAP.md, "Speed, measured").
+        /// The shipping setup: App Attest with the client ID of Lumora's app integration in the Claude Console,
+        /// answering in the shipping format. The cache is shared: measured on the test set, the same answers for
+        /// about half the cost a sentence and a little sooner (docs/ROADMAP.md, "Speed, measured").
+        ///
+        /// 2,000 tokens is four times the longest answer the test set got in this format (456). Once in 83 Claude
+        /// ran on to the limit with nothing in it, which at 8,000 was 52 seconds and 20 cents.
         public static func appAttest(clientID: String) -> Configuration {
-            Configuration(auth: .appAttest(clientID: clientID), cache: .shared(renews: true))
+            Configuration(auth: .appAttest(clientID: clientID), maxTokens: 2000, format: .shipping, cache: .shared(renews: true))
         }
     }
 
@@ -108,20 +112,12 @@ public struct ClaudeTransport: IntentTransport {
         if configuration.cache.isShared { renew() }
     }
 
-    /// The exchange every request begins with when the cache is shared. It says nothing about the song: its job
-    /// is to be the same every time. Changing a character of it, of the instructions or of the answer's shape
-    /// starts a new cache.
-    static let opening = (
-        ask: "The session is about to start. Answer with an empty reply and no edits; the next message is the first thing said.",
-        answer: #"{"reply":"","ops":[]}"#
-    )
-
     /// Sends the instructions and the opening alone, so the API keeps them for the sentences that follow.
     /// Returns what it used: about 9,000 tokens written the first time, read back when they were still kept.
     @discardableResult
     public func warm() async throws(IntentFailure) -> TokenUsage {
         do {
-            return Self.usage(try await session(after: []).respond(to: Self.opening.ask, schema: configuration.format.schema, options: options))
+            return Self.usage(try await session(after: []).respond(to: configuration.format.opening.ask, schema: configuration.format.schema, options: options))
         } catch {
             throw Self.failure(error)
         }
@@ -175,10 +171,9 @@ public struct ClaudeTransport: IntentTransport {
     /// cache it begins with the opening, as if that had already been said and answered.
     func makeSession() -> LanguageModelSession {
         func text(_ content: String) -> [Transcript.Segment] { [.text(.init(content: content))] }
-        return session(after: configuration.cache.isShared ? [
-            .prompt(.init(segments: text(Self.opening.ask))),
-            .response(.init(assetIDs: [], segments: text(Self.opening.answer))),
-        ] : [])
+        guard configuration.cache.isShared else { return session(after: []) }
+        let opening = configuration.format.opening
+        return session(after: [.prompt(.init(segments: text(opening.ask)))] + (opening.answer.map { [.response(.init(assetIDs: [], segments: text($0)))] } ?? []))
     }
 
     /// A session under the instructions, with this much already said. The warm-up and every sentence are made

@@ -130,6 +130,8 @@ final class ReplayTransport: IntentTransport, @unchecked Sendable {
         case failure(IntentFailure)
         /// Waits this long before answering (cancelled with the request).
         case slow(Duration, Intent)
+        /// One after another, an ask each; once they've run out, the fallback.
+        case answers([Intent])
     }
 
     private let lock = NSLock()
@@ -147,7 +149,9 @@ final class ReplayTransport: IntentTransport, @unchecked Sendable {
     func interpret(_ request: IntentRequest) async throws(IntentFailure) -> IntentAnswer {
         let reply: Reply? = lock.withLock {
             _requests.append(request)
-            return replies[request.transcript] ?? fallback
+            guard case .answers(let left)? = replies[request.transcript] else { return replies[request.transcript] ?? fallback }
+            replies[request.transcript] = left.count > 1 ? .answers(Array(left.dropFirst())) : nil
+            return left.first.map { .answer($0) } ?? fallback
         }
         switch reply {
         case .answer(let intent, let model)?:
@@ -157,7 +161,7 @@ final class ReplayTransport: IntentTransport, @unchecked Sendable {
         case .slow(let wait, let intent)?:
             do { try await Task.sleep(for: wait) } catch { throw .unreachable("cancelled") }
             return IntentAnswer(intent: intent, model: "claude-opus-5-5")
-        case nil:
+        case .answers?, nil:
             throw .unreachable("no recorded answer for “\(request.transcript)”")
         }
     }
