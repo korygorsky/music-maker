@@ -22,7 +22,7 @@ struct StartView: View {
                 .font(.system(size: 17)).foregroundStyle(Theme.dim).padding(.bottom, 18)
             VStack(alignment: .leading, spacing: 8) {
                 step(1, Text("Say how it should feel: \(quote("Something for a rainy Sunday.")) \(quote("A night drive through the city.")) No music words needed."))
-                step(2, Text("Then say what to change: \(quote("Make it happier.")) \(quote("Try a few bass lines.")) \(quote("Sparkly arpeggiator on top.")) \(quote("Make it a song.")) Or ask \(quote("What can I say?"))"))
+                step(2, Text("Then say what to change: \(quote("Make it happier.")) \(quote("Try a few bass lines.")) \(quote("Add a tambourine.")) \(quote("Make it a song.")) Or ask \(quote("What can I say?"))"))
                 step(3, Text("Say \(quote("I'll sing you a lead line")), wait for the count-in, and sing over the loop. Then: \(quote("make it a female vocal"))."))
             }
             .padding(.bottom, 22)

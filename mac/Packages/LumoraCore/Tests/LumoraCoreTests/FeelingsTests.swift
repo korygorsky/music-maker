@@ -52,4 +52,47 @@ struct FeelingsTests {
             #expect(parseFeeling(line, song: .empty()) == nil, "\(line)")
         }
     }
+
+    @Test(arguments: [
+        // Chatter, complaints, questions, and saying what it shouldn't be.
+        "I love this", "I love you", "that's sweet", "I'm happy with that", "remember what I said", "I'm going out", "be quiet", "it's too quiet",
+        "not sad", "nothing sad please", "I don't want anything sad, something upbeat", "what's a good tempo for running", "more energy", "blue", "alone", "five stars",
+        // More than the feeling: Claude would honour the rest.
+        "make a movie soundtrack with a saxophone and a cello", "a film score with timpani", "a song for my wedding with violin and harp",
+        "a love song with acoustic guitar", "bossa nova for dinner", "a quiet storm r&b ballad at 70", "give me something like Daft Punk, around midnight",
+        "retro video game music", "reggae for the beach", "a happy ukulele tune", "heavy metal, angry", "country song about a broken heart", "sad guitar",
+        "something calm with a flute", "a gentle waltz in 3/4", "chill hop", "something spooky with a theremin", "a sad piano", "something sad at 90 bpm",
+        // Titles, and songs to open.
+        "sweet child o mine", "sweet dreams by eurythmics", "baby shark", "something like the star wars theme", "I want to make a song about my baby",
+        "home alone theme", "happy birthday", "open my dream song", "play my wedding song",
+    ])
+    func `a sentence with more in it than a feeling isn't a start`(line: String) {
+        #expect(parseFeeling(line, song: .empty()) == nil)
+        let rules = parseLocally(line, song: .empty(), context: LocalContext(takes: [], lastTrackId: nil, library: LibraryView(current: "", saved: [])))
+        #expect(rules.ops.count < 4)
+    }
+
+    @Test func `from any feeling, the first thing offered each time leads to a song, and nothing is offered twice`() throws {
+        for feeling in feelings {
+            var song = applyOps(.empty(), feeling.ops, takes: []).song
+            var said: [String] = []
+            while song.form == nil, said.count < 6 {
+                let next = try #require(youCouldSay(song, it: nil, isTrying: false).first)
+                #expect(!said.contains(next), "\(feeling.name): offered “\(next)” twice")
+                said.append(next)
+                let intent = parseLocally(next, song: song, context: LocalContext(takes: [], lastTrackId: nil, library: LibraryView(current: "", saved: [])))
+                let after = applyOps(song, intent.ops, takes: []).song
+                #expect(after != song, "\(feeling.name): “\(next)” did nothing")
+                song = after
+            }
+            #expect(song.form != nil, "\(feeling.name): \(said)")
+        }
+    }
+
+    @Test func `what's said of a start is its parts, not a tempo nobody heard change`() {
+        let made = applyOps(.empty(), feelings[0].ops, takes: []).song
+        let named = nameChanges(from: .empty(), to: made)
+        #expect(named.count == made.tracks.count && named.allSatisfy { $0.term.contains("track") })
+        #expect(made.tracks.map(\.id).contains("clap") == false && applyOps(.empty(), feelings[2].ops, takes: []).song.tracks.map(\.id).contains("clap"))
+    }
 }

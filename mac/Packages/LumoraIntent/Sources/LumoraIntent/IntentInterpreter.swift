@@ -135,7 +135,7 @@ public struct IntentInterpreter: Sendable {
             return Interpretation(intent: here, source: .rules(problem: nil), duration: clock.now - started)
         }
         // A feeling said to an empty song is a whole loop at once, with no wait: the rules have one for it.
-        if let start = startFromFeeling(transcript, song: context.song, context: local) {
+        if let start = parseFeeling(transcript, song: context.song) {
             return Interpretation(intent: start, source: .rules(problem: nil), duration: clock.now - started)
         }
         if order == .rulesFirst {

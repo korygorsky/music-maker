@@ -144,12 +144,14 @@ private func formChange(from old: Song, to new: Song) -> NamedChange? {
 /// Everything that differs between two versions of a song, each difference named. Empty when nothing does.
 public func nameChanges(from old: Song, to new: Song) -> [NamedChange] {
     var out: [NamedChange] = []
-    if abs(new.bpm - old.bpm) >= 0.5 {
+    // From nothing, the tempo and key aren't changes anyone heard: the parts are what's new.
+    let fromNothing = old.tracks.isEmpty && !new.tracks.isEmpty
+    if abs(new.bpm - old.bpm) >= 0.5, !fromNothing {
         out.append(NamedChange(plain: new.bpm > old.bpm ? "Faster" : "Slower", term: "tempo \(whole(old.bpm)) → \(whole(new.bpm)) BPM"))
     }
-    if parseKey(old.key) != parseKey(new.key) { out.append(keyChange(from: old.key, to: new.key)) }
+    if parseKey(old.key) != parseKey(new.key), !fromNothing { out.append(keyChange(from: old.key, to: new.key)) }
     if old.style != new.style { out.append(NamedChange(plain: "A different feel all round", term: "style \(spoken(new.style))")) }
-    if old.progression != new.progression { out.append(chordChange(from: old.progression, to: new.progression)) }
+    if old.progression != new.progression, !fromNothing { out.append(chordChange(from: old.progression, to: new.progression)) }
     for gone in old.tracks where !new.tracks.contains(where: { $0.id == gone.id }) {
         out.append(NamedChange(plain: "No more \(gone.id)", term: "track removed"))
     }
