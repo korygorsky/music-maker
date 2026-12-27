@@ -16,11 +16,15 @@ public enum SongExport {
     public static func export(
         _ song: Song, takes: [MelodyTake], named name: String, into folder: URL, library: SampleLibrary?
     ) async throws -> URL {
-        guard song.tracks.contains(where: { !$0.muted }) else { throw Failure.nothingToExport }
-        let audio = try await SongRender.render(song, takes: takes, library: library, givingWay: true)
+        guard song.hasSomethingToHear else { throw Failure.nothingToExport }
+        // Before the rendering, so a folder that can't be made is found out at once.
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let audio = try await SongRender.render(song, takes: takes, library: library, givingWay: true)
         let url = freeFile(named: name, in: folder)
-        try write(audio, to: url)
+        do { try write(audio, to: url) } catch {
+            try? FileManager.default.removeItem(at: url) // half a file is worse than none
+            throw error
+        }
         return url
     }
 
@@ -32,18 +36,18 @@ public enum SongExport {
             AVNumberOfChannelsKey: audio.format.channelCount,
             AVEncoderBitRateKey: 256_000,
         ]
-        // Scoped, so the file is closed, and whole, before anyone is told it's there.
-        do {
-            let file = try AVAudioFile(forWriting: url, settings: settings, commonFormat: audio.format.commonFormat, interleaved: audio.format.isInterleaved)
-            try file.write(from: audio)
-        }
+        let file = try AVAudioFile(forWriting: url, settings: settings, commonFormat: audio.format.commonFormat, interleaved: audio.format.isInterleaved)
+        try file.write(from: audio)
+        file.close() // whole, before anyone is told it's there
     }
 
     /// "Rainy Sunday.m4a", or "Rainy Sunday 2.m4a" when that's taken. A name is made safe for a file: no slashes
-    /// or colons, and never empty.
+    /// colons or line breaks, not too long for a file name, and never empty.
     static func freeFile(named name: String, in folder: URL) -> URL {
-        let safe = name.components(separatedBy: CharacterSet(charactersIn: "/:\\")).joined(separator: " ").trimmingCharacters(in: .whitespacesAndNewlines)
-        let base = safe.isEmpty || safe.hasPrefix(".") ? "Lumora song" : safe
+        let unsafe = CharacterSet(charactersIn: "/:\\").union(.controlCharacters).union(.newlines)
+        let safe = String(name.components(separatedBy: unsafe).joined(separator: " ").prefix(120))
+            .trimmingCharacters(in: CharacterSet.whitespaces.union(CharacterSet(charactersIn: ".")))
+        let base = safe.isEmpty ? "Lumora song" : safe
         var n = 1
         while true {
             let url = folder.appending(path: n == 1 ? "\(base).m4a" : "\(base) \(n).m4a", directoryHint: .notDirectory)

@@ -22,19 +22,20 @@ public final class Studio {
         public var recognizer: @MainActor (Microphone) -> Recognizer
         public var claude: any IntentTransport
         /// Where exported songs go. Nil: nowhere, and asking for one says so.
-        public var exports: URL? = nil
+        public var exports: URL?
         public var scheduler: LumoraCore.Scheduler
         /// Seconds, on a clock that only goes forward.
         public var clock: () -> Double
 
         public init(store: KeyValueStore, engine: AudioEngine, microphone: MicDriver,
-                    recognizer: @escaping @MainActor (Microphone) -> Recognizer, claude: any IntentTransport,
+                    recognizer: @escaping @MainActor (Microphone) -> Recognizer, claude: any IntentTransport, exports: URL? = nil,
                     scheduler: LumoraCore.Scheduler = MainActorScheduler(), clock: @escaping () -> Double = { hostSeconds() }) {
             self.store = store
             self.engine = engine
             self.microphone = microphone
             self.recognizer = recognizer
             self.claude = claude
+            self.exports = exports
             self.scheduler = scheduler
             self.clock = clock
         }
@@ -51,6 +52,7 @@ public final class Studio {
     /// Called with each exported file, so the app can show it in the Finder.
     @ObservationIgnored public var onExport: ((URL) -> Void)?
     @ObservationIgnored private let exportsFolder: URL?
+    @ObservationIgnored private var exporting: Task<Void, Never>?
     /// What is pointed at, as it's called: "bass", "verse". Nil when nothing is.
     public private(set) var pointedName: String?
     /// A few things that could be said now, likeliest first. Empty before Start.
@@ -337,13 +339,22 @@ public final class Studio {
         if applied.fromTheTop, !takes.isSinging { playback.playFromTheTop() }
         status.answer(turn.answer, changes: turn.changes)
         if let request = turn.record { record(request) } else { showListenState() }
-        if turn.exports { await export() }
+        if turn.exports { export() }
     }
 
-    /// Writes the song as an audio file in the exports folder, and says where it went. The song keeps playing:
-    /// the file is rendered on its own engine.
-    public func export() async {
+    /// Starts writing the song, as it is now, as an audio file in the exports folder; says where it went when
+    /// it's done. The song keeps playing and sentences keep being heard: the file is rendered on its own engine,
+    /// a little at a time. One file at a time.
+    public func export() {
+        guard exporting == nil else { return status.answer("Still making the last file") }
         guard let folder = exportsFolder else { return status.answer("There's nowhere set up to put the file") }
+        exporting = Task {
+            await export(into: folder)
+            exporting = nil
+        }
+    }
+
+    private func export(into folder: URL) async {
         let (song, takes, name, generation) = (session.song, session.takes, document.name, session.generation)
         stream.log("export.start", StreamField("name", .string(name)))
         do {

@@ -87,7 +87,7 @@ public final class Producer {
             case .audition(let request): audition(request)
             case .question(.whatToSay): "You could say " + sentenceList(youCouldSay(session.song, it: session.itTrackId, pointed: session.pointed, isTrying: session.trying != nil).map { "“\($0)”" })
             case .question(.whatsMissing): whatsMissing(in: session.song).line
-            case .export: session.song.tracks.contains { !$0.muted } ? "Making the file" : "There's nothing to export yet"
+            case .export: session.song.hasSomethingToHear ? "Making the file" : "There's nothing to export yet"
             }
             applied = session.apply(said: text, intent: Intent(reply: answer, ops: []))
         } else { switch intent.songCommand?.meaning {
@@ -118,7 +118,7 @@ public final class Producer {
             changes: session.generation == generation ? nameChanges(from: songBefore, to: session.song) : [],
             notice: notice,
             record: record,
-            exports: interpretation.own == .export && session.song.tracks.contains { !$0.muted }
+            exports: interpretation.own == .export && session.song.hasSomethingToHear
         )
     }
 

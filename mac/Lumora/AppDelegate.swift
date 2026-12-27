@@ -48,17 +48,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         case .file(let file): try FileMicDriver(file: file)
         }
         // A run with its own data folder keeps its files there too; otherwise Music, where songs are looked for.
-        let exports = try options.dataFolder?.appending(path: "Exports", directoryHint: .isDirectory)
-            ?? FileManager.default.url(for: .musicDirectory, in: .userDomainMask, appropriateFor: nil, create: true).appending(path: "Lumora", directoryHint: .isDirectory)
-        var parts = Studio.Parts(
+        // No Music folder is no reason not to start: asking for a file then says there's nowhere to put it.
+        let exports = options.dataFolder?.appending(path: "Exports", directoryHint: .isDirectory)
+            ?? (try? FileManager.default.url(for: .musicDirectory, in: .userDomainMask, appropriateFor: nil, create: true))?.appending(path: "Lumora", directoryHint: .isDirectory)
+        return Studio.Parts(
             store: store,
             engine: try AudioEngine(silent: options.isSilent),
             microphone: microphone,
             recognizer: { mic in AnalyzerRecognizer { MicrophoneSpeechAudio(microphone: mic) } },
-            claude: claudeTransport(clientID: Bundle.main.object(forInfoDictionaryKey: "LumoraClaudeClientID") as? String ?? "")
+            claude: claudeTransport(clientID: Bundle.main.object(forInfoDictionaryKey: "LumoraClaudeClientID") as? String ?? ""),
+            exports: exports
         )
-        parts.exports = exports
-        return parts
     }
 
     func applicationDidResignActive(_ notification: Notification) {

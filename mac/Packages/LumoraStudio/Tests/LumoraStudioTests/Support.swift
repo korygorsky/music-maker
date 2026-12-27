@@ -135,10 +135,8 @@ struct Rig {
         self.store = store
         engine = try AudioEngine(mode: .offline, library: nil)
         let (recognizer, scheduler) = (recognizer, scheduler)
-        var parts = Studio.Parts(store: store, engine: engine, microphone: mic, recognizer: { _ in recognizer }, claude: claude,
-                                 scheduler: scheduler, clock: { MainActor.assumeIsolated { scheduler.now } })
-        parts.exports = exports
-        studio = Studio(parts)
+        studio = Studio(.init(store: store, engine: engine, microphone: mic, recognizer: { _ in recognizer }, claude: claude, exports: exports,
+                              scheduler: scheduler, clock: { MainActor.assumeIsolated { scheduler.now } }))
     }
 
     /// Lets work already under way (a sentence being read, the mic opening) finish.
