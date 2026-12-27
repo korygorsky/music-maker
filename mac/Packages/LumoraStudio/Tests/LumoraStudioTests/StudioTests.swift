@@ -225,6 +225,25 @@ struct StudioTests {
         #expect(named.count <= StatusLine.changesShown + 1 && (named.count <= StatusLine.changesShown || named.last?.hasPrefix("and ") == true))
     }
 
+    @Test("from a feeling to a full song, following what the app says you could say")
+    func firstRun() async throws {
+        let rig = try Rig()
+        let first = feelings[0].example
+        await rig.say(first)
+        #expect(rig.studio.isPlaying && rig.studio.session.song.tracks.count >= 4 && rig.studio.chips.chips.count >= 4)
+        #expect(rig.studio.status.answer?.text.hasPrefix("A rainy day") == true)
+        // Then the first suggestion each time, until it's a song with a beginning and an end.
+        var said = [first]
+        while rig.studio.session.song.form == nil, said.count < 6 {
+            let next = try #require(rig.studio.hints.first)
+            #expect(!said.contains(next), "offered “\(next)” twice")
+            said.append(next)
+            await rig.say(next)
+        }
+        #expect(rig.studio.session.song.form != nil && rig.studio.strip.map.isSong, "\(said)")
+        #expect(rig.studio.session.changes.count == said.count)
+    }
+
     @Test("a click on a lane points at that part, and one on a section at that section")
     func pointing() async throws {
         let rig = try Rig()

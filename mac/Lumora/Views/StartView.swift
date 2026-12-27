@@ -21,8 +21,8 @@ struct StartView: View {
             Text("Make a track with your voice. Talk to change the music; sing to add a melody.")
                 .font(.system(size: 17)).foregroundStyle(Theme.dim).padding(.bottom, 18)
             VStack(alignment: .leading, spacing: 8) {
-                step(1, Text("Try: \(quote("We want some disco chords. D minor 7, two bars, into F major 7, into G."))"))
-                step(2, Text("Then: \(quote("Make it an organ with a Leslie and a phaser.")) \(quote("Bring in a bass line.")) \(quote("House piano.")) \(quote("Sparkly arpeggiator on top.")) \(quote("Tambourine."))"))
+                step(1, Text("Say how it should feel: \(quote("Something for a rainy Sunday.")) \(quote("A night drive through the city.")) No music words needed."))
+                step(2, Text("Then say what to change: \(quote("Make it happier.")) \(quote("Try a few bass lines.")) \(quote("Sparkly arpeggiator on top.")) \(quote("Make it a song.")) Or ask \(quote("What can I say?"))"))
                 step(3, Text("Say \(quote("I'll sing you a lead line")), wait for the count-in, and sing over the loop. Then: \(quote("make it a female vocal"))."))
             }
             .padding(.bottom, 22)

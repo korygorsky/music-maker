@@ -178,6 +178,18 @@ private func more(_ v: Double) -> Double { min(1, max(v + 0.35, 0.5)) }
 
 /// Reads a sentence with the offline rules: the edits it asks for, a reply, and maybe a song command.
 public func parseLocally(_ transcript: String, song: Song, context ctx: LocalContext) -> Intent {
+    startFromFeeling(transcript, song: song, context: ctx) ?? parseParts(transcript, song: song, context: ctx)
+}
+
+/// The whole loop a sentence asks for by feeling ("something for a rainy Sunday"), when there's nothing yet and
+/// the sentence asks for nothing the rules can build: "a sad piano" is a piano, and Claude's to make sad.
+public func startFromFeeling(_ transcript: String, song: Song, context ctx: LocalContext) -> Intent? {
+    guard let start = parseFeeling(transcript, song: song) else { return nil }
+    let plain = parseParts(transcript, song: song, context: ctx)
+    return plain.ops.isEmpty && plain.songCommand == nil ? start : nil
+}
+
+private func parseParts(_ transcript: String, song: Song, context ctx: LocalContext) -> Intent {
     // Saving and loading come first and alone: "save this as disco jam" isn't a request for disco.
     if let command = parseSongCommand(transcript, library: ctx.library) {
         return Intent(reply: songReply(command), ops: [], songCommand: command)

@@ -181,7 +181,7 @@ public struct Suggestion: Equatable, Sendable {
 
 /// "What's missing?": the first thing a producer would notice isn't there.
 public func whatsMissing(in song: Song) -> Suggestion {
-    if song.tracks.isEmpty { return Suggestion(finding: "There's nothing playing yet", say: "give me a disco beat") }
+    if song.tracks.isEmpty { return Suggestion(finding: "There's nothing playing yet. Say how it should feel", say: feelings[0].example) }
     let layers: [(roles: [Role], finding: String, say: String)] = [
         ([.drums], "Nothing is keeping time: there are no drums", "add some drums"),
         ([.bass], "The bottom is empty: there's no bass", "add a bass line"),
@@ -207,7 +207,8 @@ public func whatsMissing(in song: Song) -> Suggestion {
 public func youCouldSay(_ song: Song, it: String?, pointed: Pointed? = nil, isTrying: Bool) -> [String] {
     let it = pointed?.part ?? it
     if isTrying { return ["the second one", "none of them", "some more"] }
-    if song.tracks.isEmpty { return ["give me a disco beat", "add some chords", "add a bass line"] }
+    // Nothing yet: a feeling is enough to start from, and so is one part.
+    if song.tracks.isEmpty { return [feelings[0].example, feelings[1].example, "give me a disco beat"] }
     let part = it.flatMap { id in song.tracks.first { $0.id == id } } ?? song.tracks[0]
     // "A few chords" is the chord loop, whatever the chords part plays.
     let aFew = part.role == .chords ? "try a few chords" : part.playsTake ? nil : audition(.pattern(trackId: part.id), in: song).map { "try a few \($0.title)" }

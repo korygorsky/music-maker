@@ -122,7 +122,7 @@ struct TalkBackTests {
             if form { song = applyOps(song, [Op(.arrangeSong)], takes: []).song }
             return whatsMissing(in: song).say
         }
-        #expect(missing([]) == "give me a disco beat")
+        #expect(missing([]) == "something for a rainy Sunday")
         #expect(missing([.bass, .chords]) == "add some drums")
         #expect(missing([.drums, .chords]) == "add a bass line")
         #expect(missing([.drums, .bass, .lead]) == "add some chords")
@@ -143,7 +143,7 @@ struct TalkBackTests {
     }
 
     @Test func `you could say: three things that fit the song as it is`() {
-        #expect(youCouldSay(.empty(), it: nil, isTrying: false) == ["give me a disco beat", "add some chords", "add a bass line"])
+        #expect(youCouldSay(.empty(), it: nil, isTrying: false) == ["something for a rainy Sunday", "a night drive through the city", "give me a disco beat"])
         #expect(youCouldSay(Self.song, it: "bass", isTrying: false) == ["add an arp", "try a few bass lines", "make it happier"])
         #expect(youCouldSay(Self.song.with { $0.key = "C major" }, it: nil, isTrying: false) == ["add an arp", "try a few drum beats", "make it sadder"])
         #expect(youCouldSay(Self.song, it: "chords", isTrying: false)[1] == "try a few chords")

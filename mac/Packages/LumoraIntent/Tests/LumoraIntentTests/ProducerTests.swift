@@ -127,8 +127,8 @@ import Testing
     @Test func `what can I say, and what's missing, are answered by the app`() async {
         let producer = producer(ReplayTransport(["add drums": .answer(.reply("In", [Op(.addTrack, track: Track(.drums))]))]))
         let empty = await producer.say("what can I say?")
-        #expect(empty.answer == "You could say “give me a disco beat”, “add some chords” or “add a bass line”" && empty.interpretation.via.contains("rules"))
-        #expect(await producer.say("what's missing?").answer == "There's nothing playing yet. Try saying “give me a disco beat”")
+        #expect(empty.answer == "You could say “something for a rainy Sunday”, “a night drive through the city” or “give me a disco beat”" && empty.interpretation.via.contains("rules"))
+        #expect(await producer.say("what's missing?").answer == "There's nothing playing yet. Say how it should feel. Try saying “something for a rainy Sunday”")
         _ = await producer.say("add drums")
         #expect(await producer.say("What’s missing").answer == "The bottom is empty: there's no bass. Try saying “add a bass line”")
         #expect(await producer.say("help").answer == "You could say “add a bass line”, “try a few drum beats” or “make it happier”")
@@ -191,6 +191,31 @@ import Testing
         session.point(at: nil)
         _ = await producer.say("drop the bass")
         #expect(session.song.tracks.map(\.id) == ["drums", "keys"])
+    }
+
+    @Test func `a feeling said to an empty song is a playing loop of four parts or more, at once and without Claude`() async {
+        let clock = ContinuousClock()
+        for feeling in feelings {
+            // Claude would take its time and make something else: it isn't asked.
+            let transport = ReplayTransport(otherwise: .answer(.reply("Claude's", [Op(.addTrack, track: Track(.drums))])))
+            let producer = producer(transport)
+            session.replaceSong(.empty())
+            let started = clock.now
+            let turn = await producer.say(feeling.example)
+            #expect(clock.now - started < .seconds(10), "\(feeling.example)")
+            #expect(transport.requests.isEmpty && turn.interpretation.via.contains("rules"), "\(feeling.example)")
+            #expect(session.song.playing && session.song.tracks.filter { !$0.muted }.count >= 4, "\(feeling.example)")
+            #expect(turn.answer.hasSuffix("Say what to change") && !turn.changes.isEmpty, "\(feeling.example)")
+            // Said again, there's a song now: it's a change, and Claude's to make.
+            _ = await producer.say(feeling.example)
+            #expect(transport.requests.count == 1 && session.song.tracks.count >= 4, "\(feeling.example)")
+        }
+    }
+
+    @Test func `a feeling with a part named in it is still Claude's`() async {
+        let transport = ReplayTransport(otherwise: .answer(.reply("A sad piano", [Op(.addTrack, track: Track(.keys))])))
+        let turn = await producer(transport).say("a sad piano")
+        #expect(transport.requests.count == 1 && turn.answer == "A sad piano" && session.song.tracks.map(\.id) == ["keys"])
     }
 
     @Test func `edits sent along with an undo are dropped, and the conversation remembers what was taken back`() async {

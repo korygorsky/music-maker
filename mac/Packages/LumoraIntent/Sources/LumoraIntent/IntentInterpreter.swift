@@ -115,9 +115,9 @@ public struct IntentInterpreter: Sendable {
     public func interpret(_ transcript: String, context: SpeechContext) async -> Interpretation {
         let clock = ContinuousClock()
         let started = clock.now
+        let local = LocalContext(takes: context.takes, lastTrackId: context.it, library: context.library)
         func rules(problem: String?) -> Interpretation {
-            let local = LocalContext(takes: context.takes, lastTrackId: context.it, library: context.library)
-            return Interpretation(
+            Interpretation(
                 intent: parseLocally(transcript, song: context.song, context: local),
                 source: .rules(problem: problem),
                 duration: clock.now - started
@@ -133,6 +133,10 @@ public struct IntentInterpreter: Sendable {
         // With a section pointed at, what's said of it is the rules' to read: Claude isn't told where the pointing is.
         if let section = context.pointed?.section, let here = parsePointed(transcript, song: context.song, section: section) {
             return Interpretation(intent: here, source: .rules(problem: nil), duration: clock.now - started)
+        }
+        // A feeling said to an empty song is a whole loop at once, with no wait: the rules have one for it.
+        if let start = startFromFeeling(transcript, song: context.song, context: local) {
+            return Interpretation(intent: start, source: .rules(problem: nil), duration: clock.now - started)
         }
         if order == .rulesFirst {
             let first = rules(problem: nil)
