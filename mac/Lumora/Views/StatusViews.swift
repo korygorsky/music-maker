@@ -72,8 +72,9 @@ struct AnswerView: View {
 
     var body: some View {
         VStack(alignment: .trailing, spacing: 4) {
-            Text(status.answer?.text ?? "")
-                .font(.system(size: stage.clamp(16, 1.7, 30), weight: .semibold))
+            if let text = status.answer?.text, !text.isEmpty {
+                Text(text).font(.system(size: stage.clamp(16, 1.7, 30), weight: .semibold))
+            }
             // What it did, in plain words with the real term beside each.
             ForEach(status.answer?.changes ?? [], id: \.self) { line in
                 Text(line).font(.system(size: stage.clamp(12, 1.1, 19), weight: .medium)).foregroundStyle(Theme.ink.opacity(0.8))
@@ -85,7 +86,7 @@ struct AnswerView: View {
             .opacity(isShown ? 1 : 0)
             .offset(y: isShown ? 0 : -6)
             .onChange(of: status.answer) { _, answer in
-                if let answer { AccessibilityNotification.Announcement(([answer.text] + answer.changes).joined(separator: ". ")).post() }
+                if let answer { AccessibilityNotification.Announcement(([answer.text] + answer.changes).filter { !$0.isEmpty }.joined(separator: ". ")).post() }
             }
             .task(id: status.answer?.id) {
                 guard status.answer != nil else { return }

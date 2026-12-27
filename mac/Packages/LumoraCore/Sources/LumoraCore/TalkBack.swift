@@ -66,12 +66,18 @@ private func changes(from old: Track, to new: Track) -> [NamedChange] {
     if old.rate != new.rate, let was = rateOrder.firstIndex(of: old.rate), let now = rateOrder.firstIndex(of: new.rate) {
         out.append(NamedChange(plain: now > was ? "Quicker notes" : "Slower notes", term: "note rate \(old.rate.rawValue) → \(new.rate.rawValue)"))
     }
-    if old.melodyId != new.melodyId { out.append(NamedChange(plain: "Plays what was sung", term: "recorded take")) }
-    if old.lyrics != new.lyrics { out.append(NamedChange(plain: "New words", term: "lyrics")) }
+    if old.melodyId != new.melodyId {
+        out.append(new.melodyId == nil ? NamedChange(plain: "No longer plays what was sung", term: "recorded take removed") : NamedChange(plain: "Plays what was sung", term: "recorded take"))
+    }
+    if old.lyrics != new.lyrics {
+        out.append(new.lyrics == nil ? NamedChange(plain: "Sings the words it was sung with", term: "lyrics cleared") : NamedChange(plain: "New words", term: "lyrics"))
+    }
     for knob in knobs {
         let (was, now) = (old[keyPath: knob.path], new[keyPath: knob.path])
         guard abs(now - was) > 0.01 else { continue }
-        out.append(NamedChange(plain: now > was ? knob.up : knob.down, term: "\(knob.term) \(percent(was)) → \(percent(now))"))
+        // The dials run both ways from the middle, where a percentage says little.
+        let amount = knob.term.contains("(") ? "" : " \(percent(was)) → \(percent(now))"
+        out.append(NamedChange(plain: now > was ? knob.up : knob.down, term: knob.term + amount))
     }
     return out
 }
@@ -100,8 +106,8 @@ private func isRich(_ symbol: String) -> Bool { symbol.contains { "79".contains(
 private func chordChange(from old: [ChordSlot], to new: [ChordSlot]) -> NamedChange {
     let loop = new.map(\.chord).joined(separator: " → ")
     if old.map(\.chord) == new.map(\.chord) {
-        let longer = new.reduce(0) { $0 + $1.bars } > old.reduce(0) { $0 + $1.bars }
-        return NamedChange(plain: longer ? "Each chord lasts longer" : "The chords change sooner", term: "chord lengths \(new.map { String($0.bars) }.joined(separator: ", ")) bars")
+        let (was, now) = (old.reduce(0) { $0 + $1.bars }, new.reduce(0) { $0 + $1.bars })
+        return NamedChange(plain: now > was ? "The chords last longer" : now < was ? "The chords change sooner" : "The chords are timed differently", term: "chord lengths \(new.map { String($0.bars) }.joined(separator: ", ")) bars")
     }
     if old.count == new.count, zip(old, new).allSatisfy({ chordRoot($0.chord) == chordRoot($1.chord) }) {
         let (was, now) = (old.filter { isRich($0.chord) }.count, new.filter { isRich($0.chord) }.count)
@@ -114,7 +120,8 @@ private func chordChange(from old: [ChordSlot], to new: [ChordSlot]) -> NamedCha
 private func keyChange(from old: String, to new: String) -> NamedChange {
     let (was, now) = (parseKey(old), parseKey(new))
     let term = "key \(keyName(was)) → \(keyName(now))"
-    if let a = modesByBrightness.firstIndex(of: was.mode), let b = modesByBrightness.firstIndex(of: now.mode), a != b {
+    // Only on the same home note: C major to A minor is the same notes, and nothing gets sadder.
+    if was.tonic == now.tonic, let a = modesByBrightness.firstIndex(of: was.mode), let b = modesByBrightness.firstIndex(of: now.mode), a != b {
         // Minor and below is where sad lives; the rest is a shade.
         let plain = b > a ? (was.mode == .minor && now.mode == .major ? "Happier" : "Brighter") : (was.mode == .major && now.mode == .minor ? "Sadder" : "Darker")
         return NamedChange(plain: plain, term: term)
@@ -140,7 +147,7 @@ public func nameChanges(from old: Song, to new: Song) -> [NamedChange] {
     if abs(new.bpm - old.bpm) >= 0.5 {
         out.append(NamedChange(plain: new.bpm > old.bpm ? "Faster" : "Slower", term: "tempo \(whole(old.bpm)) → \(whole(new.bpm)) BPM"))
     }
-    if old.key != new.key { out.append(keyChange(from: old.key, to: new.key)) }
+    if parseKey(old.key) != parseKey(new.key) { out.append(keyChange(from: old.key, to: new.key)) }
     if old.style != new.style { out.append(NamedChange(plain: "A different feel all round", term: "style \(spoken(new.style))")) }
     if old.progression != new.progression { out.append(chordChange(from: old.progression, to: new.progression)) }
     for gone in old.tracks where !new.tracks.contains(where: { $0.id == gone.id }) {
@@ -160,7 +167,6 @@ public func nameChanges(from old: Song, to new: Song) -> [NamedChange] {
     let everyPart = new.tracks.count > 1 ? new.tracks.map(\.id) : []
     out += shared.map { NamedChange(plain: "\($0.change.plain) (\($0.parts == everyPart ? "every part" : $0.parts.joined(separator: ", ")))", term: $0.change.term) }
     if let form = formChange(from: old, to: new) { out.append(form) }
-    if old.playing != new.playing { out.append(NamedChange(plain: new.playing ? "Playing" : "Stopped", term: new.playing ? "playback started" : "playback paused")) }
     return out
 }
 
@@ -175,14 +181,23 @@ public struct Suggestion: Equatable, Sendable {
 
 /// "What's missing?": the first thing a producer would notice isn't there.
 public func whatsMissing(in song: Song) -> Suggestion {
-    func has(_ roles: Role...) -> Bool { song.tracks.contains { roles.contains($0.role) && !$0.muted } }
     if song.tracks.isEmpty { return Suggestion(finding: "There's nothing playing yet", say: "give me a disco beat") }
-    if !has(.drums) { return Suggestion(finding: "Nothing is keeping time: there are no drums", say: "add some drums") }
-    if !has(.bass) { return Suggestion(finding: "The bottom is empty: there's no bass", say: "add a bass line") }
-    if !has(.chords, .keys, .pad) { return Suggestion(finding: "The middle is empty: nothing is playing the chords", say: "add some chords") }
-    if !has(.lead, .arp, .vocal) { return Suggestion(finding: "There's no tune on top", say: "add an arp") }
+    let layers: [(roles: [Role], finding: String, say: String)] = [
+        ([.drums], "Nothing is keeping time: there are no drums", "add some drums"),
+        ([.bass], "The bottom is empty: there's no bass", "add a bass line"),
+        ([.chords, .keys, .pad], "The middle is empty: nothing is playing the chords", "add some chords"),
+        ([.lead, .arp, .vocal], "There's no tune on top", "add an arp"),
+    ]
+    for layer in layers {
+        let parts = song.tracks.filter { layer.roles.contains($0.role) }
+        if parts.isEmpty { return Suggestion(finding: layer.finding, say: layer.say) }
+        // There but silenced is not missing: adding it again would do nothing.
+        if parts.allSatisfy(\.muted) { return Suggestion(finding: "The \(parts[0].id) is there, but silenced", say: "unmute the \(parts[0].id)") }
+    }
     if song.form == nil { return Suggestion(finding: "It's one loop going round, with no beginning or end", say: "make it a song") }
-    if song.tracks.allSatisfy({ $0.dials == Dials() }) { return Suggestion(finding: "Every part is there, and every part plays it safe", say: "make the drums busier") }
+    if song.tracks.allSatisfy({ $0.dials == Dials() }), let drums = song.tracks.first(where: { $0.role == .drums && !$0.muted }) {
+        return Suggestion(finding: "Every part is there, and every part plays it safe", say: "make the \(drums.id) busier")
+    }
     return Suggestion(finding: "Nothing is missing. From here it's taste", say: "try a few grooves")
 }
 
@@ -193,9 +208,10 @@ public func youCouldSay(_ song: Song, lastTrackId: String?, isTrying: Bool) -> [
     if song.tracks.isEmpty { return ["give me a disco beat", "add some chords", "add a bass line"] }
     var out = [whatsMissing(in: song).say]
     let part = lastTrackId.flatMap { id in song.tracks.first { $0.id == id } } ?? song.tracks[0]
-    if !part.playsTake, let title = audition(.pattern(trackId: part.id), in: song)?.title { out.append("try a few \(title)") }
-    out.append(parseKey(song.key).mode == .major ? "make it sadder" : "make it happier")
-    out.append("undo")
+    // "A few chords" is the chord loop, whatever the chords part plays.
+    if part.role == .chords { out.append("try a few chords") } else if !part.playsTake, let title = audition(.pattern(trackId: part.id), in: song)?.title { out.append("try a few \(title)") }
+    out.append([.major, .lydian].contains(parseKey(song.key).mode) ? "make it sadder" : "make it happier")
+    out.append(song.bpm < 150 ? "make it faster" : "make it slower")
     var seen = Set<String>()
     return Array(out.filter { seen.insert($0).inserted }.prefix(3))
 }
@@ -209,10 +225,10 @@ public enum Question: Equatable, Sendable {
 }
 
 private let whatToSayWords = JSRegex(
-    "^(?:help(?: me)?|what (?:can|could|should|do) i (?:say|ask|do)(?: here| now| next)?|what can you (?:do|understand)|what are my options|i don'?t know what to (?:say|ask|do)(?: next)?|how does this work)[?.!]?$"
+    "^(?:help(?: me(?: out)?)?|i need help|what(?: else)? (?:can|could|should|do) i (?:say|ask|do)(?: here| now| next| to you)?|what can you (?:do|understand)|what are (?:my|the) options|i don'?t know what to (?:say|ask|do)(?: next)?|how does this work)[?.!]?$"
 )
 private let whatsMissingWords = JSRegex(
-    "^(?:what(?:'s| is) missing|what(?:'s| is) next|what next|what does (?:it|this|the song) need|what (?:should|could|can) i (?:add|try)(?: next)?|what would you (?:add|do|try|suggest)|any (?:ideas|suggestions)|suggest something|i'?m stuck|it needs something)[?.!]?$"
+    "^(?:what(?:'s| is)(?: it)? missing|is (?:anything|something) missing|what am i missing|what(?:'s| is) next|what next|what now|now what|what else|give me an idea|what do you suggest|what should we add|what does (?:it|this|the song) need|what (?:should|could|can) i (?:add|try)(?: next)?|what would you (?:add|do|try|suggest)|any (?:ideas|suggestions)|suggest something|i'?m stuck|it needs something)[?.!]?$"
 )
 
 public func parseQuestion(_ transcript: String) -> Question? {

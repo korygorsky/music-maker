@@ -12,7 +12,11 @@ struct FooterView: View {
     var body: some View {
         VStack(spacing: 10) {
             SongStripView(studio: studio)
-            if studio.trying.isShown { TryView(studio: studio, panel: studio.trying) } else if !studio.hints.isEmpty { HintsView(studio: studio) }
+            if studio.trying.isShown {
+                TryView(studio: studio, panel: studio.trying)
+            } else if !studio.hints.isEmpty {
+                HintsView(studio: studio)
+            }
             rows
         }
         .animation(.easeOut(duration: 0.2), value: studio.trying.isShown)

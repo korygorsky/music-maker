@@ -27,14 +27,18 @@ struct TalkBackTests {
         #expect(Self.named { $0.key = "E minor" } == ["The whole song moves to new notes: key D minor → E minor"])
         #expect(nameChanges(from: DialsTests.song { $0.key = "C major" }, to: DialsTests.song { $0.key = "C minor" }).map(\.plain) == ["Sadder"])
         #expect(Self.named { $0.style = "bossa_nova" } == ["A different feel all round: style bossa nova"])
-        #expect(Self.named { $0.playing.toggle() }.count == 1)
+        // Same notes, another home: nothing got sadder. The same key spelled another way is no change; nor is play or stop.
+        #expect(nameChanges(from: DialsTests.song { $0.key = "C major" }, to: DialsTests.song { $0.key = "A minor" }).map(\.plain) == ["The whole song moves to new notes"])
+        #expect(nameChanges(from: DialsTests.song { $0.key = "Dm" }, to: Self.song).isEmpty)
+        #expect(Self.named { $0.playing.toggle() }.isEmpty)
     }
 
     @Test func `chords: jazzier, plainer, longer, new`() {
         #expect(Self.named { $0.progression[2].chord = "G7" } == ["Jazzier: added 7ths to the chords (Dm7 → Fmaj7 → G7)"])
         #expect(Self.named { $0.progression[0].chord = "Dm"; $0.progression[1].chord = "F" } == ["Plainer: chords back to triads (Dm → F → G)"])
-        #expect(Self.named { $0.progression[0].bars = 4 } == ["Each chord lasts longer: chord lengths 4, 1, 1 bars"])
+        #expect(Self.named { $0.progression[0].bars = 4 } == ["The chords last longer: chord lengths 4, 1, 1 bars"])
         #expect(Self.named { $0.progression[0].bars = 1 } == ["The chords change sooner: chord lengths 1, 1, 1 bars"])
+        #expect(Self.named { $0.progression[0].bars = 1; $0.progression[2].bars = 2 } == ["The chords are timed differently: chord lengths 1, 1, 2 bars"])
         #expect(Self.named { $0.progression = ["Dm", "Bb", "F", "C"].map { ChordSlot(chord: $0, bars: 1) } } == ["New chords: chord progression Dm → Bb → F → C"])
         // A flat root is a different root from the natural one.
         #expect(Self.named { $0.progression[2].chord = "Gb7" }.first?.hasPrefix("New chords") == true)
@@ -82,6 +86,11 @@ struct TalkBackTests {
         #expect(plains.count == edits.count)
     }
 
+    @Test func `a take or words taken away are not named as if they had come`() {
+        let sung = DialsTests.song { $0.tracks[1].melodyId = "m1"; $0.tracks[1].lyrics = "la la" }
+        #expect(nameChanges(from: sung, to: Self.song).map(\.line) == ["No longer plays what was sung (bass): recorded take removed", "Sings the words it was sung with (bass): lyrics cleared"])
+    }
+
     @Test func `turned down is named as well as turned up, and the same thing done to every part is said once`() {
         let wet = DialsTests.song { $0.tracks = $0.tracks.map { $0.with { $0.fx.reverb = 0.8; $0.fx.distortion = 0.5; $0.swing = 0.4; $0.fx.filter = 0.5 } } }
         let dry = wet.with { song in song.tracks = song.tracks.map { $0.with { $0.fx.reverb = 0.1; $0.fx.distortion = 0; $0.swing = 0; $0.fx.filter = 1 } } }
@@ -122,24 +131,39 @@ struct TalkBackTests {
         #expect(missing([.drums, .bass, .keys, .vocal], form: true) == "make the drums busier")
         #expect(missing([.drums, .bass, .keys, .vocal], form: true, dials: true) == "try a few grooves")
         // A part that's muted isn't there to the ear.
-        #expect(whatsMissing(in: DialsTests.song { $0.tracks[0].muted = true }).line == "Nothing is keeping time: there are no drums. Try saying “add some drums”")
+        #expect(whatsMissing(in: DialsTests.song { $0.tracks[0].muted = true }).line == "The drums is there, but silenced. Try saying “unmute the drums”")
+    }
+
+    @Test(arguments: ["unmute the drums", "bring the drums back", "Bring back the drums"])
+    func `a silenced part comes back when asked`(line: String) {
+        let song = DialsTests.song { $0.tracks[0].muted = true }
+        let intent = parseLocally(line, song: song, context: LocalContext(takes: [], lastTrackId: nil, library: LibraryView(current: "", saved: [])))
+        #expect(nameChanges(from: song, to: applyOps(song, intent.ops, takes: []).song).map(\.line) == ["Back in (drums): unmuted"])
+        #expect(parseLocally("mute the drums", song: Self.song, context: LocalContext(takes: [], lastTrackId: nil, library: LibraryView(current: "", saved: []))).ops.map(\.action) == [.removeTrack])
     }
 
     @Test func `you could say: three things that fit the song as it is`() {
         #expect(youCouldSay(.empty(), lastTrackId: nil, isTrying: false) == ["give me a disco beat", "add some chords", "add a bass line"])
         #expect(youCouldSay(Self.song, lastTrackId: "bass", isTrying: false) == ["add an arp", "try a few bass lines", "make it happier"])
         #expect(youCouldSay(Self.song.with { $0.key = "C major" }, lastTrackId: nil, isTrying: false) == ["add an arp", "try a few drum beats", "make it sadder"])
+        #expect(youCouldSay(Self.song, lastTrackId: "chords", isTrying: false)[1] == "try a few chords")
+        #expect(youCouldSay(Self.song.with { $0.key = "C lydian" }, lastTrackId: nil, isTrying: false)[2] == "make it sadder")
+        // A part with nothing to try leaves room for the tempo, never for an undo there may be nothing behind.
+        #expect(youCouldSay(Song.empty().with { $0.tracks = [Track(.lead)]; $0.bpm = 170 }, lastTrackId: nil, isTrying: false) == ["add some drums", "make it happier", "make it slower"])
         #expect(youCouldSay(Self.song, lastTrackId: "bass", isTrying: true) == ["the second one", "none of them", "some more"])
     }
 
     @Test func `every sentence the app suggests is one it understands without Claude`() {
         var songs = [Song.empty(), Self.song, Self.song.with { $0.key = "C major" }, applyOps(Self.song, [Op(.addTrack, track: Track(.arp)), Op(.arrangeSong)], takes: []).song]
-        for roles in [[Role.bass], [.drums], [.drums, .bass], [.drums, .bass, .keys], [.drums, .bass, .keys, .lead]] {
+        for roles in [[Role.bass], [.drums], [.drums, .bass], [.drums, .bass, .keys], [.drums, .bass, .keys, .lead], [.lead, .pad, .vocal]] {
             songs.append(Song.empty().with { song in song.tracks = roles.map { Track($0) } })
         }
+        // Each part silenced in turn, each mode, and a fast song.
+        songs += Self.song.tracks.indices.map { at in Self.song.with { $0.tracks[at].muted = true } }
+        songs += modesByBrightness.map { mode in Self.song.with { $0.key = "C \(mode.rawValue)" } } + [Self.song.with { $0.bpm = 180 }]
         for song in songs {
             for last in [nil] + song.tracks.map({ Optional($0.id) }) {
-                for line in youCouldSay(song, lastTrackId: last, isTrying: false) + [whatsMissing(in: song).say] where line != "undo" {
+                for line in youCouldSay(song, lastTrackId: last, isTrying: false) + [whatsMissing(in: song).say] {
                     let intent = parseLocally(line, song: song, context: LocalContext(takes: [], lastTrackId: last, library: LibraryView(current: "", saved: [])))
                     let tries = parseAudition(line, song: song, lastTrackId: last, isTrying: false) != nil
                     #expect(tries || nameChanges(from: song, to: applyOps(song, intent.ops, takes: []).song).isEmpty == false, "“\(line)” with \(song.tracks.map(\.id))")
@@ -154,7 +178,8 @@ struct TalkBackTests {
     @Test(arguments: [
         ("What can I say?", Question.whatToSay), ("help", .whatToSay), ("I don't know what to say", .whatToSay), ("what can you do", .whatToSay),
         ("what should I do next?", .whatToSay), ("What's missing?", .whatsMissing), ("what does it need", .whatsMissing), ("any ideas?", .whatsMissing),
-        ("I’m stuck", .whatsMissing), ("what would you add", .whatsMissing), ("what next", .whatsMissing),
+        ("I’m stuck", .whatsMissing), ("what would you add", .whatsMissing), ("what next", .whatsMissing), ("what else can I say", .whatToSay),
+        ("I need help", .whatToSay), ("is anything missing?", .whatsMissing), ("now what", .whatsMissing), ("give me an idea", .whatsMissing),
     ])
     func `questions about what to say`(line: String, question: Question) {
         #expect(parseQuestion(line) == question)

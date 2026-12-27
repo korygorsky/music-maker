@@ -114,6 +114,7 @@ private let maleWords = JSRegex("\\b(male|man|guy|baritone)\\b")
 private let choirWord = JSRegex("\\bchoir\\b")
 private let lessOrNoOrDry = JSRegex("\\b(less|no|dry)\\b")
 private let lessOrNo = JSRegex("\\b(less|no)\\b")
+private let unmuteWords = JSRegex("\\bunmute\\b|\\bbring\\b.*\\bback\\b")
 private let removeWords = JSRegex("\\b(remove|drop|kill|lose|get rid of|cut|mute)\\b")
 private let stopWords = JSRegex("^\\s*(stop|pause)\\b|\\bstop the (music|track|beat)\\b")
 private let playWords = JSRegex("^\\s*(play|start)\\b|\\bplay it\\b")
@@ -474,6 +475,11 @@ public func parseLocally(_ transcript: String, song: Song, context ctx: LocalCon
         touched.remove(removed.id)
         ops.append(Op(.removeTrack, trackId: removed.id))
         said.append("\(removed.id) out")
+    }
+    // A part that was silenced comes back: "unmute the drums", "bring the bass back".
+    if unmuteWords.test(text), let role = mentioned, let back = tracks.all.first(where: { $0.role == role && $0.muted }) {
+        edit(back.id) { $0.muted = false }
+        said.append("\(back.id) back in")
     }
 
     if stopWords.test(text) { ops.append(Op(.stop)) }
